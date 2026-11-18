@@ -12,7 +12,7 @@ pin in- -3 -1 l
 pin out 3 0 r
 pin v+ 0 2 u
 pin v- 0 -2 d
-box -2.5 -1.5 2.5 1.5
+box -2.5 -2 2.5 2
 side below
 flip in+ in-
 line -21.6 7.2 -12.6 7.2
