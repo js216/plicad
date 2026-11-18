@@ -64,16 +64,15 @@
 #define FLAG_TEXT SCH_FLAG_TEXT
 #define FLAG_DESCENT SCH_FLAG_DESCENT
 #define PINNUM 3.25 // The pin numbers of an integrated circuit.
-#define NOTE_BOX 10.0 // The side of the box of a note, in points of the page.
+#define NOTE_BOX 10.0 // The side of the box of a note, in points of the page,
+#define NOTE_ROOM 1.0 // and the room round it, in points of the drawing.
 #define FLAG_TEXT_OFF 2.5 // The text of a flag beyond its end, in points,
 #define PORT_TIP 1.7 // and the tip of a port before it,
 #define GLOBAL_TIP 1.2 // and of a global.
 #define PINNUM_IN \
 	0.45 // A pin number in from the end of its pin, in grid units,
 #define PINNUM_UP 1.2 // above a pin across, in points,
-#define PINNUM_RIGHT 1.5 // right of one up or down,
-#define PINNUM_PAD 0.5 // and the room round it,
-#define PINNUM_RIGHT_W 3.5 // to its right.
+#define PINNUM_RIGHT 1.5 // and right of one up or down.
 #define COVER_ANY 10.0 // What any overlap costs, beyond its area.
 #define BEST_NONE 1e300 // Worse than any place.
 #define LABEL_OUT 3.0 // The steps a label moves out from its side,
@@ -99,7 +98,8 @@ enum {
 	CIRCLE_STEPS = 128, // The pieces of a circle.
 	PAGE_LEN = 16, // Room for a page number.
 	NOTE_STEPS = 400, // The most steps a note box goes out.
-	SPREAD_MIN = 2 // The least gap between blocks spread, in grid units.
+	SPREAD_MIN = 2, // The least gap between blocks spread, in grid units.
+	NAME_LEN = 512 // Room for the name of a thing of the drawing.
 };
 
 enum {
@@ -177,8 +177,10 @@ struct draw {
 	// The transform of the page: the point of the drawing at the origin
 	// of the grid, and the scale.
 	double ox, oy, sc;
-	// The note boxes placed so far, in points of the drawing.
+	// The note boxes placed so far, in points of the drawing, and the
+	// note of each.
 	double (*note_box)[4];
+	size_t *note_of;
 	size_t nnote_box;
 	// The room of the row of parts at the bottom of the sheet, in
 	// points, from the foot record of its template, and the top of the
@@ -1381,20 +1383,43 @@ static double wires_clash(const struct draw *dr, const double a[4])
 	return c;
 }
 
-// The clash c and how much of the box a the pin numbers of part q take.
-static double numbers_clash(const struct sch_part *q, const double a[4],
-			    double c)
+// The box of the number of pin p of part q, in points, into b; returns
+// 0 for a part whose pins have no numbers drawn.
+static int pin_number_box(const struct sch_part *q, size_t p, double b[4])
 {
 	struct text_at ta = { NAN, NAN, 0 };
+	double w = NAN;
+
+	if (!pin_number_at(q, p, &ta)) {
+		return 0;
+	}
+	w = sch_text_width(sch_pnum(q->dev, p), PINNUM);
+	b[0] = ta.x - (w * ta.align / 2);
+	b[1] = ta.y;
+	b[2] = b[0] + w;
+	b[3] = ta.y + PINNUM;
+	return 1;
+}
+
+// Grows the box b by m on every side.
+static void grow(double b[4], double m)
+{
+	b[0] -= m;
+	b[1] -= m;
+	b[2] += m;
+	b[3] += m;
+}
+
+// The clash c and how much of the box a the pin numbers of part q, and
+// the room round them, take.
+static double numbers_clash(const struct draw *dr, const struct sch_part *q,
+			    const double a[4], double c)
+{
+	double b[4];
 
 	for (size_t p = 0; p < q->dev->shape->npin; p++) {
-		if (pin_number_at(q, p, &ta)) {
-			const double b[4] = {
-				ta.x - (ta.align ? 3 : PINNUM_PAD),
-				ta.y - PINNUM_PAD, ta.x + PINNUM_RIGHT_W,
-				ta.y + PINNUM
-			};
-
+		if (pin_number_box(q, p, b)) {
+			grow(b, dr->sch.clear_text);
 			c += cover(a, b);
 		}
 	}
@@ -1403,7 +1428,7 @@ static double numbers_clash(const struct sch_part *q, const double a[4],
 
 // How much of the box a (points) the drawing already takes: wires,
 // bodies, the text of flags, pin numbers and the labels placed before,
-// but that of part self.
+// but that of part self, each with the room round it.
 static double clash(const struct draw *dr, const double a[4], size_t self)
 {
 	double c = wires_clash(dr, a);
@@ -1422,11 +1447,12 @@ static double clash(const struct draw *dr, const double a[4], size_t self)
 		c += cover(a, b);
 		if (q->dev->shape->flag) {
 			if (flag_box(q, b, &ta)) {
+				grow(b, dr->sch.clear_text);
 				c += cover(a, b);
 			}
 			continue;
 		}
-		c = numbers_clash(q, a, c);
+		c = numbers_clash(dr, q, a, c);
 		if (i != self && dr->labels[i].nline &&
 		    dr->labels[i].side >= 0) {
 			const struct label *l = &dr->labels[i];
@@ -1996,13 +2022,8 @@ static int meets_part(struct draw *dr, size_t i, const double b[4])
 		}
 	}
 	for (size_t p = 0; p < q->dev->shape->npin; p++) {
-		if (pin_number_at(q, p, &ta)) {
-			const double t[4] = { ta.x - 4, ta.y - 1, ta.x + 4,
-					      ta.y + PINNUM + 1 };
-
-			if (boxes_meet(b, t)) {
-				return 1;
-			}
+		if (pin_number_box(q, p, c) && boxes_meet(b, c)) {
+			return 1;
 		}
 	}
 	return 0;
@@ -2014,7 +2035,8 @@ static int meets_part(struct draw *dr, size_t i, const double b[4])
 // all their text, and the other notes' boxes.
 static int note_clear(struct draw *dr, const double nb[4], const double r[4])
 {
-	double b[4] = { nb[0] - 1, nb[1] - 1, nb[2] + 1, nb[3] + 1 };
+	double b[4] = { nb[0] - NOTE_ROOM, nb[1] - NOTE_ROOM, nb[2] + NOTE_ROOM,
+			nb[3] + NOTE_ROOM };
 
 	if (nb[0] < r[0] || nb[1] < r[1] || nb[2] > r[2] || nb[3] > r[3]) {
 		return 0;
@@ -2161,6 +2183,7 @@ static void put_notes(struct draw *dr, size_t i, size_t first, char *done)
 			continue;
 		}
 		done[j] = 1;
+		dr->note_of[m] = j;
 		nb = dr->note_box[m++];
 		printf("note %.3f %.3f %s %s\n",
 		       dr->ox + ((nb[0] + nb[2]) / 2 * dr->sc),
@@ -2187,6 +2210,7 @@ static void write_notes(struct draw *dr, const double room[4])
 
 	dr->nnote_box = 0;
 	dr->note_box = sch_alloc((dr->sch.nnote + 1) * sizeof *dr->note_box);
+	dr->note_of = sch_alloc((dr->sch.nnote + 1) * sizeof *dr->note_of);
 	for (size_t i = 0; i < dr->sch.nnote; i++) {
 		const char *g = dr->sch.note[i].group;
 		struct note_row nr = {
@@ -2209,8 +2233,6 @@ static void write_notes(struct draw *dr, const double room[4])
 		put_notes(dr, i, nr.first, done);
 	}
 	free(done);
-	free(dr->note_box);
-	dr->note_box = NULL;
 }
 
 // Opens the records of the net of the name: net NAME, and the class the
@@ -2490,42 +2512,368 @@ static void check_wire(struct draw *dr, const struct poly *p, const double w[4])
 	}
 }
 
-// Measures the room parts i and k keep: body from body, label from
-// body, label from label; tells a pair too close.
-static void check_pair(struct draw *dr, size_t i, size_t k)
+// The distance from the point (x, y) to the box b.
+static double point_box(double x, double y, const double b[4])
 {
-	double b[4];
-	double c[4];
-	double e = ROOM_SLACK;
-	const char *what = NULL;
-	double room = dr->sch.clear_text;
+	return hypot(fmax(0, fmax(b[0] - x, x - b[2])),
+		     fmax(0, fmax(b[1] - y, y - b[3])));
+}
 
-	if (k > i && body(dr, i, b) && body(dr, k, c) &&
-	    apart(b, c) < dr->sch.clear_body - e) {
-		what = "";
-		room = apart(b, c);
-	} else if (k != i && label(dr, i, b) && body(dr, k, c) &&
-		   apart(b, c) < dr->sch.clear_text - e) {
-		what = "the label of ";
-		room = apart(b, c);
-	} else if (k > i && label(dr, i, b) && label(dr, k, c) &&
-		   apart(b, c) < dr->sch.clear_text - e) {
-		what = "the labels of ";
-		room = apart(b, c);
+// The distance from the point c to the segment from p to q.
+static double point_seg(const double *c, const double *p, const double *q)
+{
+	double dx = q[0] - p[0];
+	double dy = q[1] - p[1];
+	double len2 = (dx * dx) + (dy * dy);
+	double t = 0;
+
+	if (len2 > 0) {
+		t = (((c[0] - p[0]) * dx) + ((c[1] - p[1]) * dy)) / len2;
+		t = fmax(0, fmin(1, t));
 	}
-	if (what) {
-		(void)fprintf(stderr,
-			      "%s:%d: %s%s (%s) is %.1f pt from %s (%s)\n",
-			      dr->sch.file, dr->sch.part[i].line, what,
-			      dr->sch.part[i].name, ref_of(dr, i), room,
-			      dr->sch.part[k].name, ref_of(dr, k));
-		dr->failed = 1;
+	return hypot(p[0] + (t * dx) - c[0], p[1] + (t * dy) - c[1]);
+}
+
+// Whether the segment from p to q meets the box b: clipped to it by
+// the method of Liang and Barsky, something of it is left.
+static int seg_meets_box(const double b[4], const double *p, const double *q)
+{
+	const double d[2] = { q[0] - p[0], q[1] - p[1] };
+	double t0 = 0;
+	double t1 = 1;
+
+	for (int k = 0; k < 4; k++) {
+		int a = k % 2;
+		double num = k < 2 ? p[a] - b[a] : b[a + 2] - p[a];
+		double den = k < 2 ? -d[a] : d[a];
+
+		if (den == 0) {
+			if (num < 0) {
+				return 0;
+			}
+		} else if (den < 0) {
+			t0 = fmax(t0, num / den);
+		} else {
+			t1 = fmin(t1, num / den);
+		}
+	}
+	return t0 <= t1;
+}
+
+// The distance from the box b to the segment from p to q.
+static double box_seg(const double b[4], const double *p, const double *q)
+{
+	double d = NAN;
+
+	if (seg_meets_box(b, p, q)) {
+		return 0;
+	}
+	d = fmin(point_box(p[0], p[1], b), point_box(q[0], q[1], b));
+	for (int k = 0; k < 4; k++) {
+		const double c[2] = { b[k % 2 ? 2 : 0], b[k < 2 ? 1 : 3] };
+
+		d = fmin(d, point_seg(c, p, q));
+	}
+	return d;
+}
+
+// Whether the point c lies inside the polygon of the n points xy.
+static int in_polygon(const double *c, const double *xy, size_t n)
+{
+	int in = 0;
+
+	for (size_t i = 0, j = n - 1; i < n; j = i++) {
+		const double *a = &xy[2 * i];
+		const double *b = &xy[2 * j];
+
+		if ((a[1] > c[1]) != (b[1] > c[1]) &&
+		    c[0] < a[0] + ((b[0] - a[0]) * (c[1] - a[1]) /
+				   (b[1] - a[1]))) {
+			in = !in;
+		}
+	}
+	return in;
+}
+
+// The distance from the box b to the record d of a symbol, its np
+// points placed at xy: to its strokes, past half their width, or 0 for
+// a box whose middle lies inside a closed record.
+static double box_draw(const double b[4], const struct sch_draw *d,
+		       const double *xy, size_t np)
+{
+	const double c[2] = { (b[0] + b[2]) / 2, (b[1] + b[3]) / 2 };
+	size_t closed = d->kind != SCH_LINE;
+	double dist = BEST_NONE;
+
+	if (d->kind == SCH_CIRCLE || d->kind == SCH_DISK) {
+		dist = point_box(xy[0], xy[1], b) - d->xy[2];
+		return fmax(0, dist - (d->w / 2));
+	}
+	if (closed && np > 2 && in_polygon(c, xy, np)) {
+		return 0;
+	}
+	for (size_t k = 1; k < np + closed; k++) {
+		const double *p = &xy[2 * (k - 1)];
+		const double *q = &xy[2 * (k % np)];
+
+		dist = fmin(dist, box_seg(b, p, q));
+	}
+	return fmax(0, dist - (d->w / 2));
+}
+
+// The distance from the box b to the symbol of part q, as it is drawn.
+static double box_symbol(const struct sch_part *q, const double b[4])
+{
+	const struct sch_shape *sh = q->dev->shape;
+	double dist = BEST_NONE;
+
+	for (size_t i = 0; i < sh->ndraw; i++) {
+		const struct sch_draw *d = &sh->draw[i];
+		size_t np = d->kind >= SCH_CIRCLE ? 1 : d->n / 2;
+		double *xy = NULL;
+
+		if ((d->when == 1 && !q->flip) || (d->when == 2 && q->flip) ||
+		    !np) {
+			continue;
+		}
+		xy = sch_alloc(2 * np * sizeof *xy);
+		symbol_points(q, d, np, xy);
+		dist = fmin(dist, box_draw(b, d, xy, np));
+		free(xy);
+	}
+	return dist;
+}
+
+// The things of the drawing that keep room from one another, each a
+// box in points of the drawing: the body of a part or a flag, the label
+// of a part, the text of a flag, the number of a pin and the badge of a
+// note.  Of each, the part (or the note) and the pin.
+enum { MARK_BODY, MARK_LABEL, MARK_FLAG, MARK_PINNUM, MARK_NOTE };
+struct mark {
+	double b[4];
+	int kind;
+	size_t i, pin;
+};
+
+// The marks of a page.
+struct marks {
+	struct mark *m;
+	size_t n, size;
+};
+
+static void add_mark(struct marks *ms, struct mark mk)
+{
+	if (ms->n == ms->size) {
+		ms->size = 2 * ms->size + 1;
+		ms->m = xrealloc(ms->m, ms->size * sizeof *ms->m);
+	}
+	ms->m[ms->n++] = mk;
+}
+
+// Adds the marks of part i: its body, its label or the text of its flag,
+// and its pin numbers.
+static void part_marks(struct draw *dr, size_t i, struct marks *ms)
+{
+	const struct sch_part *q = &dr->sch.part[i];
+	struct mark mk = { { 0, 0, 0, 0 }, MARK_BODY, i, 0 };
+	struct text_at ta = { NAN, NAN, 0 };
+
+	body(dr, i, mk.b);
+	add_mark(ms, mk);
+	mk.kind = MARK_LABEL;
+	if (label(dr, i, mk.b)) {
+		add_mark(ms, mk);
+	}
+	mk.kind = MARK_FLAG;
+	if (q->dev->shape->flag && flag_box(q, mk.b, &ta)) {
+		add_mark(ms, mk);
+	}
+	mk.kind = MARK_PINNUM;
+	for (mk.pin = 0; mk.pin < q->dev->shape->npin; mk.pin++) {
+		if (pin_number_box(q, mk.pin, mk.b)) {
+			add_mark(ms, mk);
+		}
 	}
 }
 
+// The marks of the page: of each part, then the badges of the notes.
+static void page_marks(struct draw *dr, struct marks *ms)
+{
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		part_marks(dr, i, ms);
+	}
+	for (size_t k = 0; k < dr->nnote_box; k++) {
+		struct mark mk = {
+			{ 0, 0, 0, 0 }, MARK_NOTE, dr->note_of[k], 0
+		};
+
+		memcpy(mk.b, dr->note_box[k], sizeof mk.b);
+		add_mark(ms, mk);
+	}
+}
+
+static int is_flag(const struct draw *dr, const struct mark *m)
+{
+	return m->kind != MARK_NOTE && dr->sch.part[m->i].dev->shape->flag;
+}
+
+// Whether the flag f stands at the end of the pin of the mark m.
+static int flag_on_pin(const struct draw *dr, const struct mark *f,
+		       const struct mark *m)
+{
+	struct sch_at fa = sch_pin_at(&dr->sch.part[f->i], 0);
+	struct sch_at pa = sch_pin_at(&dr->sch.part[m->i], m->pin);
+
+	return fa.x == pa.x && fa.y == pa.y;
+}
+
+// The source line of the mark m.
+static int mark_line(const struct draw *dr, const struct mark *m)
+{
+	return m->kind == MARK_NOTE ? dr->sch.note[m->i].line :
+				      dr->sch.part[m->i].line;
+}
+
+// Names the mark m for a message, into s of size n: R401's body as
+// outputs.ch1.rf (R401), a flag's as the supply -12V; the label of
+// outputs.ch1.rf (R401); the text of the supply -12V; the number of pin
+// outputs.ch1.amp.out (U401.6); the badge of a note of outputs.ch1.
+static void mark_name(const struct draw *dr, const struct mark *m, char *s,
+		      size_t n)
+{
+	const struct sch_part *q =
+		&dr->sch.part[m->kind == MARK_NOTE ? 0 : m->i];
+	const char *g = NULL;
+
+	switch (m->kind) {
+	case MARK_BODY:
+		if (is_flag(dr, m)) {
+			(void)snprintf(s, n, "the %s %s", q->dev->shape->flag,
+				       q->name);
+		} else {
+			(void)snprintf(s, n, "the body of %s (%s)", q->name,
+				       q->ref);
+		}
+		break;
+	case MARK_LABEL:
+		(void)snprintf(s, n, "the label of %s (%s)", q->name, q->ref);
+		break;
+	case MARK_FLAG:
+		(void)snprintf(s, n, "the text of the %s %s",
+			       q->dev->shape->flag, q->name);
+		break;
+	case MARK_PINNUM:
+		(void)snprintf(s, n, "the number of pin %s.%s (%s.%s)", q->name,
+			       q->dev->shape->pin[m->pin].name, q->ref,
+			       sch_pnum(q->dev, m->pin));
+		break;
+	default:
+		g = dr->sch.note[m->i].group;
+		(void)snprintf(s, n, "the badge of a note of %s",
+			       g ? g : "the page");
+		break;
+	}
+}
+
+// Tells that the marks a and b keep too little room, d apart, by the
+// line of a: what each is, how near, the line of b, and where on the page, the
+// middle between the two in points of the page.
+static void too_near(struct draw *dr, const struct mark *a,
+		     const struct mark *b, double d)
+{
+	char na[NAME_LEN];
+	char nb[NAME_LEN];
+	char how[NAME_LEN];
+	double x = (fmax(a->b[0], b->b[0]) + fmin(a->b[2], b->b[2])) / 2;
+	double y = (fmax(a->b[1], b->b[1]) + fmin(a->b[3], b->b[3])) / 2;
+
+	mark_name(dr, a, na, sizeof na);
+	mark_name(dr, b, nb, sizeof nb);
+	if (d <= 0) {
+		(void)snprintf(how, sizeof how, "overlaps");
+	} else {
+		(void)snprintf(how, sizeof how, "is %.1f pt from", d);
+	}
+	(void)fprintf(stderr,
+		      "%s:%d: %s %s %s (line %d), at %.0f %.0f of page %d\n",
+		      dr->sch.file, mark_line(dr, a), na, how, nb,
+		      mark_line(dr, b), dr->ox + (x * dr->sc),
+		      dr->oy + (y * dr->sc), dr->sch.page);
+	dr->failed = 1;
+}
+
+// Measures the room the text of mark t keeps from the body of mark b:
+// from the strokes of its symbol as drawn, so a text in an empty corner
+// of the box of a body is clear of it, and a label of another part from
+// the box of a part too, as the label placer keeps it; tells it if too
+// near.  A text of the body's own pins or of its own flag keeps none,
+// nor the number of a pin from the flag standing on the pin.
+static void check_body_text(struct draw *dr, const struct mark *b,
+			    const struct mark *t)
+{
+	double room = dr->sch.clear_text - ROOM_SLACK;
+	double d = NAN;
+
+	if ((b->i == t->i && t->kind != MARK_LABEL) ||
+	    (t->kind == MARK_PINNUM && is_flag(dr, b) &&
+	     flag_on_pin(dr, b, t))) {
+		return;
+	}
+	d = box_symbol(&dr->sch.part[b->i], t->b);
+	if (d >= room && t->kind == MARK_LABEL && b->i != t->i &&
+	    !is_flag(dr, b)) {
+		d = apart(b->b, t->b);
+	}
+	if (d < room) {
+		too_near(dr, t, b, d);
+	}
+}
+
+// Measures the room the marks a and b keep, a before b in the drawing,
+// and tells it if too little: a body from a body, the room of bodies; a
+// text from a body, check_body_text; a badge of a note from anything,
+// the room it is placed with; a text from a text, the room of text.
+static void check_pair(struct draw *dr, const struct mark *a,
+		       const struct mark *b)
+{
+	double room = dr->sch.clear_text;
+	double d = apart(a->b, b->b);
+
+	if (a->kind == MARK_NOTE || b->kind == MARK_NOTE) {
+		room = NOTE_ROOM;
+	} else if (a->kind == MARK_BODY && b->kind == MARK_BODY) {
+		room = is_flag(dr, a) || is_flag(dr, b) ? -1 :
+							  dr->sch.clear_body;
+	} else if (a->kind == MARK_BODY || b->kind == MARK_BODY) {
+		if (a->kind == MARK_BODY) {
+			check_body_text(dr, a, b);
+		} else {
+			check_body_text(dr, b, a);
+		}
+		return;
+	}
+	if (d < room - ROOM_SLACK) {
+		too_near(dr, a, b, d);
+	}
+}
+
+// Measures the room each pair of marks keeps; each too near is a fault.
+static void check_marks(struct draw *dr)
+{
+	struct marks ms = { NULL, 0, 0 };
+
+	page_marks(dr, &ms);
+	for (size_t i = 0; i < ms.n; i++) {
+		for (size_t k = i + 1; k < ms.n; k++) {
+			check_pair(dr, &ms.m[i], &ms.m[k]);
+		}
+	}
+	free(ms.m);
+}
+
 // Measures the room the drawing keeps: a wire from the bodies of parts
-// not on its net, a body from a body, and a label from every wire, body
-// and other label; each pair too close is a fault.
+// not on its net and from the labels, and the room each pair of marks
+// keeps (check_marks); each pair too close is a fault.
 static void check_room(struct draw *dr)
 {
 	for (size_t i = 0; i < dr->npolys; i++) {
@@ -2544,11 +2892,7 @@ static void check_room(struct draw *dr)
 			check_wire(dr, p, w);
 		}
 	}
-	for (size_t i = 0; i < dr->sch.npart; i++) {
-		for (size_t k = 0; k < dr->sch.npart; k++) {
-			check_pair(dr, i, k);
-		}
-	}
+	check_marks(dr);
 }
 
 // A thing of the drawing on one axis: its span, in grid units, the
@@ -2957,6 +3301,11 @@ static void clear_page(struct draw *dr)
 	free(dr->heap);
 	free(dr->cost);
 	free(dr->from);
+	free(dr->note_box);
+	free(dr->note_of);
+	dr->note_box = NULL;
+	dr->note_of = NULL;
+	dr->nnote_box = 0;
 	dr->polys = NULL;
 	dr->groups = NULL;
 	dr->labels = NULL;
@@ -3022,8 +3371,8 @@ int main(int argc, char **argv)
 		find_row(&ctx);
 		spread(&ctx, 0);
 		spread(&ctx, 1);
-		check_room(&ctx);
 		write_vec(&ctx);
+		check_room(&ctx);
 		clear_page(&ctx);
 	}
 	for (size_t k = 0; k < nlib; k++) {
