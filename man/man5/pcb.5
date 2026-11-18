@@ -94,6 +94,9 @@ drops straight into the middle of the pair below it:
 place outputs.ch1.gain.amp up of outputs.ch1.term rot 270 by outputs.ch1.gain.amp.out
 .fi
 .PP
+A part whose spot, of or from, is taken slides across the way the
+least that clears it, in 0.025 mm steps up to half its width, the
+positive x or y first; failing that it moves out along the way.
 The width of the copper between two pins of a net is the width of a
 statement naming them, else the net's, else its class's
 .RB ( class

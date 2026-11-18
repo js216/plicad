@@ -38,7 +38,9 @@ allow.
 A part without
 .B rot
 is turned the way, of four, that brings its pads nearest the placed
-pads of their nets; then it moves out its way until its courtyard is
+pads of their nets; then, if its spot is taken, it slides across its
+way the least that clears it (0.025 mm steps, at most half its width,
+the positive side first), or else moves out its way until its courtyard is
 clear of the parts on its side, of the keep-out of every hole
 .RI ( pcbfp (5))
 and of every plated hole, inside the board.

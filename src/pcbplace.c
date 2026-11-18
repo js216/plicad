@@ -36,9 +36,11 @@
 // No part moves for a designator (pcb_silk).  The fixed parts are
 // placed first, the rest in the order their anchors allow.  A part
 // without rot is turned the way, of four, that brings its pads nearest
-// to the pads of their nets already placed; then it is moved out the
-// way it lies until its courtyard is clear of all placed, of the
-// keep-outs of the holes (pcbfp(5)) and inside the board.  A group
+// to the pads of their nets already placed; then, blocked, it slides
+// across the way the least that clears it (0.025 mm steps, up to half
+// its width, the positive side first), or else is moved out the way
+// it lies until its courtyard is clear of all placed, of the keep-outs
+// of the holes (pcbfp(5)) and inside the board.  A group
 // laid out alone whose root is fixed keeps clear of the parts fixed
 // outside it, where they stand from its root.  What is not moved, a
 // part fixed or kept, or a block fixed by its root, and comes on
@@ -75,6 +77,7 @@
 enum { DECIMAL = 10 }; // The base of decimal numbers.
 
 #define STEP 0.05 // How far a part moves at a time to find room.
+#define SLIDE 0.025 // How far a blocked part slides across at a time.
 #define TOUCH 1e-9 // Lengths closer than this are one, in mm.
 #define SLACK 1e-6 // What the edge lets go of rounding, in mm.
 #define FAR 1e300 // Beyond any length.
@@ -453,13 +456,44 @@ static void ask_part(const struct placer *pl, size_t k, struct asked *a)
 	}
 }
 
-// Moves part k out the way until it stands clear; returns 0 if it
-// leaves the board first.
+// Slides part k across the way d the least that clears it, the
+// positive side first, up to half its courtyard across; returns 0, and
+// leaves it, if none does.
+static int slide(struct placer *pl, size_t k, const struct dir *d)
+{
+	struct pcb_part *q = &pl->b.part[k];
+	double x = q->x;
+	double y = q->y;
+	double c[4];
+	int most = 0;
+
+	pcb_court(q, c);
+	most = (int)((d->dx ? c[3] - c[1] : c[2] - c[0]) / 2 / SLIDE + TOUCH);
+	for (int i = 1; i <= most; i++) {
+		for (int s = i; s >= -i; s -= 2 * i) {
+			q->x = x + (abs(d->dy) * s * SLIDE);
+			q->y = y + (abs(d->dx) * s * SLIDE);
+			if (clear(pl, k)) {
+				return 1;
+			}
+		}
+	}
+	q->x = x;
+	q->y = y;
+	return 0;
+}
+
+// Moves part k, blocked where it asks, across the way the least that
+// clears it, or else out the way until it stands clear; returns 0 if
+// it leaves the board first.
 static int push(struct placer *pl, size_t k, const struct dir *d)
 {
 	struct pcb_part *q = &pl->b.part[k];
 	double c[4];
 
+	if (!clear(pl, k) && slide(pl, k, d)) {
+		return 1;
+	}
 	for (int steps = 0; !clear(pl, k); steps++) {
 		int out = 0;
 
