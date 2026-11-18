@@ -72,13 +72,23 @@ A designator stands as
 .IR pcb (5)
 says: by its ref statement, or by the rule, as large as fits on any
 side either way, and as near as fits, the most cramped first.
-A fault of a designator over a pad or another designator ends with its
-size, the sides it tried, and a change that clears it: the ref statement
-of the first place clear, searched as the rule searches (; try: ref
-PART SIDE size S), else, at 0.5 mm, the least gap of a place statement
-within 2 mm (; try: place PART WAY of PART GAP), else the part in the
-way (; nothing within 2 mm: move PART or a neighbor
-(NAME)).
+A designator the rule makes smaller than 0.8 mm is a fault, one a
+designator (the designator of ch1.tank.c1 (C402) is shrunk to 0.6 mm);
+so is a designator, by the rule or a ref statement, off the board or
+within the edge rule of the outline or a cutout.
+A ref statement's size asks for a smaller designator, which is no
+fault.
+A fault of a designator (shrunk, off the board, over a pad, or over
+another designator) ends with a hint at full size alone, never a
+smaller one: the ref statement of the first place clear at the gap, on
+any side, at the start, middle or end, either way (; try: ref PART
+SIDE [ALIGN] [rot 90]), PART the part in the source (a copy's part by
+its block's), for a shrunk designator the widest group in the source
+all of whose designators fail alike and are told the same statement;
+else, of the two sides least taken, the first two things in the way of
+each (; C402 needs 2.53 x 0.80 mm; right it is taken by the mask
+opening of Z401.1; above by the designator of L401 and the courtyard
+of L401), for the layout to make room.
 The text of a text statement must not run over an opening of the mask,
 off the board or over a cutout.
 Each fault is a line, naming a part by its name and designator

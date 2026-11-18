@@ -353,11 +353,12 @@ struct pcb_stroke {
 // A designator as a text of the stroke font: the part, its side, the
 // text (the part's), its capitals size high, its baseline's left end at
 // (x, y), turned angle degrees counterclockwise, mirrored left for right
-// about that end before it turns (on the bottom, read from below).  Its
-// strokes are those of its part with ref set.
+// about that end before it turns (on the bottom, read from below);
+// shrunk if the rule made it smaller than full size, which no ref
+// statement asked for.  Its strokes are those of its part with ref set.
 struct pcb_text {
 	size_t part;
-	int bottom, mirror;
+	int bottom, mirror, shrunk;
 	const char *text;
 	double size, x, y, angle;
 };
@@ -372,7 +373,8 @@ struct pcb_strokes {
 // The silkscreen of the board, in the stroke font (stroke.h): the lines
 // of each placed part's footprint, its designator, and the text of each
 // text statement (its baseline's left end at X Y, its capitals H high).
-// A designator of a ref statement stands where it says.  Any other takes
+// A designator of a ref statement (the part's, else its narrowest
+// group's) stands where it says.  Any other takes
 // the first place with room: from full size down to 0.5 mm; at each size
 // on the long sides of its courtyard, then the short; reading along the
 // long side (turned for a part taller than wide), then the other way;
@@ -387,14 +389,11 @@ struct pcb_strokes pcb_silk(const struct pcb *b);
 // The box of the designator of part q among the strokes, if it has one.
 int pcb_ref_box(const struct pcb_strokes *ss, size_t q, double box[4]);
 // What would give the designator of part q room among the strokes, for
-// a fault, into buf: "; REF is W x H mm at SIZE (tried SIDES)", then the
-// first place clear, searched as the rule does but at the gap, in the
-// middle, at the start or the end of a side, "; try: ref PART SIDE
-// [ALIGN] [rot 90] size S"; else, of its four sides at 0.5 mm, the one
-// that needs least: if the parts past that side need to move out 2 mm at
-// most, the part that needs most and the gap from it, to 0.1 mm, "; try:
-// place PART WAY of PART GAP (E mm more SIDE)"; else "; nothing within
-// 2 mm: move PART or a neighbor (NAME)", the part in the way.
+// a fault, into buf, at full size alone: the first place clear at the
+// gap, "; try: ref PART SIDE [ALIGN] [rot 90]"; else what is in the way
+// on the two sides least taken (on each its place least taken, of
+// three alignments and two turns, the first two things named), "; REF
+// needs W x H mm; SIDE it is taken by THING and THING; SIDE by THING".
 void pcb_ref_hint(const struct pcb *b, const struct pcb_strokes *ss, size_t q,
 		  char *buf, size_t len);
 // The opening of the solder mask round the pad at, as a box; 0 if the

@@ -1609,7 +1609,7 @@ static void statement(struct pcb *b, const struct pcb_stmt *st,
 		pcb_error(b, st->line, "text TEXT at X Y [size H] [bottom]");
 	} else if (!strcmp(w[0], "ref") && !ref_words(w, n)) {
 		pcb_error(b, st->line,
-			  "ref PART above|below|left|right "
+			  "ref PART|GROUP above|below|left|right "
 			  "[start|middle|end] [rot 90] [size 0.5 to 0.8]");
 	} else {
 		keep_stmt(b, st);
@@ -2078,7 +2078,7 @@ static int copied(const struct pcb *b, const struct pcb_copy *cp,
 		long n = net_named(b, st->w[i]);
 		struct pcb_end at = { 0, 0 };
 
-		if (of_group(st->w[i], cp->src) ||
+		if (of_group(st->w[i], cp->src) || !strcmp(st->w[i], cp->src) ||
 		    (n >= 0 && cp->net[n] >= 0 && cp->net[n] != n)) {
 			in = 1;
 		} else if (part_named(b, st->w[i]) >= 0 ||
@@ -2979,29 +2979,11 @@ int pcb_opening(const struct pcb *b, struct pcb_end at, int bottom,
 #define SILK_GAP 0.15 // From the courtyard to the designator.
 #define SILK_STEP 0.1 // The step of the sizes and gaps a designator tries.
 #define NEAR_PADS 1.0 // How near a box of text a part's openings matter.
-#define HINT_MOST 2.0 // The most a part is told to move for a designator.
-#define TENTHS 10.0 // A hint's lengths are in tenths of a mm.
-#define ROUND_SLACK 1e-9 // What rounding up to tenths lets go.
-#define NO_NEED 1e-10 // A need below this is none.
 
 static int overlap(const double a[4], const double c[4])
 {
 	return a[0] < c[2] && c[0] < a[2] && a[1] < c[3] && c[1] < a[3];
 }
-
-// The side of a courtyard c a box of text is out from, to tell how far
-// what is in its way must move: 0 above, 1 below, 2 left, 3 right; -1
-// for none.
-struct out_side {
-	const double *c;
-	int sd;
-};
-
-// The most need so far, and the part of it.
-struct need {
-	double need;
-	size_t who;
-};
 
 // The boxes of text placed: their boxes, sides, and parts (owner, NULL
 // for none), n of them.
@@ -3012,48 +2994,17 @@ struct texts {
 	size_t n;
 };
 
-// The need of box t of text for room against box r of part p, when they
-// overlap: how far r must move out from the side of os to clear t,
-// HUGE_VAL if r is not past that side (or there is none); the most need
-// so far in nd.  Returns whether the need is past help.
-static int need_of(const double t[4], const double r[4],
-		   const struct out_side *os, size_t p, struct need *nd)
-{
-	const double *c = os->c;
-	double e = HUGE_VAL;
-
-	if (!overlap(t, r)) {
-		return 0;
-	}
-	if (os->sd == 0 && r[1] >= c[3] - EPS) {
-		e = t[3] - r[1];
-	} else if (os->sd == 1 && r[3] <= c[1] + EPS) {
-		e = r[3] - t[1];
-	} else if (os->sd == 2 && r[2] <= c[0] + EPS) {
-		e = r[2] - t[0];
-	} else if (os->sd == 3 && r[0] >= c[2] - EPS) {
-		e = t[2] - r[0];
-	}
-	if (e > nd->need) {
-		nd->need = e;
-		nd->who = p;
-	}
-	return nd->need == HUGE_VAL;
-}
-
-// Whether box t of text is outside the board less the edge rule.
+// Whether box t of text is outside the board less the edge rule, of
+// the outline and the cutouts.
 static int off_board(const struct pcb *b, const double t[4])
 {
-	return t[0] < b->board[0] + b->edge || t[1] < b->board[1] + b->edge ||
-	       t[2] > b->board[2] - b->edge || t[3] > b->board[3] - b->edge;
+	return pcb_edge_dist(b, 1, t, 0, NULL) < b->edge;
 }
 
-// The need of box t of text on a side (bottom or not) for room against
-// part p: its courtyard, but for part q's own, and its openings.
-// Returns whether the need is past help.
-static int part_need(const struct pcb *b, size_t q, int bottom,
-		     const double t[4], const struct out_side *os, size_t p,
-		     struct need *nd)
+// Whether box t of text on a side (bottom or not) runs into part p: its
+// courtyard, but for part q's own, or its openings.
+static int part_in_way(const struct pcb *b, size_t q, int bottom,
+		       const double t[4], size_t p)
 {
 	const struct pcb_part *o = &b->part[p];
 	double oc[4];
@@ -3063,7 +3014,7 @@ static int part_need(const struct pcb *b, size_t q, int bottom,
 		return 0;
 	}
 	pcb_court(o, oc);
-	if (p != q && o->bottom == bottom && need_of(t, oc, os, p, nd)) {
+	if (p != q && o->bottom == bottom && overlap(t, oc)) {
 		return 1;
 	}
 	// The openings of a part far from the box are no matter.
@@ -3074,56 +3025,34 @@ static int part_need(const struct pcb *b, size_t q, int bottom,
 	for (size_t k = 0; overlap(t, g) && k < o->fp->npad; k++) {
 		struct pcb_end at = { p, k };
 
-		if (pcb_opening(b, at, bottom, oc) &&
-		    need_of(t, oc, os, p, nd)) {
+		if (pcb_opening(b, at, bottom, oc) && overlap(t, oc)) {
 			return 1;
 		}
 	}
 	return 0;
 }
 
-// How far the things in the way of a box of text on a side (bottom or
-// not) must move out for it to be clear (text_need below, with no side
-// in os: 0 if clear, else HUGE_VAL): the openings, the courtyards of
-// the parts of its side but part q (its own; b->npart for none), the
-// boxes of text of its side placed (done), and the board inside the
-// edge rule, which never moves.  The part in the way most goes to who
-// (b->npart for the edge), unless NULL.
-static double text_need(const struct pcb *b, size_t q, int bottom,
-			const double t[4], const struct texts *done,
-			const struct out_side *os, size_t *who)
-{
-	struct need nd = { 0, b->npart };
-	double need = 0;
-
-	if (off_board(b, t)) {
-		need = HUGE_VAL;
-	}
-	for (size_t i = 0; need == 0 && i < done->n; i++) {
-		if (done->side[i] == bottom &&
-		    need_of(t, done->box[i], os,
-			    done->owner ? done->owner[i] : b->npart, &nd)) {
-			need = -1;
-		}
-	}
-	for (size_t p = 0; need == 0 && p < b->npart; p++) {
-		if (part_need(b, q, bottom, t, os, p, &nd)) {
-			need = -1;
-		}
-	}
-	if (who) {
-		*who = nd.who;
-	}
-	return need > 0 ? need : nd.need;
-}
-
-// Whether a box of text on a side is clear (text_need).
+// Whether a box of text on a side (bottom or not) is clear: of the
+// openings, the courtyards of the parts of its side but part q (its
+// own; b->npart for none), the boxes of text of its side placed (done),
+// and inside the board by the edge rule.
 static int text_clear(const struct pcb *b, size_t q, int bottom,
 		      const double t[4], const struct texts *done)
 {
-	static const struct out_side none = { NULL, -1 };
-
-	return text_need(b, q, bottom, t, done, &none, NULL) == 0;
+	if (off_board(b, t)) {
+		return 0;
+	}
+	for (size_t i = 0; i < done->n; i++) {
+		if (done->side[i] == bottom && overlap(t, done->box[i])) {
+			return 0;
+		}
+	}
+	for (size_t p = 0; p < b->npart; p++) {
+		if (part_in_way(b, q, bottom, t, p)) {
+			return 0;
+		}
+	}
+	return 1;
 }
 
 // The strokes of a silkscreen under way.
@@ -3138,16 +3067,31 @@ static void stroke(struct strokes *ss, struct pcb_stroke st)
 	ss->s[ss->n++] = st;
 }
 
-// The ref statement of the part of the name, or NULL.
+// The ref statement of the part of the name, or NULL: its own, else
+// that of its narrowest group (a word that names a part is no group).
 static const struct pcb_stmt *ref_of(const struct pcb *b, const char *name)
 {
+	const struct pcb_stmt *group = NULL;
+	size_t most = 0;
+
 	for (size_t i = 0; i < b->nstmt; i++) {
-		if (!strcmp(b->stmt[i].w[0], "ref") &&
-		    !strcmp(b->stmt[i].w[1], name)) {
-			return &b->stmt[i];
+		const struct pcb_stmt *st = &b->stmt[i];
+		size_t n = 0;
+
+		if (strcmp(st->w[0], "ref") != 0) {
+			continue;
+		}
+		if (!strcmp(st->w[1], name)) {
+			return st;
+		}
+		n = strlen(st->w[1]);
+		if (n > most && of_group(name, st->w[1]) &&
+		    part_named(b, st->w[1]) < 0) {
+			group = st;
+			most = n;
 		}
 	}
-	return NULL;
+	return group;
 }
 
 // The height of the designator of a ref statement: its size, or else
@@ -3225,11 +3169,8 @@ enum {
 	// The places at a size: 4 sides, 2 ways, each gap; at all sizes.
 	SIZE_PLACES = 8 * RULE_GAPS,
 	RULE_PLACES = SIZE_PLACES * RULE_SIZES,
-	// The places a hint tries on a side, 2 ways, 3 alignments; and at
-	// a size, on the 4 sides.
-	SIDE_TRIES = 6,
-	HINT_TRIES = 4 * SIDE_TRIES,
-	TRIED_LEN = 40 // Room for the sides a hint tried.
+	// The places a hint tries on a side: 2 ways, 3 alignments.
+	SIDE_TRIES = 6
 };
 
 // The box of the text t at place q, of its capital height, turned or
@@ -3350,9 +3291,8 @@ static struct pcb_text ref_text(const char *text, const struct place *at,
 				size_t q, int bottom)
 {
 	double dn = stroke_descends(text) ? at->size / 3 : 0;
-	struct pcb_text t = {
-		q, bottom, bottom, text, at->size, at->x, at->y, 0
-	};
+	struct pcb_text t = { q,	bottom, bottom, 0, text,
+			      at->size, at->x,	at->y,	0 };
 
 	if (!at->rot) {
 		t.x = at->x + (bottom ? at->w : 0);
@@ -3595,8 +3535,11 @@ struct pcb_strokes pcb_silk(const struct pcb *b)
 
 			text_strokes(&sk.out, &pen, b->part[q].ref, &sk.at[q]);
 			sk.ref = pcb_grow(sk.ref, sk.nref, sizeof *sk.ref);
-			sk.ref[sk.nref++] = ref_text(b->part[q].ref, &sk.at[q],
-						     q, b->part[q].bottom);
+			sk.ref[sk.nref] = ref_text(b->part[q].ref, &sk.at[q], q,
+						   b->part[q].bottom);
+			sk.ref[sk.nref++].shrunk = sk.at[q].size <
+							   SILK_H - EPS &&
+						   !ref_of(b, b->part[q].name);
 		}
 	}
 	free_texts(&sk);
@@ -3639,179 +3582,177 @@ int pcb_ref_box(const struct pcb_strokes *ss, size_t q, double box[4])
 
 static const char *const sides[] = { "above", "below", "left", "right" };
 
-// The best place a hint found: what it needs, its side, alignment, turn
-// and size, and the part most in the way.
-struct hint {
-	double best;
-	int bs, ba, br;
-	double bz;
-	size_t who;
-};
-
-// Searches the places of the designator of part q by its courtyard c,
-// as the rule does, for a hint: from 0.8 mm down, the first size with
-// room; at each, on each side in order, either way (rot the first),
-// in the middle, at the start and the end; with none, what needs least
-// at 0.5 mm.  The designators placed are done.
-static struct hint hint_search(const struct pcb *b, size_t q,
-			       const struct texts *done, const double c[4],
-			       const int order[4], int rot)
+// The boxes of the designators among the strokes but part q's, to be
+// freed (free_done).
+static struct texts others_done(const struct pcb *b,
+				const struct pcb_strokes *ss, size_t q)
 {
-	static const int am[] = { 1, 0, 2 };
-	const struct pcb_part *p = &b->part[q];
-	struct hint h = { HUGE_VAL, -1, 1, 0, REF_MIN, b->npart };
-
-	for (int z = 0; z < RULE_SIZES && h.best > NO_NEED; z++) {
-		h.bs = -1;
-		for (int i = 0; i < HINT_TRIES; i++) {
-			struct place pl;
-			double at[2];
-			double t[4];
-			double e = NAN;
-			size_t wh = 0;
-			struct out_side os = { c, order[i / SIDE_TRIES] };
-
-			pl.size = SILK_H - (SILK_STEP * z);
-			pl.rot = rot != (i / 3) % 2;
-			place_dims(&pl, p->ref);
-			ref_at(sides[order[i / SIDE_TRIES]], am[i % 3], c,
-			       (struct dims){ pl.w, pl.h }, at);
-			pl.x = at[0];
-			pl.y = at[1];
-			place_box(&pl, t);
-			e = text_need(b, q, p->bottom, t, done, &os, &wh);
-			if (h.bs < 0 || e < h.best) {
-				h.best = e;
-				h.bs = order[i / SIDE_TRIES];
-				h.ba = am[i % 3];
-				h.br = pl.rot;
-				h.bz = pl.size;
-				h.who = wh;
-			}
-		}
-	}
-	return h;
-}
-
-// How far courtyard oc is out from courtyard c on side sd.
-static double out_by(const double c[4], const double oc[4], int sd)
-{
-	switch (sd) {
-	case 0:
-		return oc[1] - c[3];
-	case 1:
-		return c[1] - oc[3];
-	case 2:
-		return c[0] - oc[2];
-	default:
-		return oc[0] - c[2];
-	}
-}
-
-// The name of what is most in the way of the designator of part q: the
-// board edge, its own pads, or a neighbor.
-static const char *in_way(const struct pcb *b, size_t q, size_t who)
-{
-	if (who == b->npart) {
-		return "the board edge";
-	}
-	return who == q ? "its own pads" : b->part[who].name;
-}
-
-// Tells the hint h for the designator of part q, by its courtyard c,
-// into buf of room len.
-static void tell_hint(const struct pcb *b, size_t q, const struct hint *h,
-		      const double c[4], char *buf, size_t len)
-{
-	static const char *const ways[] = { "up", "down", "left", "right" };
-	static const char *const aligns[] = { " start", "", " end" };
-	const struct pcb_part *p = &b->part[q];
-	double best = ceil((h->best * TENTHS) - ROUND_SLACK) / TENTHS;
-
-	if (best == 0) {
-		(void)snprintf(buf, len, "; try: ref %s %s%s%s size %.1f",
-			       p->name, sides[h->bs], aligns[h->ba],
-			       h->br ? " rot 90" : "", h->bz);
-	} else if (best <= HINT_MOST) {
-		double oc[4];
-		double d = NAN;
-
-		pcb_court(&b->part[h->who], oc);
-		d = out_by(c, oc, h->bs);
-		(void)snprintf(
-			buf, len,
-			"; try: place %s %s of %s %.1f (%.1f mm more "
-			"%s)",
-			b->part[h->who].name, ways[h->bs], p->name,
-			ceil(((fmax(d, 0) + best) * TENTHS) - ROUND_SLACK) /
-				TENTHS,
-			best, sides[h->bs]);
-	} else {
-		(void)snprintf(buf, len,
-			       "; nothing within 2 mm: move %s or a neighbor "
-			       "(%s)",
-			       p->name, in_way(b, q, h->who));
-	}
-}
-
-void pcb_ref_hint(const struct pcb *b, const struct pcb_strokes *ss, size_t q,
-		  char *buf, size_t len)
-{
-	const struct pcb_part *p = &b->part[q];
-	const struct pcb_stmt *rs = ref_of(b, p->name);
 	struct texts done = { NULL, NULL, NULL, 0 };
-	double c[4];
-	double size = rs ? ref_size(rs) : REF_MIN;
-	struct dims d = { NAN, NAN };
-	struct place pz;
-	struct hint h;
-	int rot = 0;
-	int order[4];
-	int k = 0;
-	char tried[TRIED_LEN] = "";
 
 	done.box = pcb_alloc((b->npart + 1) * sizeof *done.box);
 	done.side = pcb_alloc((b->npart + 1) * sizeof *done.side);
 	done.owner = pcb_alloc((b->npart + 1) * sizeof *done.owner);
-	pcb_court(p, c);
-	rot = rs ? ref_turned(rs) : c[3] - c[1] > c[2] - c[0];
 	for (size_t o = 0; o < b->npart; o++) {
 		if (o != q && pcb_ref_box(ss, o, done.box[done.n])) {
 			done.side[done.n] = b->part[o].bottom;
 			done.owner[done.n++] = o;
 		}
 	}
-	// The sides in the order tried: a ref statement's alone, else the
-	// long ones first; the search then takes all four.
-	for (int i = 0; i < 4; i++) {
-		order[i] = rot ? (i + 2) % 4 : i;
-	}
-	for (int i = 0; rs && i < 4; i++) {
-		if (!strcmp(rs->w[2], sides[order[i]])) {
-			int t = order[0];
+	return done;
+}
 
-			order[0] = order[i];
-			order[i] = t;
+static void free_done(struct texts *done)
+{
+	free((void *)done->box);
+	free(done->side);
+	free(done->owner);
+}
+
+enum {
+	WAY_NAMES = 2, // The things in the way a full-size hint names,
+	WAY_LEN = 160 // and room for them.
+};
+
+// What is in the way of a box of text: how many things, and the names
+// of the first WAY_NAMES.
+struct way {
+	int n;
+	char names[WAY_LEN];
+};
+
+static void way_add(struct way *w, const char *what, const char *of,
+		    const char *pad)
+{
+	size_t k = strlen(w->names);
+
+	if (w->n < WAY_NAMES) {
+		(void)snprintf(w->names + k, sizeof w->names - k, "%s%s%s%s%s",
+			       w->n ? " and " : "", what, of, *pad ? "." : "",
+			       pad);
+	}
+	w->n++;
+}
+
+// The things in the way of box t of text of part q (text_need): the
+// board edge, the designators and courtyards of its side, the openings.
+static struct way way_of(const struct pcb *b, size_t q, const double t[4],
+			 const struct texts *done)
+{
+	int bottom = b->part[q].bottom;
+	struct way w = { 0, "" };
+
+	if (off_board(b, t)) {
+		way_add(&w, "the board edge", "", "");
+	}
+	for (size_t i = 0; i < done->n; i++) {
+		if (done->side[i] == bottom && overlap(t, done->box[i])) {
+			way_add(&w, "the designator of ",
+				pcb_ref(&b->part[done->owner[i]]), "");
 		}
 	}
-	for (int i = 0; i < (rs ? 1 : 4); i++) {
-		size_t used = strlen(tried);
+	for (size_t p = 0; p < b->npart; p++) {
+		const struct pcb_part *o = &b->part[p];
+		double r[4];
 
-		(void)snprintf(tried + used, sizeof tried - used, "%s%s",
-			       i ? ", " : "", sides[order[i]]);
+		if (!o->placed || !o->fp) {
+			continue;
+		}
+		pcb_court(o, r);
+		if (p != q && o->bottom == bottom && overlap(t, r)) {
+			way_add(&w, "the courtyard of ", pcb_ref(o), "");
+		}
+		for (size_t k = 0; k < o->fp->npad; k++) {
+			struct pcb_end at = { p, k };
+
+			if (pcb_opening(b, at, bottom, r) && overlap(t, r)) {
+				way_add(&w, "the mask opening of ", pcb_ref(o),
+					o->fp->pad[k].name);
+			}
+		}
 	}
-	h = hint_search(b, q, &done, c, order, rot);
-	pz.size = rs ? size : REF_MIN;
-	pz.rot = rot;
-	d = ref_dims(p->ref, &pz);
-	k = snprintf(buf, len, "; %s is %.2f x %.2f mm at %g (%s %s)", p->ref,
-		     d.w, d.h, rs ? size : REF_MIN,
-		     rs ? "tried" : "tried 0.8 to 0.5", tried);
+	return w;
+}
+
+// The full-size place of the designator of part q by its courtyard c on
+// side sd, aligned a (ref_align), turned or not, as a box.
+static void full_box(const struct pcb_part *p, const double c[4], int sd, int a,
+		     int rot, double t[4])
+{
+	struct place pl = { 0, 0, 0, 0, SILK_H, rot };
+	double at[2];
+
+	place_dims(&pl, p->ref);
+	ref_at(sides[sd], a, c, (struct dims){ pl.w, pl.h }, at);
+	pl.x = at[0];
+	pl.y = at[1];
+	place_box(&pl, t);
+}
+
+// Of the places of side sd at full size (3 alignments, 2 turns), the
+// one least in the way: its way, alignment and turn.
+static struct way side_best(const struct pcb *b, size_t q, int sd,
+			    const struct texts *done, int *ba, int *br)
+{
+	static const int am[] = { 1, 0, 2 };
+	const struct pcb_part *p = &b->part[q];
+	struct way best = { -1, "" };
+	double c[4];
+
+	pcb_court(p, c);
+	for (int i = 0; i < SIDE_TRIES && best.n != 0; i++) {
+		double t[4];
+		struct way w = { 0, "" };
+
+		full_box(p, c, sd, am[i % 3], i / 3, t);
+		w = way_of(b, q, t, done);
+		if (best.n < 0 || w.n < best.n) {
+			best = w;
+			*ba = am[i % 3];
+			*br = i / 3;
+		}
+	}
+	return best;
+}
+
+void pcb_ref_hint(const struct pcb *b, const struct pcb_strokes *ss, size_t q,
+		  char *buf, size_t len)
+{
+	static const char *const aligns[] = { " start", "", " end" };
+	const struct pcb_part *p = &b->part[q];
+	struct texts done = others_done(b, ss, q);
+	struct place pl = { 0, 0, 0, 0, SILK_H, 0 };
+	struct way w[4];
+	int ba[4] = { 1, 1, 1, 1 };
+	int br[4] = { 0, 0, 0, 0 };
+	int first = 0;
+	int second = -1;
+	int k = 0;
+
+	for (int sd = 0; sd < 4; sd++) {
+		w[sd] = side_best(b, q, sd, &done, &ba[sd], &br[sd]);
+		if (w[sd].n < w[first].n) {
+			first = sd;
+		}
+	}
+	free_done(&done);
+	if (w[first].n == 0) {
+		(void)snprintf(buf, len, "; try: ref %s %s%s%s", p->name,
+			       sides[first], aligns[ba[first]],
+			       br[first] ? " rot 90" : "");
+		return;
+	}
+	for (int sd = 0; sd < 4; sd++) {
+		if (sd != first && (second < 0 || w[sd].n < w[second].n)) {
+			second = sd;
+		}
+	}
+	place_dims(&pl, p->ref);
+	k = snprintf(buf, len,
+		     "; %s needs %.2f x %.2f mm; %s it is taken by %s", p->ref,
+		     pl.w, pl.h, sides[first], w[first].names);
 	k = k < 0 || (size_t)k >= len ? (int)len - 1 : k;
-	tell_hint(b, q, &h, c, buf + k, len - (size_t)k);
-	free((void *)done.box);
-	free(done.side);
-	free(done.owner);
+	(void)snprintf(buf + k, len - (size_t)k, "; %s by %s", sides[second],
+		       w[second].names);
 }
 
 // Appends t to s at *k.

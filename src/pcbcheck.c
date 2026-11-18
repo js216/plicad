@@ -27,7 +27,9 @@
 //   on a plane joins it by a neck no wider than a track or the copper of
 //   its other pad, with no via by it, so its pads heat alike;
 //   no silkscreen (a footprint's lines, a designator) runs over an
-//   opening of the solder mask, where it would be cut;
+//   opening of the solder mask, where it would be cut, and the rule
+//   makes no designator smaller than full size (a ref statement may);
+//   no designator is off the board or within the edge rule;
 //   no two courtyards on one side overlap, and no courtyard on either
 //   side, nor any via, comes into the keep-out of a hole (pcbfp(5)),
 //   whatever the nets;
@@ -375,6 +377,80 @@ static void check_parts(struct check *ck)
 	}
 }
 
+// Whether a name is the group's or of it: GROUP or GROUP.REST.
+static int in_group(const char *name, const char *group, size_t n)
+{
+	return !strncmp(name, group, n) && (!name[n] || name[n] == '.');
+}
+
+// The name in the source of a part: in a copy (block GROUP as SRC),
+// SRC.REST for GROUP.REST, through copies of copies.
+static char *source_name(const struct pcb *b, const char *name)
+{
+	char *s = pcb_strdup(name);
+
+	for (size_t pass = 0; pass < b->ncopy; pass++) {
+		for (size_t c = 0; c < b->ncopy; c++) {
+			const struct pcb_copy *cp = &b->copy[c];
+			size_t n = strlen(cp->group);
+			size_t room = strlen(cp->src) + strlen(s) + 1;
+			char *t = NULL;
+
+			if (!in_group(s, cp->group, n)) {
+				continue;
+			}
+			t = pcb_alloc(room);
+			(void)snprintf(t, room, "%s%s", cp->src, s + n);
+			free(s);
+			s = t;
+		}
+	}
+	return s;
+}
+
+// The ref statement a hint tells, past the part's name: " SIDE ...", or
+// NULL if it tells none.
+static const char *ref_tail(const char *hint, const char *name)
+{
+	static const char try_ref[] = "; try: ref ";
+	const char *s = hint ? strstr(hint, try_ref) : NULL;
+	size_t n = strlen(name);
+
+	if (!s || strncmp(s + strlen(try_ref), name, n) != 0) {
+		return NULL;
+	}
+	return s + strlen(try_ref) + n;
+}
+
+// The hint h into out (HINT_LEN long), its ref statement, of tail
+// (ref_tail, or NULL for none), naming the first n letters of name.
+static void renamed_hint(char *out, const char *h, const char *tail,
+			 const char *name, size_t n)
+{
+	if (tail) {
+		int lead = (int)(strstr(h, "; try: ref ") - h);
+
+		(void)snprintf(out, HINT_LEN, "%.*s; try: ref %.*s%s", lead, h,
+			       (int)n, name, tail);
+	} else {
+		(void)snprintf(out, HINT_LEN, "%s", h);
+	}
+}
+
+// The hint for the designator of part q (pcb_ref_hint) into out
+// (HINT_LEN long), its ref statement naming the part in the source.
+static void source_hint(const struct check *ck, const struct pcb_strokes *ss,
+			size_t q, char *out)
+{
+	const char *name = ck->b.part[q].name;
+	char h[HINT_LEN];
+	char *src = source_name(&ck->b, name);
+
+	pcb_ref_hint(&ck->b, ss, q, h, sizeof h);
+	renamed_hint(out, h, ref_tail(h, name), src, strlen(src));
+	free(src);
+}
+
 // Whether the designator of part q found no room.
 static int no_room(const struct pcb_strokes *ss, size_t q)
 {
@@ -395,7 +471,7 @@ static void refs_overlap(struct check *ck, const struct pcb_strokes *ss,
 	char hint[HINT_LEN];
 	size_t h = no_room(ss, qo[0]) && !no_room(ss, qo[1]) ? qo[0] : qo[1];
 
-	pcb_ref_hint(&ck->b, ss, h, hint, sizeof hint);
+	source_hint(ck, ss, h, hint);
 	(void)snprintf(msg, sizeof msg, "the designators of %s and %s overlap",
 		       label(ck, &ck->b.part[qo[0]]),
 		       label(ck, &ck->b.part[qo[1]]));
@@ -463,8 +539,7 @@ static int silk_over_pad(struct check *ck, const struct pcb_strokes *ss,
 				continue;
 			}
 			if (s->ref && s->part < ck->b.npart) {
-				pcb_ref_hint(&ck->b, ss, s->part, hint,
-					     sizeof hint);
+				source_hint(ck, ss, s->part, hint);
 			}
 			(void)snprintf(msg, sizeof msg,
 				       "the silkscreen of %s runs over pad %s",
@@ -476,6 +551,122 @@ static int silk_over_pad(struct check *ck, const struct pcb_strokes *ss,
 	return 0;
 }
 
+// The designators shrunk under way: each part's hint and the name it
+// has in the source, NULL for a part whose designator is not shrunk.
+struct shrunk {
+	char **hint;
+	char **src;
+};
+
+// Whether all the designators of the group, in the source, are shrunk
+// and told the same ref statement, tail; and more than one.
+static int group_alike(const struct check *ck, const struct shrunk *sh,
+		       const struct pcb_strokes *ss, const char *group,
+		       size_t n, const char *tail)
+{
+	size_t alike = 0;
+
+	for (size_t i = 0; i < ss->nt; i++) {
+		size_t o = ss->t[i].part;
+		const char *ot = NULL;
+		char *src = sh->src[o] ?
+				    NULL :
+				    source_name(&ck->b, ck->b.part[o].name);
+		int in = in_group(sh->src[o] ? sh->src[o] : src, group, n);
+
+		free(src);
+		if (!in) {
+			continue;
+		}
+		ot = sh->src[o] ? ref_tail(sh->hint[o], ck->b.part[o].name) :
+				  NULL;
+		if (!ot || strcmp(ot, tail) != 0) {
+			return 0;
+		}
+		alike++;
+	}
+	return alike > 1;
+}
+
+// Tells the designator of part q shrunk, its hint in the source's
+// names: the widest group whose designators all fail alike, else the
+// part in the source.
+static void tell_shrunk(struct check *ck, const struct shrunk *sh,
+			const struct pcb_strokes *ss, const struct pcb_text *t)
+{
+	size_t q = t->part;
+	const char *src = sh->src[q];
+	const char *tail = ref_tail(sh->hint[q], ck->b.part[q].name);
+	char msg[MSG_LEN];
+	char hint[HINT_LEN];
+	size_t n = strlen(src);
+
+	for (size_t k = 0; tail && src[k]; k++) {
+		if (src[k] == '.' && group_alike(ck, sh, ss, src, k, tail)) {
+			n = k;
+			break;
+		}
+	}
+	renamed_hint(hint, sh->hint[q], tail, src, n);
+	(void)snprintf(msg, sizeof msg,
+		       "the designator of %s is shrunk to %.1f mm",
+		       label(ck, &ck->b.part[q]), t->size);
+	fault_hint(ck, msg, t->x, t->y, hint);
+}
+
+// No designator is smaller than full size unless a ref statement asks.
+static void check_shrunk(struct check *ck, const struct pcb_strokes *ss)
+{
+	struct shrunk sh = { NULL, NULL };
+	size_t np = ck->b.npart + 1;
+
+	sh.hint = (char **)pcb_alloc(np * sizeof *sh.hint);
+	sh.src = (char **)pcb_alloc(np * sizeof *sh.src);
+	for (size_t i = 0; i < ss->nt; i++) {
+		size_t q = ss->t[i].part;
+
+		if (ss->t[i].shrunk) {
+			sh.hint[q] = pcb_alloc(HINT_LEN);
+			pcb_ref_hint(&ck->b, ss, q, sh.hint[q], HINT_LEN);
+			sh.src[q] = source_name(&ck->b, ck->b.part[q].name);
+		}
+	}
+	for (size_t i = 0; i < ss->nt; i++) {
+		if (ss->t[i].shrunk) {
+			tell_shrunk(ck, &sh, ss, &ss->t[i]);
+		}
+	}
+	for (size_t q = 0; q < np; q++) {
+		free(sh.hint[q]);
+		free(sh.src[q]);
+	}
+	free((void *)sh.hint);
+	free((void *)sh.src);
+}
+
+// No designator is off the board or within the edge rule of the outline
+// or a cutout.
+static void check_ref_edge(struct check *ck, const struct pcb_strokes *ss)
+{
+	for (size_t q = 0; q < ck->b.npart; q++) {
+		char msg[MSG_LEN];
+		char hint[HINT_LEN];
+		double a[4];
+
+		if (!pcb_ref_box(ss, q, a) ||
+		    pcb_edge_dist(&ck->b, 1, a, 0, NULL) >=
+			    ck->b.edge - SLACK) {
+			continue;
+		}
+		source_hint(ck, ss, q, hint);
+		(void)snprintf(msg, sizeof msg,
+			       "the designator of %s is off the board or "
+			       "within the edge rule",
+			       label(ck, &ck->b.part[q]));
+		fault_hint(ck, msg, a[0], a[1], hint);
+	}
+}
+
 // The silkscreen against the openings of the mask: one fault a part.
 static void check_silk(struct check *ck)
 {
@@ -484,6 +675,8 @@ static void check_silk(struct check *ck)
 	size_t off = (size_t)-1;
 
 	check_refs(ck, &ss);
+	check_shrunk(ck, &ss);
+	check_ref_edge(ck, &ss);
 	for (size_t i = 0; i < ss.n; i++) {
 		const double seg[4] = { s[i].x0, s[i].y0, s[i].x1, s[i].y1 };
 

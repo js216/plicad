@@ -52,8 +52,9 @@ via PIN WAY                          the way its plane via goes
 unplaced GROUP			   its parts not on the board yet
 block GROUP                          the group laid out alone
 block GROUP as GROUP                 a copy of the second, a block
-ref PART SIDE [ALIGN] [rot 90] [size H]
+ref PART|GROUP SIDE [ALIGN] [rot 90] [size H]
                                    its designator by its courtyard
+                                   (a group's: of each of its parts)
 text TEXT at X Y [size H] [bottom]   text on the silkscreen
 note TEXT                            for the readers
 .fi
@@ -145,6 +146,10 @@ default), in the stroke font of
 .IR vec (5),
 its pen 0.15 of H wide (0.12 mm at 0.8), its box grown by the
 descender for a text that has one.
+A ref statement of a group holds for each part of the group (its name
+the group's, or the group's and a dot and more) that has no ref
+statement of its own; of two groups, the narrower's holds; a word that
+names a part names the part, not a group, though it be one too.
 A designator with no ref statement takes the first place with room,
 centered on a side: from 0.8 mm down to 0.5 by 0.1; at each size on
 the long sides of its courtyard, then the short ones; on each reading
@@ -153,11 +158,13 @@ taller than wide), then the other way; and so as near the courtyard as
 fits, from the gap the placer leaves out by 0.1 mm to 0.95.
 Room is clear of the mask openings and of the courtyards of the other
 parts of its side, of the designators of its side placed before it,
-and inside the board by the edge rule; the designators with the fewest
+and inside the board by the edge rule (of the outline and the
+cutouts); the designators with the fewest
 places clear (designators aside) choose first, each taking its room,
 and one with no room takes its first place, which
 .IR pcbcheck (1)
-tells.
+tells; so does it each designator the rule makes smaller than 0.8 mm,
+which only a ref statement's size may ask for.
 Every program computes them alike, and no part moves for them.
 .PP
 A near statement puts a part, or a block whole (its one part that no
@@ -236,7 +243,8 @@ copper.
 Nothing of the copy is placed or routed: its sections are copied anew
 from SOURCE's in each run, after SOURCE is laid out.
 The statements of SOURCE about its parts and nets (its blocks, the
-place statements against its own parts, and its ref, width, path, fork
+place statements against its own parts, and its ref (of a part, of a
+group in it or of itself), width, path, fork
 and via statements naming none outside it) hold for the copy, renamed;
 so the copy's parts need no statements of their own, and a statement
 of the copy placing what one of SOURCE's places is a fault, naming the
