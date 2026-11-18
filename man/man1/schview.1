@@ -27,9 +27,40 @@ no stroke thinner than a pixel, and everything is drawn by OpenGL, smoothed by m
 shaded by their distance, in linear light.
 .PP
 It opens fitted to the sheet, as Space fits it; the wheel zooms round
-the pointer and the left button drags the view.
-A pointer of a drag at an edge of its monitor goes round to the other
-edge, and the view pans on.
+the pointer and the right or middle button drags the view.
+A pointer of such a drag at an edge of its monitor goes round to the
+other edge, and the view pans on.
+A drag of the left button draws a box from where it started to the
+pointer, and selects parts on the page shown as it is let go, by the
+way it went across:
+.TP
+.B window
+to the right (or neither way, straight up or down): its outline whole
+over a blue shade; it selects each part all of whose drawing lies
+inside the box;
+.TP
+.B crossing
+to the left: its outline dashed over a green shade; it selects each
+part any of whose drawing meets the box, a pixel of a line, a polygon
+or a dot itself, not its bounding box.
+.PP
+Either way the drawing of a part is its records
+.RI ( vec (5))
+but its text records, its labels (designator, value, pin numbers): a
+window may cut through a label, and a crossing that meets only the labels
+of a part does not select it.
+The box selects the parts afresh, or, with Shift held at the press,
+adds them to those selected; it clears the net selected, and prints
+the parts selected on stdout as
+.B select
+and then
+.B add
+.I NAME
+for each (a box of none prints
+.B select
+alone).
+A left drag does not go round the monitor.
+.PP
 A click within 3 pixels of the box of an element of a part (its
 symbol's body, or one of its texts: designator, value, pin numbers)
 selects the part, of the smallest such element under the pointer, and
@@ -38,6 +69,11 @@ prints
 .I NAME
 on stdout; a click on none clears the selection here alone and prints
 nothing.
+With Shift, a click on a part adds it to the selection, or takes it
+out if it is selected, the others kept, and prints the parts selected
+as a box does; on none it does nothing.
+With more than one part selected, the upper right corner says how
+many, as 3 parts.
 A click within 3 pixels of a wire, a junction dot or a pin's end, out
 of any part (a part wins), selects the net: its wires, dots and flags
 with their names are drawn light cyan and its name stands in a black
@@ -51,7 +87,7 @@ A click on a port's circle or name goes to the first page of its list
 other than the one shown, centered on its port there at the same zoom;
 a click on a page number of its list goes to that page; on its own
 number, a bracket or a comma, nothing.
-The selected part, its symbol, pins and labels, is drawn light cyan
+A selected part, its symbol, pins and labels, is drawn light cyan
 (#A0FFFF): its relative luminance, 0.86, is 1.8 times the khaki's, 0.48,
 so the change shows without color too.
 Each note of the sheet is a khaki box with the letter N in it; the
@@ -69,16 +105,17 @@ The keys:
 .PP
 .RS
 .nf
-c           center the selected part; if it is centered
-            already (its box's middle within a pixel of the
-            window's), or none is selected, zoom in two times
-            about the middle of the window: the first press
-            centers, each next one zooms
+c           center the parts selected, by the box of them all;
+            if it is centered already (its middle within a
+            pixel of the window's), or none is selected, zoom
+            in two times about the middle of the window: the
+            first press centers, each next one zooms
 C           as c, but zoom out two times
 Space       fit the sheet: its frame at the edge of the window
 F5          read the file again, the view kept; Loading...
             in the upper right corner meanwhile
-Esc         deselect, here alone; hide the help
+Esc         deselect the parts and the net, here alone; hide
+            the help
 ?           a help of the keys, on and off
 q           quit
 .fi
@@ -87,9 +124,12 @@ q           quit
 It reads commands on stdin, a line each:
 .B select
 .I NAME
-selects,
+selects that part alone,
+.B add
+.I NAME
+adds it to the parts selected (and clears the net selected),
 .B select
-clears (for scripts: the viewers never send it), and
+clears, and
 .B center
 is c, exactly;
 .B fit

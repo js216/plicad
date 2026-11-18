@@ -41,10 +41,43 @@ A file of no layer known is gray.
 The window's title is the directory of the first file as given, a
 slash at the end (./ for none).
 It opens fitted to all the layers loaded, shown or not, as Space fits
-them; the wheel zooms round the pointer and the left button drags the
-view.
-A pointer of a drag at an edge of its monitor goes round to the other
-edge, and the view pans on.
+them; the wheel zooms round the pointer and the right or middle
+button drags the view.
+A pointer of such a drag at an edge of its monitor goes round to the
+other edge, and the view pans on.
+A drag of the left button draws a box from where it started to the
+pointer, and selects parts as it is let go, by the way it went across:
+.TP
+.B window
+to the right (or neither way, straight up or down): its outline whole
+over a blue shade; it selects each part all of whose drawing on the
+layers shown lies inside the box;
+.TP
+.B crossing
+to the left: its outline dashed over a green shade; it selects each
+part any of whose drawing on the layers shown meets the box, a pixel of a
+line, a polygon or a disk itself, not its bounding box (a hairline
+counts its 1.5 pixels).
+.PP
+Either way the drawing of a part is its records
+.RI ( vec (5))
+but its text records, its labels (its designator, as
+.IR pcbvec (1)
+writes it): a window may cut through a label, and a crossing that
+meets only the labels of a part does not select it.
+The box selects the parts afresh, or, with Shift held at the press,
+adds them to those selected; it clears the track selected, and prints
+the parts selected on stdout as
+.B select
+and then
+.B add
+.I NAME
+for each (a box of none prints
+.B select
+alone).
+A left drag does not go round the monitor; a drag of the right or the
+middle button moves the view.
+.PP
 A click within 3 pixels of the box of an element of a part on a layer
 shown (a pad, its silk outline, its courtyard, its designator) selects
 the part, of the smallest such element under the pointer, and prints
@@ -52,6 +85,11 @@ the part, of the smallest such element under the pointer, and prints
 .I NAME
 on stdout; a click on none clears the selection here alone and prints
 nothing.
+With Shift, a click on a part adds it to the selection, or takes it
+out if it is selected, the others kept, and prints the parts selected
+as a box does; on none it does nothing.
+With more than one part selected, the upper right corner says how
+many, as 3 parts.
 A click on a track, out of the pads, on a layer of copper shown, the
 topmost first, selects its connected track as KiCad does: the tracks of
 its net joined to it end to end where the end is in no pad (from pad to
@@ -70,7 +108,7 @@ power:outputs.ch1.gain.vp  width 0.500 mm = 19.7 mil  routed 12.34 mm = 485.8 mi
 stroke font, its capitals 14 pixels high whatever the zoom, as
 Loading..., and the bar and the help), the part
 selected is cleared and nothing is printed; a click on anything else clears it.
-The selected part's records are drawn brightened as KiCad draws a
+A selected part's records are drawn brightened as KiCad draws a
 selected item: each color c of brightness br (0.299 r + 0.587 g +
 0.117 b) goes toward white by f = 0.25 + br^3, or, if that changes
 its brightness by less than 0.05, darkens by 20% with its blue raised
@@ -93,18 +131,18 @@ d           the holes
 a, A        all the layers on, all off (not z)
 z           draw the zones filled or as their outlines (at
             first outlines)
-c           center the selected part; if it is centered
-            already (its box's middle within a pixel of the
-            window's), or none is selected, zoom in two times
-            about the middle of the window: the first press
-            centers, each next one zooms
+c           center the parts selected, by the box of them all;
+            if it is centered already (its middle within a
+            pixel of the window's), or none is selected, zoom
+            in two times about the middle of the window: the
+            first press centers, each next one zooms
 C           as c, but zoom out two times
 l           show or hide the bar of the layers
 Space       fit all
 F5          read the files again, the view, the layers shown and
             their order kept; Loading... in the upper right corner
             meanwhile
-Esc         deselect the part and the track, here alone; hide
+Esc         deselect the parts and the track, here alone; hide
             the help
 ?           a help of the keys, on and off
 q           quit
@@ -140,9 +178,12 @@ The pointer over a key names it at once, under the bar ("top copper
 It reads commands on stdin, a line each:
 .B select
 .I NAME
-selects,
+selects that part alone,
+.B add
+.I NAME
+adds it to the parts selected (and clears the track selected),
 .B select
-clears (for scripts: the viewers never send it);
+clears;
 .BR "layer top" ,
 .BR "layer bottom" ,
 .B layer

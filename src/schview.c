@@ -11,8 +11,9 @@
 // that page), in an X11 window by OpenGL,
 // on black, its text and its frame khaki, the rest a whiter gray
 // (vecgl.h).  It opens fitted to the sheet, as Space
-// fits it; the wheel zooms round the pointer and the left button drags
-// the view.  A click within 3 pixels of the box of an element of a part
+// fits it; the wheel zooms round the pointer, the right or middle button
+// drags the view and the left button a box that selects (vecgl.h).  A
+// click within 3 pixels of the box of an element of a part
 // (its symbol's body, a text of it) selects the part, of the smallest
 // such element, and prints "select NAME" on stdout; a click on none
 // clears the selection here alone, and prints nothing.  A click on a
@@ -81,18 +82,22 @@ static const double khaki[3] = { 0xbb / 255.0, 0xbb / 255.0, 0x99 / 255.0 };
 static const double magenta[3] = { 1, 0x80 / 255.0, 1 };
 
 static const char *const help[] = {
-	"left drag       move",
+	"right drag      move (or middle drag)",
 	"wheel           zoom",
 	"click           select a part, print its name; on none, clear",
+	"left drag right select the parts wholly inside (labels aside)",
+	"left drag left  select the parts it touches (labels aside)",
+	"Shift click     add a part to the selection, or take it out",
+	"Shift drag      add the parts of the box",
 	"click a wire    select its net (a dot, a pin's end, a global too)",
 	"space           fit all",
 	"PgDn PgUp       next, previous page",
 	"g N Enter       go to page N",
 	"click a port    the first other page it lists; a number, that page",
 	"F5              read the file again",
-	"Esc             deselect the part and the net, hide this help",
-	"c               center the selected part; centered: zoom in",
-	"C               center the selected part; centered: zoom out",
+	"Esc             deselect the parts and the net, hide this help",
+	"c               center the parts selected; centered: zoom in",
+	"C               center the parts selected; centered: zoom out",
 	"?               this help, on and off",
 	"q               quit",
 	NULL,
@@ -199,7 +204,7 @@ static void color(struct vg *vg, const struct vg_run *r)
 		c = black;
 	} else if (in_hover_group(sv, r->part)) {
 		c = magenta;
-	} else if ((r->part >= 0 && r->part == sv->vg.sel) ||
+	} else if (vg_selected(&sv->vg, r->part) ||
 		   (r->net >= 0 && r->net == sv->sel_net)) {
 		c = cyan;
 	} else if (r->text || r->frame) {
@@ -517,7 +522,7 @@ static int flag_click(struct schv *sv, double x, double y, double tol)
 		}
 		if (!f->port) {
 			sv->sel_net = vg_net(&sv->vg, f->net);
-			sv->vg.sel = -1;
+			vg_select(&sv->vg, -1);
 		} else if (at == 0) {
 			size_t p = first_other(sv, f);
 
@@ -601,7 +606,7 @@ static int click(struct vg *vg, int px, int py)
 		if (hypot(x - h->a[0] - (u * dx), y - h->a[1] - (u * dy)) <=
 		    h->r + tol) {
 			sv->sel_net = h->net;
-			sv->vg.sel = -1;
+			vg_select(&sv->vg, -1);
 			return 1;
 		}
 	}
@@ -1026,6 +1031,22 @@ static void load(struct schv *sv)
 	}
 }
 
+// Parts added to the selection: the net cleared.
+static void clear(struct vg *vg)
+{
+	struct schv *sv = vg->user;
+
+	sv->sel_net = -1;
+}
+
+// Whether the file is of the page shown: a box selects on it alone.
+static int shows(struct vg *vg, const struct vg_file *f)
+{
+	struct schv *sv = vg->user;
+
+	return f == sv->pages[sv->now];
+}
+
 static void reload(struct vg *vg)
 {
 	struct schv *sv = vg->user;
@@ -1053,7 +1074,9 @@ int main(int argc, char **argv)
 					    .command = command,
 					    .click = click,
 					    .move = move,
-					    .reload = reload };
+					    .reload = reload,
+					    .clear = clear,
+					    .shows = shows };
 	struct schv ctx;
 	int i = 0;
 

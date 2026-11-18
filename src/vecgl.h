@@ -8,7 +8,9 @@
 // of records alike, so a frame is a few calls and zooming or panning
 // only changes the matrix.  The viewer round them (vg_start, vg_loop)
 // is what schview and pcbview share: the window, the view, the mouse,
-// the common keys and commands, the selection and the stdin of
+// the common keys and commands, the selection (by a click, or by a box
+// of a left drag: to the right a window, the parts wholly inside, to the
+// left a crossing, the parts it meets; labels aside) and the stdin of
 // cross-probing.
 
 #ifndef VECGL_H
@@ -42,6 +44,10 @@ struct vg_file {
 	struct vg_elem *elem;
 	size_t nrun, nelem, ntri, nseg;
 	double box[4]; // Of all it draws.
+	// The same off the GPU, for a box selection: the triangles' points
+	// (x y, ntri * 3 of them), and each segment as x0 y0 x1 y1 and its
+	// half width (in pixels, as -W, if below 0).
+	float *tri, *seg;
 };
 
 struct vg;
@@ -61,6 +67,10 @@ struct vg_viewer {
 	int (*click)(struct vg *vg, int x, int y);
 	int (*move)(struct vg *vg, int x, int y);
 	void (*reload)(struct vg *vg); // F5: the files again, the view kept.
+	// Parts added to the selection clear the viewer's own (a net, a
+	// track), and a box selects in the files it shows (all, if NULL).
+	void (*clear)(struct vg *vg);
+	int (*shows)(struct vg *vg, const struct vg_file *f);
 	// The window's title is the directory of the first file, not the
 	// file (the layers of a board).
 	int dir_title;
@@ -75,8 +85,8 @@ enum {
 // GPU, and what the viewer round it keeps (user).
 struct vg {
 	// The view: the point at the center, pixels a unit, the window, the
-	// part selected (-1 none), and the pixels at the top a viewer keeps
-	// for itself (the help stands under them).
+	// first of the parts selected (-1 none), and the pixels at the top a
+	// viewer keeps for itself (the help stands under them).
 	double x, y, zoom;
 	// The share of the window that fit gives the box, 0.95 unless set.
 	double fill;
@@ -102,9 +112,14 @@ struct vg {
 	int srgb, help, fresh, redraw, loading;
 	char shot[VG_SHOT_LEN];
 	double fit_box[4];
+	// The parts selected: a flag a part, for nchosen parts, and how
+	// many are set.
+	unsigned char *chosen;
+	size_t nchosen, nsel;
 	// A drag: the button down, whether it moved, the last point and the
-	// monitor of the pointer.
-	int down, moved, lx, ly, mon[4];
+	// monitor of the pointer, the point it started at, and whether Shift
+	// was down (it adds to the selection).
+	int down, moved, lx, ly, mon[4], ax, ay, add;
 	// The names of the parts, nets and classes of nets (vecgl.c).
 	char **parts, **nets, **classes;
 	size_t nparts, nnets;
@@ -161,9 +176,21 @@ void vg_draw(struct vg *vg, const struct vg_file *f,
 // its distance).
 void vg_pick(const struct vg_file *f, double x, double y, double tol, int *best,
 	     double *area);
+// Grows box[p], for each part p, by what the part draws in f, its texts
+// (labels) aside.
+void vg_drawn_boxes(const struct vg_file *f, double (*box)[4]);
+// Sets hit[p] for each part p of which anything f draws, its texts
+// aside, touches box b; a width in pixels is px units a pixel.
+void vg_touching(const struct vg_file *f, const double b[4], double px,
+		 unsigned char *hit);
+// Whether the part is selected.
+int vg_selected(const struct vg *vg, int part);
+// Selects the part alone; -1 clears the selection.
+void vg_select(struct vg *vg, int part);
 // Makes the shader of the segments (in a context of OpenGL).
 void vg_init(struct vg *vg);
-// The box of the elements of a part in all the files read.
+// The box of the elements of a part in all the files read (empty, its
+// right left of its left, for none).
 void vg_part_box(struct vg *vg, int part, double b[4]);
 // The index of the part of the name, added if new; its name.
 int vg_part(struct vg *vg, const char *s);

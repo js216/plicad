@@ -44,6 +44,9 @@
 #define PICK_PIXELS 3.0 // How near a click picks, in pixels.
 #define CENTER_PIXELS 1.0 // A selection this near the middle is centered.
 #define CENTER_ZOOM 2.0 // The zoom of c, in; of C, out.
+#define BAND_SHADE 0.15F // The opacity of the inside of a box dragged.
+#define PIXEL_MIDDLE 0.5 // The middle of a pixel, from its corner.
+#define FAR 1e300 // Past any box: where one to grow starts.
 enum {
 	VG_WIDTH = 1000, // The first size of the window.
 	VG_HEIGHT = 700,
@@ -57,9 +60,14 @@ enum {
 	ATTR_SAMPLE_BUFFERS = 19, // sRGB, the sample buffers and the samples.
 	ATTR_SAMPLES = 21,
 	PROP_LONGS = 32, // The format of a property of longs.
+	BUTTON_SELECT = 1, // A drag of it selects a box, of the others pans.
+	BUTTON_PAN_LAST = 3,
 	BUTTON_WHEEL_UP = 4,
 	BUTTON_WHEEL_DOWN = 5,
-	COMMANDS_LEN = 4096 // Room for the commands not yet read.
+	BAND_DASH = 4, // The pixels of a dash of a crossing box, and its
+	BAND_PATTERN = 0x0F0F, // pattern, a dash and a gap.
+	COMMANDS_LEN = 4096, // Room for the commands not yet read.
+	COUNT_LEN = 32 // Room for the count of the parts selected.
 };
 
 void vg_setup(struct vg *vg, void *user)
@@ -73,6 +81,77 @@ void vg_setup(struct vg *vg, void *user)
 	vg->fresh = 1;
 	vg->redraw = 1;
 	vg->user = user;
+}
+
+int vg_selected(const struct vg *vg, int part)
+{
+	return part >= 0 && (size_t)part < vg->nchosen && vg->chosen[part];
+}
+
+// Takes the part into the selection (on) or out of it; sel becomes the
+// first part selected.
+static void choose(struct vg *vg, int part, int on)
+{
+	size_t p = (size_t)part;
+
+	if (part < 0) {
+		return;
+	}
+	if (p >= vg->nchosen) {
+		unsigned char *c = realloc(vg->chosen, p + 1);
+
+		if (!c) {
+			(void)fprintf(stderr, "out of memory\n");
+			exit(2);
+		}
+		memset(c + vg->nchosen, 0, p + 1 - vg->nchosen);
+		vg->chosen = c;
+		vg->nchosen = p + 1;
+	}
+	if (on && !vg->chosen[p]) {
+		vg->nsel++;
+	} else if (!on && vg->chosen[p]) {
+		vg->nsel--;
+	}
+	vg->chosen[p] = (unsigned char)(on != 0);
+	vg->sel = -1;
+	for (size_t i = 0; vg->sel < 0 && i < vg->nchosen; i++) {
+		vg->sel = vg->chosen[i] ? (int)i : -1;
+	}
+}
+
+void vg_select(struct vg *vg, int part)
+{
+	if (vg->chosen) {
+		memset(vg->chosen, 0, vg->nchosen);
+	}
+	vg->nsel = 0;
+	vg->sel = -1;
+	choose(vg, part, 1);
+}
+
+// Prints the parts selected for the other viewer: a part alone as
+// "select NAME"; else "select", then "add NAME" for each.
+static void report(struct vg *vg, int alone)
+{
+	if (alone) {
+		printf("select %s\n", vg_part_name(vg, vg->sel));
+		return;
+	}
+	printf("select\n");
+	for (size_t i = 0; i < vg->nchosen; i++) {
+		if (vg->chosen[i]) {
+			printf("add %s\n", vg_part_name(vg, (int)i));
+		}
+	}
+}
+
+// Parts added to the selection clear the viewer's own (a net, a track).
+static void clear_own(struct vg *vg)
+{
+	if (vg->viewer->clear) {
+		vg->viewer->clear(vg);
+	}
 }
 
 static double linear(double c)
@@ -174,6 +253,43 @@ static void take_shot(struct vg *vg)
 	*vg->shot = 0;
 }
 
+// Whether a left drag selects by crossing: it goes from right to left.
+// One straight up or down is a window, as one to the right.
+static int crossing(const struct vg *vg, int px)
+{
+	return px < vg->ax;
+}
+
+// The box of a left drag under way, from the middle of the pixel of the
+// press to that of the pointer: a window outlined whole over a shade of
+// blue, a crossing dashed over a shade of green.
+static void band(struct vg *vg)
+{
+	double x0 = vg->ax + PIXEL_MIDDLE;
+	double y0 = vg->h - vg->ay - PIXEL_MIDDLE;
+	double x1 = vg->lx + PIXEL_MIDDLE;
+	double y1 = vg->h - vg->ly - PIXEL_MIDDLE;
+	int cross = crossing(vg, vg->lx);
+
+	if (vg->down != BUTTON_SELECT || !vg->moved) {
+		return;
+	}
+	glColor4f(0, cross ? 1 : 0, cross ? 0 : 1, BAND_SHADE);
+	glRectd(x0, y0, x1, y1);
+	glColor3f(1, 1, 1);
+	if (cross) {
+		glEnable(GL_LINE_STIPPLE);
+		glLineStipple(BAND_DASH, BAND_PATTERN);
+	}
+	glBegin(GL_LINE_LOOP);
+	glVertex2d(x0, y0);
+	glVertex2d(x1, y0);
+	glVertex2d(x1, y1);
+	glVertex2d(x0, y1);
+	glEnd();
+	glDisable(GL_LINE_STIPPLE);
+}
+
 // A frame: the viewer's drawing in linear light, multisampled, over its
 // ground; its overlay and the help as they are; the picture asked for.
 static void frame(struct vg *vg)
@@ -210,6 +326,14 @@ static void frame(struct vg *vg)
 	glOrtho(0, vg->w, 0, vg->h, -1, 1);
 	if (vg->viewer->overlay) {
 		vg->viewer->overlay(vg);
+	}
+	band(vg);
+	if (vg->nsel > 1) {
+		char t[COUNT_LEN];
+
+		// It fits: a number and a word.
+		(void)snprintf(t, sizeof t, "%zu parts", vg->nsel);
+		vg_corner(vg, t);
 	}
 	if (vg->loading) {
 		vg_corner(vg, "Loading...");
@@ -441,19 +565,95 @@ static void wrap(struct vg *vg, const XMotionEvent *e, const int m[4], int *lx,
 	*ly += y - e->y_root;
 }
 
-// A click: the viewer's own (its bar), or the part there, or clear.
+// A click: the viewer's own (its bar), or the part there alone, or
+// clear; with Shift, the part there in or out of the selection.
 static void click(struct vg *vg, int px, int py)
 {
-	if (!vg->viewer->click || !vg->viewer->click(vg, px, py)) {
-		struct pixel p = from_middle(vg, px, py);
+	struct vg_point w = vg_point_at(vg, px, py);
+	int part = -1;
 
-		vg->sel = vg->viewer->pick(vg, vg->x + (p.x / vg->zoom),
-					   vg->y - (p.y / vg->zoom),
-					   PICK_PIXELS / vg->zoom);
+	if (vg->add) {
+		part = vg->viewer->pick(vg, w.x, w.y, PICK_PIXELS / vg->zoom);
+		if (part >= 0) {
+			choose(vg, part, !vg_selected(vg, part));
+			clear_own(vg);
+			report(vg, 0);
+		}
+	} else if (!vg->viewer->click || !vg->viewer->click(vg, px, py)) {
+		vg_select(vg, vg->viewer->pick(vg, w.x, w.y,
+					       PICK_PIXELS / vg->zoom));
 		if (vg->sel >= 0) {
-			printf("select %s\n", vg_part_name(vg, vg->sel));
+			report(vg, 1);
 		}
 	}
+}
+
+// Whether box a lies wholly inside box b.
+static int inside(const double a[4], const double b[4])
+{
+	return a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3];
+}
+
+// The parts a box b selects, into in, a flag a part: in a window those
+// whose drawing in the files shown lies wholly inside it, in a crossing
+// those of which any touches it; their labels aside.
+static void box_parts(struct vg *vg, const double b[4], int cross,
+		      unsigned char *in)
+{
+	double(*box)[4] = malloc((vg->nparts + 1) * sizeof *box);
+
+	if (!box) {
+		(void)fprintf(stderr, "out of memory\n");
+		exit(2);
+	}
+	for (size_t p = 0; p < vg->nparts; p++) {
+		box[p][0] = box[p][1] = FAR;
+		box[p][2] = box[p][3] = -FAR;
+	}
+	for (size_t i = 0; i < vg->nfiles; i++) {
+		const struct vg_file *f = vg->files[i];
+
+		if (vg->viewer->shows && !vg->viewer->shows(vg, f)) {
+			continue;
+		}
+		if (cross) {
+			vg_touching(f, b, 1 / vg->zoom, in);
+		} else {
+			vg_drawn_boxes(f, box);
+		}
+	}
+	for (size_t p = 0; !cross && p < vg->nparts; p++) {
+		in[p] = box[p][2] >= box[p][0] && inside(box[p], b);
+	}
+	free((void *)box);
+}
+
+// A left drag let go at (px, py): the parts its box selects are
+// selected, added to those selected with Shift.
+static void select_box(struct vg *vg, int px, int py)
+{
+	struct vg_point a = vg_point_at(vg, vg->ax, vg->ay);
+	struct vg_point c = vg_point_at(vg, px, py);
+	double b[4] = { fmin(a.x, c.x), fmin(a.y, c.y), fmax(a.x, c.x),
+			fmax(a.y, c.y) };
+	unsigned char *in = calloc(vg->nparts + 1, 1);
+
+	if (!in) {
+		(void)fprintf(stderr, "out of memory\n");
+		exit(2);
+	}
+	box_parts(vg, b, crossing(vg, px), in);
+	if (!vg->add) {
+		vg_select(vg, -1);
+	}
+	for (size_t p = 0; p < vg->nparts; p++) {
+		if (in[p]) {
+			choose(vg, (int)p, 1);
+		}
+	}
+	free(in);
+	clear_own(vg);
+	report(vg, 0);
 }
 
 void vg_fit(struct vg *vg, const double box[4])
@@ -470,14 +670,32 @@ static int centered(const struct vg *vg, double x, double y)
 	       fabs(y - vg->y) * vg->zoom <= CENTER_PIXELS;
 }
 
-// c (in 1) and C (in 0): centers the selected part; if it is centered
-// already, or none is selected, zooms in two times (out for C) about the
-// middle of the window.
+// The box of the parts selected; empty for none.
+static void chosen_box(struct vg *vg, double b[4])
+{
+	b[0] = b[1] = FAR;
+	b[2] = b[3] = -FAR;
+	for (size_t i = 0; i < vg->nchosen; i++) {
+		double o[4];
+
+		if (!vg->chosen[i]) {
+			continue;
+		}
+		vg_part_box(vg, (int)i, o);
+		for (int j = 0; o[2] >= o[0] && j < 4; j++) {
+			b[j] = j < 2 ? fmin(b[j], o[j]) : fmax(b[j], o[j]);
+		}
+	}
+}
+
+// c (in 1) and C (in 0): centers the box of the parts selected; if it is
+// centered already, or none is selected, zooms in two times (out for C)
+// about the middle of the window.
 static void center(struct vg *vg, int in)
 {
 	double b[4];
 
-	vg_part_box(vg, vg->sel, b);
+	chosen_box(vg, b);
 	if (b[2] >= b[0] &&
 	    !centered(vg, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2)) {
 		vg->x = (b[0] + b[2]) / 2;
@@ -492,9 +710,12 @@ static void center(struct vg *vg, int in)
 static void command(struct vg *vg, const char *s)
 {
 	if (!strcmp(s, "select")) {
-		vg->sel = -1;
+		vg_select(vg, -1);
 	} else if (!strncmp(s, "select ", strlen("select "))) {
-		vg->sel = vg_part(vg, s + strlen("select "));
+		vg_select(vg, vg_part(vg, s + strlen("select ")));
+	} else if (!strncmp(s, "add ", strlen("add "))) {
+		choose(vg, vg_part(vg, s + strlen("add ")), 1);
+		clear_own(vg);
 	} else if (!strcmp(s, "center")) {
 		center(vg, 1);
 	} else if (!strncmp(s, "shot ", strlen("shot "))) {
@@ -512,7 +733,7 @@ static void command(struct vg *vg, const char *s)
 	} else if (!strcmp(s, "fit")) {
 		fit(vg);
 	} else if (!strcmp(s, "reload") && vg->viewer->reload) {
-		vg->sel = -1;
+		vg_select(vg, -1);
 		vg->viewer->reload(vg);
 	} else if (vg->viewer->command) {
 		vg->viewer->command(vg, s);
@@ -532,33 +753,56 @@ static KeySym key_of(XEvent *e)
 	return kp >= XK_KP_1 && kp <= XK_KP_9 ? kp - XK_KP_1 + XK_1 : k;
 }
 
-// A mouse event: the wheel, a drag of the first button, a click, or a
-// move; returns 0 for another event.  asked is whether a frame is asked
-// by an earlier event of the batch.
+// A drag goes on to the pointer of e: the left button's box grows;
+// another button pans the view, the pointer going round its monitor.
+static void drag_to(struct vg *vg, const XMotionEvent *e)
+{
+	int pan = vg->down != BUTTON_SELECT;
+
+	vg->moved = vg->moved || e->x != vg->lx || e->y != vg->ly;
+	if (pan) {
+		drag(vg, e->x - vg->lx, e->y - vg->ly);
+	}
+	vg->lx = e->x;
+	vg->ly = e->y;
+	if (pan) {
+		wrap(vg, e, vg->mon, &vg->lx, &vg->ly);
+	}
+}
+
+// A press of a button but the wheel: a drag begins, Shift adding.
+static void press(struct vg *vg, const XButtonEvent *e)
+{
+	vg->down = (int)e->button;
+	vg->moved = 0;
+	vg->lx = vg->ax = e->x;
+	vg->ly = vg->ay = e->y;
+	vg->add = (e->state & (unsigned)ShiftMask) != 0;
+	monitor(vg, e->x_root, e->y_root, vg->mon);
+}
+
+// A mouse event: the wheel, a drag (of the left button a box, of the
+// others the view), a click, or a move; returns 0 for another event.
+// asked is whether a frame is asked by an earlier event of the batch.
 static int mouse(struct vg *vg, XEvent *e, int asked)
 {
+	unsigned b = e->xbutton.button;
+
 	if (e->type == ButtonPress &&
-	    (e->xbutton.button == BUTTON_WHEEL_UP ||
-	     e->xbutton.button == BUTTON_WHEEL_DOWN)) {
+	    (b == BUTTON_WHEEL_UP || b == BUTTON_WHEEL_DOWN)) {
 		wheel(vg, from_middle(vg, e->xbutton.x, e->xbutton.y),
-		      e->xbutton.button == BUTTON_WHEEL_UP ? 1 : -1);
-	} else if (e->type == ButtonPress && e->xbutton.button == 1) {
-		vg->down = 1;
-		vg->moved = 0;
-		vg->lx = e->xbutton.x;
-		vg->ly = e->xbutton.y;
-		monitor(vg, e->xbutton.x_root, e->xbutton.y_root, vg->mon);
+		      b == BUTTON_WHEEL_UP ? 1 : -1);
+	} else if (e->type == ButtonPress && !vg->down &&
+		   b <= BUTTON_PAN_LAST) {
+		press(vg, &e->xbutton);
 	} else if (e->type == MotionNotify && vg->down) {
-		drag(vg, e->xmotion.x - vg->lx, e->xmotion.y - vg->ly);
-		vg->moved = vg->moved || e->xmotion.x != vg->lx ||
-			    e->xmotion.y != vg->ly;
-		vg->lx = e->xmotion.x;
-		vg->ly = e->xmotion.y;
-		wrap(vg, &e->xmotion, vg->mon, &vg->lx, &vg->ly);
-	} else if (e->type == ButtonRelease && e->xbutton.button == 1) {
+		drag_to(vg, &e->xmotion);
+	} else if (e->type == ButtonRelease && vg->down == (int)b) {
 		vg->down = 0;
-		if (!vg->moved) {
+		if (b == BUTTON_SELECT && !vg->moved) {
 			click(vg, e->xbutton.x, e->xbutton.y);
+		} else if (b == BUTTON_SELECT) {
+			select_box(vg, e->xbutton.x, e->xbutton.y);
 		}
 	} else if (e->type == MotionNotify || e->type == LeaveNotify) {
 		int left = e->type == LeaveNotify;
@@ -583,10 +827,10 @@ static void common_key(struct vg *vg, KeySym k)
 		vg->loading = 1;
 		frame(vg);
 		vg->loading = 0;
-		vg->sel = -1;
+		vg_select(vg, -1);
 		vg->viewer->reload(vg);
 	} else if (k == XK_Escape) {
-		vg->sel = -1;
+		vg_select(vg, -1);
 		vg->help = 0;
 		if (vg->viewer->key) {
 			vg->viewer->key(vg, k);

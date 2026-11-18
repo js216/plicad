@@ -95,6 +95,9 @@ and
 .B part
 draw that part, so a viewer can draw it brighter when it is selected;
 a part may have several such runs.
+Its text records among them are its labels (a designator, a value, a
+pin number), the rest its drawing: a viewer's box selection takes a
+part by its drawing alone, its labels aside.
 The name is the part's in its source (outputs.ch1.gain.rf), which the viewers
 select by; REF, its designator (R401), is for the reader.
 A net record names the net and, if it has one, its class, as the

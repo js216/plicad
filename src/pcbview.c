@@ -8,8 +8,9 @@
 // first underneath, in the colors of KiCad's default theme; each file's
 // layer comes from its layer record, by KiCad's name of it (F.Cu,
 // In1.Cu, F.Silkscreen, Edge.Cuts, ...), as pcbvec and gbrvec write it.  It
-// opens fitted to all the layers; the wheel zooms, the left button
-// drags.  A click within 3 pixels of the box of an element of a part on
+// opens fitted to all the layers; the wheel zooms, the right or middle
+// button drags, the left button drags a box that selects (vecgl.h).  A
+// click within 3 pixels of the box of an element of a part on
 // a layer shown (a pad, its silk, its courtyard) selects the part, of
 // the smallest such element, prints "select NAME", and draws it
 // brightened as KiCad does; a click on none clears it here alone.  The
@@ -44,9 +45,13 @@
 #include <string.h>
 
 static const char *const help[] = {
-	"left drag       move",
+	"right drag      move (or middle drag)",
 	"wheel           zoom",
 	"click           select a part, print its name; on none, clear",
+	"left drag right select the parts wholly inside (labels aside)",
+	"left drag left  select the parts it touches (labels aside)",
+	"Shift click     add a part to the selection, or take it out",
+	"Shift drag      add the parts of the box",
 	"click a track   select its connected track, its net named",
 	"space           fit all",
 	"F5              read the files again",
@@ -59,8 +64,8 @@ static const char *const help[] = {
 	"m p             solder mask, paste on and off",
 	"z               zones filled or outlined (at first outlined)",
 	"a A             all layers on, all off",
-	"c               center the selected part; centered: zoom in",
-	"C               center the selected part; centered: zoom out",
+	"c               center the parts selected; centered: zoom in",
+	"C               center the parts selected; centered: zoom out",
 	"l               the bar of the layers, on and off",
 	"bar             click a key: as the key; the pointer names it",
 	"?               this help, on and off",
@@ -280,7 +285,7 @@ static void brighten(const double c[3], double s[3])
 	}
 }
 
-// The color of a run: brightened for the selected part, a via's hole's,
+// The color of a run: brightened for a selected part, a via's hole's,
 // or the layer's.
 static void color(struct vg *vg, const struct vg_run *r)
 {
@@ -292,9 +297,7 @@ static void color(struct vg *vg, const struct vg_run *r)
 
 	brighten(c, s);
 	vg_color(&pv->vg,
-		 r->part == pv->vg.sel && pv->vg.sel >= 0 && br >= DARK_MOST ?
-			 s :
-			 c,
+		 vg_selected(&pv->vg, r->part) && br >= DARK_MOST ? s : c,
 		 pv->now->rgba[3]);
 }
 
@@ -1177,7 +1180,7 @@ static int click(struct vg *vg, int x, int y)
 	pv->sel_layer = -1;
 	t = track_at(pv, w.x, w.y, 3 / pv->vg.zoom, &l);
 	if (t) {
-		pv->vg.sel = -1;
+		vg_select(&pv->vg, -1);
 		select_track(pv, l, t);
 		return 1;
 	}
@@ -1219,6 +1222,27 @@ static void load_layer(struct pcbv *pv, size_t i)
 	}
 }
 
+// Parts added to the selection: the track cleared.
+static void clear(struct vg *vg)
+{
+	struct pcbv *pv = vg->user;
+
+	pv->sel_layer = -1;
+}
+
+// Whether a file is of a layer shown: a box selects on those alone.
+static int shows(struct vg *vg, const struct vg_file *f)
+{
+	struct pcbv *pv = vg->user;
+
+	for (size_t i = 0; i < pv->nls; i++) {
+		if (&pv->ls[i].f == f) {
+			return pv->ls[i].shown;
+		}
+	}
+	return 0;
+}
+
 // F5: every layer read again, shown and ordered as it was.
 static void reload(struct vg *vg)
 {
@@ -1248,6 +1272,8 @@ int main(int argc, char **argv)
 	static const struct vg_viewer v = { .name = "pcbview",
 					    .dir_title = 1,
 					    .reload = reload,
+					    .clear = clear,
+					    .shows = shows,
 					    .bg = { 0, 0, 0 },
 					    .help = help,
 					    .draw = draw,

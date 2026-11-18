@@ -33,6 +33,7 @@ enum {
 	SEG_CORNERS = 6,
 	SEG_ENDS = 4,
 	SEG_HC = 2,
+	SEG_KEPT = 5, // A segment kept off the GPU: its ends, its half width.
 	TEXT_FIELDS = 5, // The numbers before the text of a text record.
 	LINE_LEN = 256 // Room for a line looked at for the layer.
 };
@@ -352,6 +353,8 @@ void vg_free(struct vg *vg, struct vg_file *f)
 	}
 	free(f->run);
 	free(f->elem);
+	free(f->tri);
+	free(f->seg);
 	memset(f, 0, sizeof *f);
 	// No longer one of the files that name parts.
 	for (size_t i = 0; i < vg->nfiles; i++) {
@@ -480,6 +483,22 @@ static void drawing(struct vg *vg, const char *line, double via, double **xy,
 	element(vg, kind);
 }
 
+// Keeps the triangles and the segments of f off the GPU too, a segment
+// by the ends and the half width of its first corner.
+static void keep(struct vg *vg, struct vg_file *f)
+{
+	f->tri = more(NULL, (vg->npt + 1) * sizeof *f->tri);
+	memcpy(f->tri, vg->pt, vg->npt * sizeof *f->tri);
+	f->seg = more(NULL, (f->nseg * SEG_KEPT + 1) * sizeof *f->seg);
+	for (size_t k = 0; k < f->nseg; k++) {
+		size_t c = k * SEG_CORNERS;
+
+		memcpy(f->seg + (k * SEG_KEPT), vg->sv + (c * SEG_ENDS),
+		       SEG_ENDS * sizeof *f->seg);
+		f->seg[(k * SEG_KEPT) + SEG_ENDS] = vg->hc[c * SEG_HC];
+	}
+}
+
 void vg_load_stream(struct vg *vg, struct vg_file *f, FILE *in, double via)
 {
 	char *line = NULL;
@@ -503,6 +522,7 @@ void vg_load_stream(struct vg *vg, struct vg_file *f, FILE *in, double via)
 	upload(&f->hbuf, vg->hc, vg->nsv * SEG_HC);
 	f->ntri = vg->npt / TRI_FLOATS;
 	f->nseg = vg->nsv / SEG_CORNERS;
+	keep(vg, f);
 	if (f->nelem && vg->nfiles < VG_FILES) {
 		vg->files[vg->nfiles++] = f; // It names parts.
 	}
@@ -691,4 +711,161 @@ void vg_init(struct vg *vg)
 
 	vg->a_seg = glGetAttribLocation(vg->prog, "seg");
 	vg->a_hc = glGetAttribLocation(vg->prog, "hc");
+}
+
+// Whether a run is of what a part draws, its labels aside: dark, of a
+// part, not a text.
+static int drawn(const struct vg_run *r)
+{
+	return r->dark && r->part >= 0 && !r->text;
+}
+
+// Grows box b by the point (x, y), r round it.
+static void grow(double b[4], double x, double y, double r)
+{
+	b[0] = fmin(b[0], x - r);
+	b[1] = fmin(b[1], y - r);
+	b[2] = fmax(b[2], x + r);
+	b[3] = fmax(b[3], y + r);
+}
+
+void vg_drawn_boxes(const struct vg_file *f, double (*box)[4])
+{
+	for (size_t i = 0; i < f->nrun; i++) {
+		const struct vg_run *r = &f->run[i];
+		double *b = drawn(r) ? box[r->part] : NULL;
+
+		for (int k = 0; b && k < r->count; k++) {
+			const float *p = f->tri + (2 * (size_t)(r->first + k));
+
+			grow(b, p[0], p[1], 0);
+		}
+		for (int k = 0; b && k < r->scount / SEG_CORNERS; k++) {
+			const float *g =
+				f->seg +
+				((size_t)(r->sfirst / SEG_CORNERS + k) *
+				 SEG_KEPT);
+			double hw = fmax(g[SEG_ENDS], 0);
+
+			grow(b, g[0], g[1], hw);
+			grow(b, g[2], g[3], hw);
+		}
+	}
+}
+
+// The distance of the point p from box b, 0 inside it.
+static double box_dist(const double p[2], const double b[4])
+{
+	double dx = fmax(fmax(b[0] - p[0], p[0] - b[2]), 0);
+	double dy = fmax(fmax(b[1] - p[1], p[1] - b[3]), 0);
+
+	return hypot(dx, dy);
+}
+
+// The distance of the point p from the segment from a to c.
+static double seg_dist(const double p[2], const double a[2], const double c[2])
+{
+	double dx = c[0] - a[0];
+	double dy = c[1] - a[1];
+	double l = (dx * dx) + (dy * dy);
+	double u = l > 0 ? (((p[0] - a[0]) * dx) + ((p[1] - a[1]) * dy)) / l :
+			   0;
+
+	u = fmin(fmax(u, 0), 1);
+	return hypot(p[0] - a[0] - (u * dx), p[1] - a[1] - (u * dy));
+}
+
+// Whether the segment from a to c crosses the line x = v (axis 0) or
+// y = v (axis 1) within [lo, hi] of the other axis.
+static int crosses(const double a[2], const double c[2], int axis, double v,
+		   double lo, double hi)
+{
+	int o = 1 - axis;
+	double t = NAN;
+	double w = NAN;
+
+	if ((a[axis] - v) * (c[axis] - v) > 0 || a[axis] == c[axis]) {
+		return 0;
+	}
+	t = (v - a[axis]) / (c[axis] - a[axis]);
+	w = a[o] + (t * (c[o] - a[o]));
+	return w >= lo && w <= hi;
+}
+
+// The distance of the segment from a to c from box b, 0 if they meet.
+static double seg_box_dist(const double a[2], const double c[2],
+			   const double b[4])
+{
+	const double corner[4][2] = {
+		{ b[0], b[1] }, { b[2], b[1] }, { b[2], b[3] }, { b[0], b[3] }
+	};
+	double d = fmin(box_dist(a, b), box_dist(c, b));
+
+	if (d <= 0 || crosses(a, c, 0, b[0], b[1], b[3]) ||
+	    crosses(a, c, 0, b[2], b[1], b[3]) ||
+	    crosses(a, c, 1, b[1], b[0], b[2]) ||
+	    crosses(a, c, 1, b[3], b[0], b[2])) {
+		return 0;
+	}
+	for (int i = 0; i < 4; i++) {
+		d = fmin(d, seg_dist(corner[i], a, c));
+	}
+	return d;
+}
+
+// Whether the triangle of the points t meets box b: an edge meets it,
+// or the box lies inside the triangle.
+static int tri_meets(const float *t, const double b[4])
+{
+	const double m[2] = { (b[0] + b[2]) / 2, (b[1] + b[3]) / 2 };
+	double side[3];
+
+	for (int i = 0; i < 3; i++) {
+		const double a[2] = { t[2 * i], t[(2 * i) + 1] };
+		const double c[2] = { t[(2 * ((i + 1) % 3))],
+				      t[(2 * ((i + 1) % 3)) + 1] };
+
+		if (seg_box_dist(a, c, b) <= 0) {
+			return 1;
+		}
+		side[i] = cross(a, c, m);
+	}
+	return (side[0] > 0 && side[1] > 0 && side[2] > 0) ||
+	       (side[0] < 0 && side[1] < 0 && side[2] < 0);
+}
+
+// Whether run r of f meets box b, a width in pixels px units a pixel.
+static int run_meets(const struct vg_file *f, const struct vg_run *r,
+		     const double b[4], double px)
+{
+	for (int k = 0; k + 2 < r->count; k += 3) {
+		if (tri_meets(f->tri + (2 * (size_t)(r->first + k)), b)) {
+			return 1;
+		}
+	}
+	for (int k = 0; k < r->scount / SEG_CORNERS; k++) {
+		const float *g =
+			f->seg +
+			((size_t)(r->sfirst / SEG_CORNERS + k) * SEG_KEPT);
+		const double a[2] = { g[0], g[1] };
+		const double c[2] = { g[2], g[3] };
+		double hw = g[SEG_ENDS] < 0 ? -g[SEG_ENDS] * px : g[SEG_ENDS];
+
+		if (seg_box_dist(a, c, b) <= hw) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+void vg_touching(const struct vg_file *f, const double b[4], double px,
+		 unsigned char *hit)
+{
+	for (size_t i = 0; i < f->nrun; i++) {
+		const struct vg_run *r = &f->run[i];
+
+		if (drawn(r) && !hit[r->part] && run_meets(f, r, b, px)) {
+			hit[r->part] = 1;
+		}
+	}
 }
