@@ -92,13 +92,16 @@ struct pcb_layer {
 };
 
 // A connection of a net: the copper from one pad to another (a and b,
-// each PART.PAD), or from a pad to its via (b "via"), of width w.  The
-// lock keeps the copper by connection, so an edit makes anew only the
-// connections it touches.
+// each PART.PAD), or from a pad to its via (b "via"), of width w; or,
+// a tee, from pad a to the point at on the copper of the connection
+// whose first pad is b.  The lock keeps the copper by connection, so an
+// edit makes anew only the connections it touches.
 struct pcb_link {
 	int net;
 	char *a, *b;
 	double w;
+	int tee;
+	struct pcb_pt at;
 };
 
 // The copper the router makes, each of a connection (link, -1 none).
@@ -418,5 +421,12 @@ int pcb_small_two_pin(const struct pcb_part *q);
 int pcb_relieved(const struct pcb *b, size_t q, size_t k);
 // The distance from p to the segment s.
 double pcb_seg_dist(struct pcb_pt p, struct pcb_seg s);
+// Whether tracks t and u (of one net, on one layer) run side by side,
+// the one doubling the other: a segment of each, the two parallel and
+// their copper closer than the narrower width apart, along a stretch
+// longer than that width.  The stretch of a segment of either beside
+// the other track, the longest, goes to *s (NULL: not wanted).
+int pcb_side_by_side(const struct pcb_track *t, const struct pcb_track *u,
+		     struct pcb_seg *s);
 
 #endif

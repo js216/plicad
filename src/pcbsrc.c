@@ -28,7 +28,8 @@ enum {
 	PART_WORDS = 7, // The words of a part record of the lock, past them
 	// the words of what placed it;
 	PAD_WORDS = 6, // of a pad record kept, of the REF left out;
-	LINK_WORDS = 5, // of a link record;
+	LINK_WORDS = 5, // of a link record, and of a tee's (at X Y more);
+	TEE_WORDS = 8,
 	TRACK_WORDS = 8, // the least of a track record;
 	VIA_WORDS = 6, // of a via record.
 	PLACE_OF_WORDS = 5, // The words of place PART WAY of PART.
@@ -50,6 +51,7 @@ enum {
 #define REF_MAX 0.8 // and the most.
 #define MASK_GROW 0.05 // The mask's growth round a pad.
 #define FAR 1e300 // Beyond any box, for a box of nothing yet.
+#define PARALLEL 0.05 // The sine of the angle of two segments run parallel.
 
 void *pcb_alloc(size_t n)
 {
@@ -1106,6 +1108,9 @@ int pcb_add_link(struct pcb *b, int n, const char *a, const char *bb, double w)
 	l.a = pcb_strdup(a);
 	l.b = pcb_strdup(bb);
 	l.w = w;
+	l.tee = 0;
+	l.at.x = 0;
+	l.at.y = 0;
 	b->link = pcb_grow(b->link, b->nlink, sizeof *b->link);
 	b->link[b->nlink] = l;
 	return (int)b->nlink++;
@@ -1232,6 +1237,108 @@ double pcb_seg_dist(struct pcb_pt p, struct pcb_seg s)
 		t = 1;
 	}
 	return hypot(x - (ax + t * dx), y - (ay + t * dy));
+}
+
+// A segment of a track and its width.
+struct wide_seg {
+	struct pcb_seg s;
+	double w;
+};
+
+// The stretch of segment s beside segment o, both parallel and their
+// copper closer than the narrower width apart: its ends along s, in mm
+// from s.a, into t; whether it is longer than the narrower width.
+static int seg_beside(const struct wide_seg *s, const struct wide_seg *o,
+		      double t[2])
+{
+	double dx = s->s.b.x - s->s.a.x;
+	double dy = s->s.b.y - s->s.a.y;
+	double ex = o->s.b.x - o->s.a.x;
+	double ey = o->s.b.y - o->s.a.y;
+	double l = hypot(dx, dy);
+	double m = hypot(ex, ey);
+	double narrow = fmin(s->w, o->w);
+	double near = ((s->w + o->w) / 2) + narrow;
+	double u0 = NAN;
+	double u1 = NAN;
+
+	if (l < EPS || m < EPS ||
+	    fabs((dx * ey) - (dy * ex)) / (l * m) > PARALLEL) {
+		return 0;
+	}
+	u0 = (((o->s.a.x - s->s.a.x) * dx) + ((o->s.a.y - s->s.a.y) * dy)) / l;
+	u1 = (((o->s.b.x - s->s.a.x) * dx) + ((o->s.b.y - s->s.a.y) * dy)) / l;
+	t[0] = fmax(fmin(u0, u1), 0);
+	t[1] = fmin(fmax(u0, u1), l);
+	if (t[1] - t[0] <= narrow) {
+		return 0;
+	}
+	for (int k = 0; k < 2; k++) {
+		struct pcb_pt p = { s->s.a.x + (dx * t[k] / l),
+				    s->s.a.y + (dy * t[k] / l) };
+
+		if (pcb_seg_dist(p, o->s) >= near) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Segment j of track t.
+static struct wide_seg seg_of(const struct pcb_track *t, size_t j)
+{
+	struct wide_seg s = { { { t->xy[(2 * j) - 2], t->xy[(2 * j) - 1] },
+				{ t->xy[2 * j], t->xy[(2 * j) + 1] } },
+			      t->w };
+
+	return s;
+}
+
+// The longest stretch of a segment of t beside track u, each segment's
+// the span of all its stretches beside u, into *best, its length *len.
+static void beside_track(const struct pcb_track *t, const struct pcb_track *u,
+			 struct pcb_seg *best, double *len)
+{
+	for (size_t j = 1; j < t->n; j++) {
+		struct wide_seg s = seg_of(t, j);
+		double l = hypot(s.s.b.x - s.s.a.x, s.s.b.y - s.s.a.y);
+		double span[2] = { FAR, -FAR };
+
+		for (size_t k = 1; k < u->n; k++) {
+			struct wide_seg o = seg_of(u, k);
+			double at[2];
+
+			if (seg_beside(&s, &o, at)) {
+				span[0] = fmin(span[0], at[0]);
+				span[1] = fmax(span[1], at[1]);
+			}
+		}
+		if (span[1] - span[0] > *len) {
+			*len = span[1] - span[0];
+			best->a.x =
+				s.s.a.x + ((s.s.b.x - s.s.a.x) * span[0] / l);
+			best->a.y =
+				s.s.a.y + ((s.s.b.y - s.s.a.y) * span[0] / l);
+			best->b.x =
+				s.s.a.x + ((s.s.b.x - s.s.a.x) * span[1] / l);
+			best->b.y =
+				s.s.a.y + ((s.s.b.y - s.s.a.y) * span[1] / l);
+		}
+	}
+}
+
+int pcb_side_by_side(const struct pcb_track *t, const struct pcb_track *u,
+		     struct pcb_seg *s)
+{
+	struct pcb_seg best = { { 0, 0 }, { 0, 0 } };
+	double len = 0;
+
+	beside_track(t, u, &best, &len);
+	beside_track(u, t, &best, &len);
+	if (s) {
+		*s = best;
+	}
+	return len > 0;
 }
 
 // The words of a ref statement: whether they are as pcb(5) says.
@@ -1605,6 +1712,32 @@ static void lock_via(struct pcb *b, const struct pcb_stmt *r, int link)
 	b->via[b->nvia++] = vi;
 }
 
+// The record link NET PAD PAD|via|plane W [at X Y] of the lock, W read
+// as width; returns the connection, or -1.
+static int lock_link(struct pcb *b, const struct pcb_stmt *r, double width)
+{
+	char **w = r->w;
+	long k = net_named(b, w[1]);
+	int l = -1;
+	double at[2] = { 0, 0 };
+
+	if (k < 0) {
+		return -1;
+	}
+	if (r->n == TEE_WORDS && (strcmp(w[LINK_WORDS], "at") != 0 ||
+				  !number(w[LINK_WORDS + 1], &at[0]) ||
+				  !number(w[LINK_WORDS + 2], &at[1]))) {
+		return -1;
+	}
+	l = pcb_add_link(b, (int)k, w[2], w[3], width);
+	if (r->n == TEE_WORDS) {
+		b->link[l].tee = 1;
+		b->link[l].at.x = at[0];
+		b->link[l].at.y = at[1];
+	}
+	return l;
+}
+
 // Reads the record r of the lock; returns the connection the copper
 // that follows is of, link before it.
 static int lock_record(struct pcb *b, const struct pcb_stmt *r, int link)
@@ -1622,11 +1755,9 @@ static int lock_record(struct pcb *b, const struct pcb_stmt *r, int link)
 			b->netby[k] = pcb_words(w + 3, n - 3);
 		}
 		return -1;
-	} else if (!strcmp(w[0], "link") && n == LINK_WORDS &&
-		   number(w[4], &v)) {
-		long k = net_named(b, w[1]);
-
-		return k >= 0 ? pcb_add_link(b, (int)k, w[2], w[3], v) : -1;
+	} else if (!strcmp(w[0], "link") &&
+		   (n == LINK_WORDS || n == TEE_WORDS) && number(w[4], &v)) {
+		return lock_link(b, r, v);
 	} else if (!strcmp(w[0], "pad") && n == PAD_WORDS + 3) {
 		lock_pad(b, r);
 	} else if (!strcmp(w[0], "track") && n >= TRACK_WORDS &&
@@ -2784,8 +2915,15 @@ static void write_links(const struct pcb *b, FILE *f, size_t k)
 			continue;
 		}
 		if (l >= 0) {
-			(void)fprintf(f, "link %s %s %s %.4f\n", b->net[k].name,
-				      b->link[l].a, b->link[l].b, b->link[l].w);
+			const struct pcb_link *lk = &b->link[l];
+
+			(void)fprintf(f, "link %s %s %s %.4f", b->net[k].name,
+				      lk->a, lk->b, lk->w);
+			if (lk->tee) {
+				(void)fprintf(f, " at %.4f %.4f", lk->at.x,
+					      lk->at.y);
+			}
+			(void)fprintf(f, "\n");
 		}
 		write_copper(b, f, (int)k, (int)l);
 	}

@@ -15,7 +15,8 @@
 //   the outline and the cutouts, measured from the copper itself to the
 //   round corners (but for the parts it excepts);
 //   each track ends at the center of a pad of its net (or an end of a
-//   long pad), at a via, or on the copper a fork of its net feeds;
+//   long pad), at a via, on the copper a fork of its net feeds, or at
+//   the point of a tee on another track of its net;
 //   the copper between two pins of a width statement, and each
 //   connection of every net, is no narrower than its width (the width
 //   statements, else its class's width, else rule track; a
@@ -1044,9 +1045,51 @@ static int on_pad(const struct pcb *b, const struct track_end *te)
 	return 0;
 }
 
+// Whether the end te is on a track of its net, on its layer, of another
+// connection than l.
+static int on_other(const struct pcb *b, const struct track_end *te, size_t l)
+{
+	for (size_t j = 0; j < b->ntrack; j++) {
+		const struct pcb_track *t = &b->track_[j];
+
+		if (t->net != te->net || t->layer != te->layer ||
+		    t->link == (int)l) {
+			continue;
+		}
+		for (size_t e = 1; e < t->n; e++) {
+			struct pcb_seg s = {
+				{ t->xy[(2 * e) - 2], t->xy[(2 * e) - 1] },
+				{ t->xy[2 * e], t->xy[(2 * e) + 1] }
+			};
+
+			if (pcb_seg_dist(te->p, s) < ON) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Whether the end te is at the point of a tee of its net (link NET PAD
+// PAD W at X Y), on a track of its net of another connection, on its
+// layer.
+static int on_tee(const struct pcb *b, const struct track_end *te)
+{
+	for (size_t l = 0; l < b->nlink; l++) {
+		const struct pcb_link *k = &b->link[l];
+
+		if (k->net == te->net && k->tee &&
+		    hypot(k->at.x - te->p.x, k->at.y - te->p.y) < ON &&
+		    on_other(b, te, l)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Whether the end te of a track ends where a route may: in its own plane
 // on the plane's layer (a neck), at a via of its net, on a pad
-// (on_pad), or on a fork (on_fork).
+// (on_pad), on a fork (on_fork), or at a tee (on_tee).
 static int end_ok(const struct check *ck, const struct track_end *te)
 {
 	const struct pcb *b = &ck->b;
@@ -1061,14 +1104,15 @@ static int end_ok(const struct check *ck, const struct track_end *te)
 			return 1;
 		}
 	}
-	return on_pad(b, te) || on_fork(ck, te);
+	return on_pad(b, te) || on_fork(ck, te) || on_tee(b, te);
 }
 
 // Each track ends at the center of a pad of its net on its layer (of a
 // long pad, on the line between its ends), or at a via of its net, or
 // in its own plane on the plane's layer (a neck), or on the copper
-// between the two last pins of a fork of its net: a route never ends on
-// the side of a pad, or in the middle of another track but a fork's.
+// between the two last pins of a fork of its net, or at the point of a
+// tee on another track of its net: a route never ends on the side of a
+// pad, or in the middle of another track but a fork's or a tee's.
 static void check_ends(struct check *ck)
 {
 	for (size_t i = 0; i < ck->b.ntrack; i++) {

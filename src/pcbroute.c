@@ -6,11 +6,13 @@
 //
 // Reads the source (pcb(5)), its netlist and footprints, and a lock with
 // the parts placed (from pcbplace), and writes the lock with the copper.
-// The copper is kept by connection, from a pad to a pad or to its via:
-// a connection keeps its copper if the statements about its net, its
-// pads and its width are as the lock says they were made from, and its
-// copper is clear of the pads as they now stand and keeps the edge rule;
-// any other is made anew, among the copper kept, which nothing moves.
+// The copper is kept by connection, from a pad to a pad, to its via, or
+// to the copper of its net (a tee): a connection keeps its copper if the
+// statements about its net, its pads and its width are as the lock says
+// they were made from, and its copper is clear of the pads as they now
+// stand and keeps the edge rule, a tee only with the copper it ends on;
+// any other is made anew, among the copper kept, which nothing moves.  A
+// net whose tracks in the lock run side by side, doubled, is made anew.
 // So an edit makes anew only the connections it touches.  Routing is
 // best effort: the same source and lock need not give the same copper.
 // When a net finds no way, its pads and where it got stuck are named.
@@ -27,30 +29,34 @@
 // A net of a plane layer gets a via by each of its pads, on a neck
 // track, the nearest place clear of all else; the via joins the pad to
 // the plane.  Holes join every layer.  A net with pins on parts not
-// placed yet (unplaced GROUP) waits whole: none of it is routed, and its
-// copper leaves the lock; a plane net still gets its vias.  Every other
-// net is routed on the top layer as a tree of connections from pad
-// center to pad center: the pins of its forks first (the two last pins
-// joined, then the first pin to the middle of that copper, a point met
-// any way), then those of its paths, then the pins of its widths, then
-// the nearest pad not yet joined to the nearest joined, each by the
-// cheapest path over a grid of 0.05 mm in eight ways laid through the
-// center of its first pad, by A* (Dijkstra's method led by the octile
-// distance), which leaves and enters each pad any of the eight ways and
-// turns only outside it, keeping its clearance from all copper of other
-// nets, a run between two cells as well as the cells, and from the
-// edge; a bend costs a little more than its length.  So pads in line are
-// joined by one straight track through their centers.  A long pad
-// (twice as long as wide or more) is joined at any point of the line
-// between its ends (pcb_pad_ends), from its side or its ends, the
-// shortest way: straight in from its side where the other pad is beside
-// it; never at a point where the track would break the edge rule.  The
-// search keeps to one fixed window of 256 by 256 cells (12.8 mm) laid
-// about the middle of what it joins; a connection whose ends do not fit
-// is routed in sections along the line between its pads, each in the
-// window, each joint slid sideways off copper if need be.  The nets
-// are routed with the fewest and nearest pads first; a net that finds no
-// way is put first and all that was made anew is made again.
+// placed yet (unplaced GROUP) waits whole: none of it is routed, and
+// its copper leaves the lock; a plane net still gets its vias.  Every
+// other net is routed on the top layer as a tree of connections from a
+// pad's center to another's, or to the copper of the net laid already:
+// the pins of its forks first (the two last pins joined, then the first
+// pin to the middle of that copper, a point met any way), then those of
+// its paths, each next pin to the copper of the one before, then the
+// pins of its widths, pad to pad, then the nearest pad not yet joined
+// to the copper of the nearest joined, ending on whichever of its pads,
+// points of its tracks or vias makes the cheapest path (a track a cell
+// dearer than a pad); each by the cheapest path over a grid of 0.05 mm
+// in eight ways laid through the center of its first pad, by A*
+// (Dijkstra's method led by the octile distance), which leaves and
+// enters each pad any of the eight ways and turns only outside it,
+// keeping its clearance from all copper of other nets, a run between
+// two cells as well as the cells, and from the edge; a bend costs a
+// little more than its length.  So pads in line are joined by one
+// straight track through their centers.  A long pad (twice as long as
+// wide or more) is joined at any point of the line between its ends
+// (pcb_pad_ends), from its side or its ends, the shortest way: straight
+// in from its side where the other pad is beside it; never at a point
+// where the track would break the edge rule.  The search keeps to one
+// fixed window of 256 by 256 cells (12.8 mm) laid about the middle of
+// what it joins; a connection whose ends do not fit is routed in
+// sections along the line between its pads, each in the window, each
+// joint slid sideways off copper if need be.  The nets are routed with
+// the fewest and nearest pads first; a net that finds no way is put
+// first and all that was made anew is made again.
 // With -v each connection and via is told on stderr.
 //
 // A run routes every group of a block statement alone, the deepest
@@ -74,6 +80,9 @@
 
 #define CELL 0.05 // The grid of the router.
 #define BEND 0.5 // The cost of a turn of 45 degrees, in cells.
+// What ending on a track costs more than ending on a pad, in cells: a
+// pad as near is taken.
+#define TEE_COST 1.0
 enum {
 	WIN = 256, // The side of the window of the router, in cells: 12.8 mm.
 	MARGIN = 24, // Cells between a section's ends and the window's sides.
@@ -107,6 +116,7 @@ enum {
 #define HALF_DIAG 0.70710678 // Half the diagonal of a cell, in cells.
 #define DIAG 1.41421356 // The diagonal of a cell, in cells.
 #define TOUCH 1e-9 // Lengths closer than this are one, in mm.
+#define TEE_ON 1e-3 // A tee's point this near copper is on it, in mm.
 enum {
 	LABEL_LEN = 1100, // Room for a part's label,
 	PAD_LABEL_LEN = 1200, // for a pad's,
@@ -116,6 +126,29 @@ enum {
 // What lasts over all passes: whether to tell what is done.
 struct across {
 	int verbose;
+};
+
+// What a connection may end on, of the copper of its net joined so far:
+// a pad (e, its spot s), a segment g of a track, or a via (its center
+// g.a), of the connection link; p the point a run straight to it ends
+// at.
+enum { AIM_PAD, AIM_SEG, AIM_VIA };
+struct aim {
+	int kind;
+	struct pcb_end e;
+	struct pcb_spot s;
+	struct pcb_seg g;
+	long link;
+	double p[2];
+};
+
+// The aims of a connection to the copper of the group of pad to: n of
+// them at a, and near, the one nearest the pad the connection leaves.
+struct aims {
+	struct aim *a;
+	size_t n;
+	size_t near;
+	const struct pcb_end *to;
 };
 
 // A pass under way: what lasts over the passes; the board and the
@@ -143,6 +176,13 @@ struct router {
 	// second: a point, or along a long pad.
 	unsigned char ga[WIN * WIN];
 	unsigned char gb[WIN * WIN];
+	// Of a connection to its net's copper: its aims (NULL for a pad),
+	// the aim each cell of gb ends on, the aim the search ended on, and
+	// room to mark a pad's cells.
+	const struct aims *aims;
+	int aim_of[WIN * WIN];
+	int hit;
+	unsigned char gt[WIN * WIN];
 	// Of each state: its cost, the way the state before it was entered,
 	// its place in the heap (-1 once taken off), valid while its stamp
 	// is the search's.
@@ -760,7 +800,8 @@ static void pad_point(const struct router *rt, const struct pcb_spot *s,
 	}
 }
 
-// Marks the cells of the window in pad s (NULL: none).
+// Marks the cells of the window in pad s (NULL: none), besides those
+// marked.
 static void mark_pad(struct router *rt, unsigned char *in,
 		     const struct pcb_spot *s)
 {
@@ -778,7 +819,7 @@ static void mark_pad(struct router *rt, unsigned char *in,
 	j1 = up_int((s->y + s->h / 2 - rt->oy) / CELL) - rt->y0;
 	for (int j = j0 < 0 ? 0 : j0; j <= j1 && j < WIN; j++) {
 		for (int i = i0 < 0 ? 0 : i0; i <= i1 && i < WIN; i++) {
-			in[(j * WIN) + i] = (unsigned char)inside_spot(
+			in[(j * WIN) + i] |= (unsigned char)inside_spot(
 				s, cx(rt, i), cy(rt, j), 0);
 		}
 	}
@@ -873,13 +914,172 @@ static void end_at(const struct router *rt, const unsigned char *g,
 	}
 }
 
+// The point of segment g nearest to, into p.
+static void seg_point(struct pcb_seg g, const double to[2], double p[2])
+{
+	double dx = g.b.x - g.a.x;
+	double dy = g.b.y - g.a.y;
+	double l = (dx * dx) + (dy * dy);
+	double t =
+		l > 0 ? (((to[0] - g.a.x) * dx) + ((to[1] - g.a.y) * dy)) / l :
+			0;
+
+	t = fmin(fmax(t, 0), 1);
+	p[0] = g.a.x + (t * dx);
+	p[1] = g.a.y + (t * dy);
+}
+
+// Whether (x, y) is in a pad of the aims am: copper a track joins at
+// the pad's point, as any pad, not on a track through it.
+static int in_pad_of(const struct aims *am, double x, double y)
+{
+	for (size_t k = 0; k < am->n; k++) {
+		if (am->a[k].kind == AIM_PAD &&
+		    inside_spot(&am->a[k].s, x, y, 0)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether cell c is in a pad of the aims (in_pad_of).
+static int in_aim_pad(const struct router *rt, int c)
+{
+	return in_pad_of(rt->aims, cx(rt, c % WIN), cy(rt, c / WIN));
+}
+
+// Marks in gb the cell of p an end at aim k, 1, if p keeps the edge
+// rule for a track of width w (and, on a track or via, is not bad, nor
+// in a pad of the aims).
+static void aim_point(struct router *rt, int k, const double p[2], double w)
+{
+	int c = cell_at(rt, p);
+
+	if (c < 0 || !off_edge(rt, p, w) ||
+	    (rt->aims->a[k].kind != AIM_PAD &&
+	     (rt->bad[c] || in_aim_pad(rt, c)))) {
+		return;
+	}
+	rt->gb[c] = 1;
+	rt->aim_of[c] = k;
+}
+
+// Marks in gb the cells along the line of the pad of aim k (mark_line)
+// not marked yet, then the cell of its point.
+static void aim_pad(struct router *rt, int k, double w)
+{
+	const struct aim *am = &rt->aims->a[k];
+
+	memset(rt->gt, 0, sizeof rt->gt);
+	mark_line(rt, rt->gt, &am->s, w);
+	for (int c = 0; c < WIN * WIN; c++) {
+		if (rt->gt[c] && !rt->gb[c]) {
+			rt->gb[c] = rt->gt[c];
+			rt->aim_of[c] = k;
+		}
+	}
+	aim_point(rt, k, am->p, w);
+}
+
+// Marks 3 in gb the cells on the segment of aim k, a track's, not
+// marked yet nor bad nor in a pad of the aims, whose nearest point of it
+// keeps the edge rule for a track of width w.
+static void aim_seg(struct router *rt, int k, double w)
+{
+	struct pcb_seg g = rt->aims->a[k].g;
+	double r = CELL * HALF_DIAG;
+	int i0 = down_int((fmin(g.a.x, g.b.x) - r - rt->ox) / CELL) - rt->x0;
+	int i1 = up_int((fmax(g.a.x, g.b.x) + r - rt->ox) / CELL) - rt->x0;
+	int j0 = down_int((fmin(g.a.y, g.b.y) - r - rt->oy) / CELL) - rt->y0;
+	int j1 = up_int((fmax(g.a.y, g.b.y) + r - rt->oy) / CELL) - rt->y0;
+
+	for (int j = j0 < 0 ? 0 : j0; j <= j1 && j < WIN; j++) {
+		for (int i = i0 < 0 ? 0 : i0; i <= i1 && i < WIN; i++) {
+			int c = (j * WIN) + i;
+			const double cp[2] = { cx(rt, i), cy(rt, j) };
+			struct pcb_pt pt = { cp[0], cp[1] };
+			double q[2];
+
+			if (rt->gb[c] || rt->bad[c] ||
+			    pcb_seg_dist(pt, g) > r + TOUCH) {
+				continue;
+			}
+			seg_point(g, cp, q);
+			if (off_edge(rt, q, w) && !in_aim_pad(rt, c)) {
+				rt->gb[c] = 3;
+				rt->aim_of[c] = k;
+			}
+		}
+	}
+}
+
+// Marks in gb the cells a track of width w may end at on the aims of
+// the connection: along their pads and tracks and at their points, the
+// point of the nearest last, so a run straight to it ends there; their
+// box into tb.  Returns the number of cells.
+static int mark_aims(struct router *rt, double w)
+{
+	const struct aims *am = rt->aims;
+	int count = 0;
+
+	for (size_t k = 0; k < am->n; k++) {
+		if (am->a[k].kind == AIM_PAD) {
+			aim_pad(rt, (int)k, w);
+		} else if (am->a[k].kind == AIM_SEG) {
+			aim_seg(rt, (int)k, w);
+		} else {
+			aim_point(rt, (int)k, am->a[k].p, w);
+		}
+	}
+	aim_point(rt, (int)am->near, am->a[am->near].p, w);
+	for (int c = 0; c < WIN * WIN; c++) {
+		if (!rt->gb[c]) {
+			continue;
+		}
+		count++;
+		rt->tb[0] = c % WIN < rt->tb[0] ? c % WIN : rt->tb[0];
+		rt->tb[1] = c / WIN < rt->tb[1] ? c / WIN : rt->tb[1];
+		rt->tb[2] = c % WIN > rt->tb[2] ? c % WIN : rt->tb[2];
+		rt->tb[3] = c / WIN > rt->tb[3] ? c / WIN : rt->tb[3];
+	}
+	return count;
+}
+
+// The point a track ending in cell c of gb, marked by mark_aims, joins
+// at: the point of its aim, or the point of the line of the aim's long
+// pad, or of the aim's segment, nearest the cell.
+static void aim_end(const struct router *rt, int c, double q[2])
+{
+	const struct aim *am = &rt->aims->a[rt->aim_of[c]];
+	const double cp[2] = { cx(rt, c % WIN), cy(rt, c / WIN) };
+
+	if (rt->gb[c] == 1) {
+		memcpy(q, am->p, 2 * sizeof *q);
+	} else if (rt->gb[c] == 2) {
+		on_line(&am->s, cp, q);
+	} else {
+		seg_point(am->g, cp, q);
+	}
+}
+
+// Marks the cells of the pads of the aims in inq.
+static void aim_pads(struct router *rt)
+{
+	for (size_t k = 0; k < rt->aims->n; k++) {
+		if (rt->aims->a[k].kind == AIM_PAD) {
+			mark_pad(rt, rt->inq, &rt->aims->a[k].s);
+		}
+	}
+}
+
 // The ends of a section: points a and b, each in its pad (sa, sb), or
-// NULL for a point between.
+// NULL for a point between; or b on the copper of aims (NULL: none).
 struct sect {
 	const double *a;
 	const struct pcb_spot *sa;
 	const double *b;
 	const struct pcb_spot *sb;
+	const struct aims *aims;
 };
 
 // The corners of a track: n points at xy.
@@ -907,14 +1107,19 @@ static int section_window(struct router *rt, const struct conn *cn,
 	memset(rt->gb, 0, sizeof rt->gb);
 	rt->tb[0] = rt->tb[1] = WIN;
 	rt->tb[2] = rt->tb[3] = -1;
+	rt->aims = sc->aims;
 	// Nothing overrides the edge, not even at the ends.
 	if (ce[0] < 0 || ce[1] < 0 ||
 	    !mark_ends(rt, rt->ga, sc->sa, a, cn->w, NULL) ||
-	    !mark_ends(rt, rt->gb, sc->sb, b, cn->w, rt->tb)) {
+	    !(sc->aims ? mark_aims(rt, cn->w) :
+			 mark_ends(rt, rt->gb, sc->sb, b, cn->w, rt->tb))) {
 		return 0;
 	}
 	mark_pad(rt, rt->inp, sc->sa);
 	mark_pad(rt, rt->inq, sc->sb);
+	if (sc->aims) {
+		aim_pads(rt);
+	}
 	if (++rt->search == 0) {
 		memset(rt->stamp, 0, sizeof rt->stamp);
 		rt->search = 1;
@@ -957,6 +1162,17 @@ static int straight(struct router *rt, const struct sect *sc, const int ce[2],
 	return 1;
 }
 
+// What ending in cell c costs more than a step: TEE_COST at an end on a
+// track or via, none elsewhere.
+static double tee_cost(const struct router *rt, int c)
+{
+	if (!rt->gb[c] || !rt->aims ||
+	    rt->aims->a[rt->aim_of[c]].kind == AIM_PAD) {
+		return 0;
+	}
+	return TEE_COST;
+}
+
 // Reaches from state s the states round its cell: straight while in a
 // pad, never into a cell bad unless in a pad of an end (or the target),
 // and no sharp turns.
@@ -993,7 +1209,8 @@ static void expand(struct router *rt, int s)
 			continue; // No sharp turns.
 		}
 		to.s = (nc * WAYS) + nd;
-		to.c = rt->cost[s] + (nd % 2 ? DIAG : 1) + (turn * BEND);
+		to.c = rt->cost[s] + (nd % 2 ? DIAG : 1) + (turn * BEND) +
+		       tee_cost(rt, nc);
 		to.d = d;
 		reach(rt, to);
 	}
@@ -1117,7 +1334,10 @@ static int section(struct router *rt, const struct conn *cn,
 		return 0;
 	}
 	best = ce[0];
-	if (straight(rt, sc, ce, out)) {
+	// Straight to b only where b is the point of the aim marked there.
+	if ((!sc->aims || rt->aim_of[ce[1]] == (int)sc->aims->near) &&
+	    straight(rt, sc, ce, out)) {
+		rt->hit = sc->aims ? rt->aim_of[ce[1]] : -1;
 		return 1;
 	}
 	goal = search_to(rt, &best);
@@ -1127,7 +1347,12 @@ static int section(struct router *rt, const struct conn *cn,
 		return 0;
 	}
 	start = trace(rt, goal, out);
-	end_at(rt, rt->gb, sc->sb, sc->b, goal / WAYS, qb);
+	if (sc->aims) {
+		aim_end(rt, goal / WAYS, qb);
+		rt->hit = rt->aim_of[goal / WAYS];
+	} else {
+		end_at(rt, rt->gb, sc->sb, sc->b, goal / WAYS, qb);
+	}
 	end_at(rt, rt->ga, sc->sa, sc->a, start, qa);
 	exact_ends(out, goal, qa, qb);
 	return 1;
@@ -1163,13 +1388,15 @@ static int midpoint(const struct router *rt, const struct conn *cn,
 }
 
 // A connection being routed in sections: from pa to pb, in its pads s0
-// and s1 (NULL for a point), the way across u, in k sections; the
-// corners so far, and where it got stuck.
+// and s1 (NULL for a point), or pb on the copper of aims (NULL: none),
+// the way across u, in k sections; the corners so far, and where it got
+// stuck.
 struct sections {
 	double pa[2];
 	double pb[2];
 	const struct pcb_spot *s0;
 	const struct pcb_spot *s1;
+	const struct aims *aims;
 	double u[2];
 	int k;
 	struct path all;
@@ -1211,6 +1438,7 @@ static int add_section(struct router *rt, const struct conn *cn,
 	sc.sa = i ? NULL : sn->s0;
 	sc.b = to;
 	sc.sb = i == sn->k - 1 ? sn->s1 : NULL;
+	sc.aims = i == sn->k - 1 ? sn->aims : NULL;
 	ok = section(rt, cn, &sc, &out, sn->near);
 	// The sections end to end, each joint once.
 	for (size_t j = nall ? 1 : 0; ok && j < out.n; j++) {
@@ -1246,18 +1474,14 @@ static void connect_ends(const struct router *rt, const struct conn *cn,
 	}
 }
 
-// Adds the track of corners all of the connection cn from pad a to pad
-// b, and the connection; returns it.
+// Adds the track of corners all of the connection cn named by the pads
+// of keys ka and kb, and the connection; returns it.
 static int add_link_track(struct router *rt, const struct conn *cn,
-			  const struct pcb_end *ab[2], struct path all)
+			  const char *ka, const char *kb, struct path all)
 {
-	char *ka = pcb_pad_key(&rt->b, ab[0]->part, ab[0]->pad);
-	char *kb = pcb_pad_key(&rt->b, ab[1]->part, ab[1]->pad);
 	int l = pcb_add_link(&rt->b, cn->net, ka, kb, cn->w);
 	struct pcb_track t;
 
-	free(ka);
-	free(kb);
 	t.net = cn->net;
 	t.layer = 0;
 	t.link = l;
@@ -1277,47 +1501,195 @@ static int add_link_track(struct router *rt, const struct conn *cn,
 // from the point at on copper of the net, left any way, to a, on a grid
 // laid through at, the connection named by a and b all the same.
 // Returns 0 if there is no way, and stuck says where.
+// Routes the connection cn of sn from sn->pa to sn->pb in sections
+// along the straight line between them, each within the window, on a
+// grid laid through pa; returns 0 if there is no way.
+static int run_sections(struct router *rt, const struct conn *cn,
+			struct sections *sn)
+{
+	double span = (WIN - (2 * MARGIN) - (2 * SLIDE)) * CELL;
+	double len = hypot(sn->pb[0] - sn->pa[0], sn->pb[1] - sn->pa[1]);
+	int ok = 1;
+
+	sn->u[0] = len > 0 ? -(sn->pb[1] - sn->pa[1]) / len : 0;
+	sn->u[1] = len > 0 ? (sn->pb[0] - sn->pa[0]) / len : 1;
+	sn->k = (int)ceil(
+		fmax(fabs(sn->pb[0] - sn->pa[0]), fabs(sn->pb[1] - sn->pa[1])) /
+		span);
+	sn->k = sn->k < 1 ? 1 : sn->k;
+	rt->ox = fmod(sn->pa[0], CELL);
+	rt->oy = fmod(sn->pa[1], CELL);
+	for (int i = 0; ok && i < sn->k; i++) {
+		ok = add_section(rt, cn, sn, i);
+	}
+	return ok;
+}
+
 static int connect(struct router *rt, const struct conn *cn,
 		   const struct pcb_end *a, const struct pcb_end *b,
 		   const double *at)
 {
 	struct pcb_spot sp[2];
 	struct sections sn;
-	const struct pcb_end *ab[2] = { a, b };
-	double len = NAN;
-	double span = (WIN - (2 * MARGIN) - (2 * SLIDE)) * CELL;
-	int ok = 1;
+	char *ka = NULL;
+	char *kb = NULL;
 
 	memset(&sn, 0, sizeof sn);
 	pcb_spot(&rt->b, &rt->b.part[a->part], a->pad, &sp[0]);
 	pcb_spot(&rt->b, &rt->b.part[b->part], b->pad, &sp[1]);
 	connect_ends(rt, cn, sp, at, &sn);
-	len = hypot(sn.pb[0] - sn.pa[0], sn.pb[1] - sn.pa[1]);
-	sn.u[0] = len > 0 ? -(sn.pb[1] - sn.pa[1]) / len : 0;
-	sn.u[1] = len > 0 ? (sn.pb[0] - sn.pa[0]) / len : 1;
-	sn.k = (int)ceil(
-		fmax(fabs(sn.pb[0] - sn.pa[0]), fabs(sn.pb[1] - sn.pa[1])) /
-		span);
-	sn.k = sn.k < 1 ? 1 : sn.k;
-	rt->ox = fmod(sn.pa[0], CELL);
-	rt->oy = fmod(sn.pa[1], CELL);
-	for (int i = 0; ok && i < sn.k; i++) {
-		ok = add_section(rt, cn, &sn, i);
-	}
-	if (!ok) {
+	if (!run_sections(rt, cn, &sn)) {
 		(void)snprintf(rt->stuck, sizeof rt->stuck,
 			       "%s to %s, stuck at %.3f %.3f", pad_label(rt, a),
 			       pad_label(rt, b), sn.near[0], sn.near[1]);
 		free(sn.all.xy);
 		return 0;
 	}
-	add_link_track(rt, cn, ab, sn.all);
+	ka = pcb_pad_key(&rt->b, a->part, a->pad);
+	kb = pcb_pad_key(&rt->b, b->part, b->pad);
+	add_link_track(rt, cn, ka, kb, sn.all);
+	free(ka);
+	free(kb);
 	if (rt->all->verbose) {
 		(void)fprintf(stderr,
 			      "%s: %s to %s%s, %.3f wide, %d sections\n",
 			      rt->b.net[cn->net].name, pad_label(rt, a),
 			      at ? "the middle of " : "", pad_label(rt, b),
 			      cn->w, sn.k);
+	}
+	return 1;
+}
+
+// The point of each aim of am toward to, for a track of width w (of a
+// pad, pad_point; of a segment, its nearest point; of a via, its
+// center), and the nearest of them, of those not in a pad of am (where
+// mark_aims marks no end of a track or via).
+static void aim_points(const struct router *rt, struct aims *am,
+		       const double to[2], double w)
+{
+	double best = FAR;
+
+	for (size_t k = 0; k < am->n; k++) {
+		struct aim *a = &am->a[k];
+		double d = NAN;
+
+		if (a->kind == AIM_PAD) {
+			pad_point(rt, &a->s, to, w, a->p);
+		} else if (a->kind == AIM_SEG) {
+			seg_point(a->g, to, a->p);
+		} else {
+			a->p[0] = a->g.a.x;
+			a->p[1] = a->g.a.y;
+		}
+		d = hypot(a->p[0] - to[0], a->p[1] - to[1]);
+		// A point of a track in a pad is no end: the pad's point is.
+		if (d < best - TOUCH &&
+		    (a->kind == AIM_PAD || !in_pad_of(am, a->p[0], a->p[1]))) {
+			best = d;
+			am->near = k;
+		}
+	}
+}
+
+// Whether q is the point a track joins pad s at: its center, or of a
+// long pad a point of the line between its ends.
+static int at_pad_point(const struct pcb_spot *s, const double q[2])
+{
+	double e[2][2];
+	struct pcb_pt p = { q[0], q[1] };
+	struct pcb_seg line;
+
+	if (pcb_pad_ends(s, e) < 2) {
+		return hypot(q[0] - e[0][0], q[1] - e[0][1]) < SAME;
+	}
+	line.a = (struct pcb_pt){ e[0][0], e[0][1] };
+	line.b = (struct pcb_pt){ e[1][0], e[1][1] };
+	return pcb_seg_dist(p, line) < SAME;
+}
+
+// The aim the track of corners all ends on: the aim the search ended
+// on, or, a track's end there, the pad of am whose point it is.
+static const struct aim *aim_hit(const struct router *rt, const struct aims *am,
+				 struct path all)
+{
+	const double *q = &all.xy[(2 * all.n) - 2];
+
+	for (size_t k = 0; am->a[rt->hit].kind != AIM_PAD && k < am->n; k++) {
+		if (am->a[k].kind == AIM_PAD && at_pad_point(&am->a[k].s, q)) {
+			return &am->a[k];
+		}
+	}
+	return &am->a[rt->hit];
+}
+
+// Adds the track of corners all of the connection cn from pad a to the
+// aim it ends on, and the connection: to the aim's pad, or, a tee, to
+// the end of all on the copper of the connection of the aim, named by
+// its first pad.
+static void add_tee(struct router *rt, const struct conn *cn,
+		    const struct pcb_end *a, const struct aims *am,
+		    struct path all)
+{
+	const struct aim *h = aim_hit(rt, am, all);
+	char *ka = pcb_pad_key(&rt->b, a->part, a->pad);
+	char *kb = h->kind == AIM_PAD ?
+			   pcb_pad_key(&rt->b, h->e.part, h->e.pad) :
+			   pcb_strdup(rt->b.link[h->link].a);
+	int l = add_link_track(rt, cn, ka, kb, all);
+
+	if (h->kind != AIM_PAD) {
+		rt->b.link[l].tee = 1;
+		rt->b.link[l].at.x = all.xy[(2 * all.n) - 2];
+		rt->b.link[l].at.y = all.xy[(2 * all.n) - 1];
+	}
+	free(ka);
+	free(kb);
+}
+
+// Joins pad a to the copper of am by the connection cn: from the
+// center of a (of a long pad, any point of its line) to whichever of
+// its pads, or point of its tracks or vias, makes the cheapest path, in
+// sections along the straight line to the nearest, each within the
+// window, the last ending on any of them in its window.  Returns 0 if
+// there is no way, and stuck says where.
+static int connect_to(struct router *rt, const struct conn *cn,
+		      const struct pcb_end *a, struct aims *am)
+{
+	struct pcb_spot s0;
+	struct sections sn;
+	double c0[2] = { 0, 0 };
+
+	memset(&sn, 0, sizeof sn);
+	pcb_spot(&rt->b, &rt->b.part[a->part], a->pad, &s0);
+	c0[0] = s0.x;
+	c0[1] = s0.y;
+	aim_points(rt, am, c0, cn->w);
+	pad_point(rt, &s0, am->a[am->near].p, cn->w, sn.pa);
+	aim_points(rt, am, sn.pa, cn->w);
+	memcpy(sn.pb, am->a[am->near].p, sizeof sn.pb);
+	sn.s0 = &s0;
+	sn.aims = am;
+	if (!run_sections(rt, cn, &sn)) {
+		(void)snprintf(rt->stuck, sizeof rt->stuck,
+			       "%s to the copper of %s, stuck at %.3f %.3f",
+			       pad_label(rt, a), pad_label(rt, am->to),
+			       sn.near[0], sn.near[1]);
+		free(sn.all.xy);
+		return 0;
+	}
+	add_tee(rt, cn, a, am, sn.all);
+	if (rt->all->verbose) {
+		const struct pcb_link *l = &rt->b.link[rt->b.nlink - 1];
+
+		(void)fprintf(stderr, "%s: %s to %s%s", rt->b.net[cn->net].name,
+			      pad_label(rt, a), l->tee ? "the copper of " : "",
+			      l->b);
+		if (l->tee) {
+			(void)fprintf(stderr, " at %.3f %.3f", l->at.x,
+				      l->at.y);
+		}
+		(void)fprintf(stderr, ", %.3f wide, %d sections\n", cn->w,
+			      sn.k);
 	}
 	return 1;
 }
@@ -1434,6 +1806,132 @@ static int join(struct router *rt, struct net_ends *ne, size_t i, size_t j)
 	free(ka);
 	free(kb);
 	ok = connect(rt, &cn, &ne->e[i], &ne->e[j], NULL);
+	if (ok) {
+		groups(rt, ne);
+	}
+	return ok;
+}
+
+// Whether end j of ne is alone in its group: no copper joins it yet.
+static int lone(const struct net_ends *ne, size_t j)
+{
+	size_t count = 0;
+
+	for (size_t k = 0; k < ne->m; k++) {
+		count += ne->g[k] == ne->g[j];
+	}
+	return count == 1;
+}
+
+// An aim of a kind, of connection l, all else 0.
+static struct aim new_aim(int kind, long l)
+{
+	struct aim a;
+
+	memset(&a, 0, sizeof a);
+	a.kind = kind;
+	a.link = l;
+	return a;
+}
+
+// Adds an aim to am.
+static void add_aim(struct aims *am, struct aim a)
+{
+	am->a = pcb_grow(am->a, am->n, sizeof *am->a);
+	am->a[am->n++] = a;
+}
+
+// Adds to am the segments of the tracks on the top and the vias of
+// connection l.
+static void link_aims(const struct router *rt, long l, struct aims *am)
+{
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		const struct pcb_track *t = &rt->b.track_[i];
+
+		for (size_t j = 1; t->link == l && t->layer == 0 && j < t->n;
+		     j++) {
+			struct aim a = new_aim(AIM_SEG, l);
+
+			a.g.a.x = t->xy[(2 * j) - 2];
+			a.g.a.y = t->xy[(2 * j) - 1];
+			a.g.b.x = t->xy[2 * j];
+			a.g.b.y = t->xy[(2 * j) + 1];
+			add_aim(am, a);
+		}
+	}
+	for (size_t i = 0; i < rt->b.nvia; i++) {
+		const struct pcb_via *v = &rt->b.via[i];
+		struct aim a = new_aim(AIM_VIA, l);
+
+		if (v->link == l) {
+			a.g.a.x = a.g.b.x = v->x;
+			a.g.a.y = a.g.b.y = v->y;
+			add_aim(am, a);
+		}
+	}
+}
+
+// The aims of a connection to the copper of the group of end j of ne,
+// into am: its pads, and the copper of its connections.
+static void gather_aims(const struct router *rt, const struct net_ends *ne,
+			size_t j, struct aims *am)
+{
+	char **key = (char **)pcb_alloc((ne->m + 1) * sizeof *key);
+
+	for (size_t k = 0; k < ne->m; k++) {
+		struct aim a = new_aim(AIM_PAD, -1);
+
+		a.e = ne->e[k];
+		key[k] = pcb_pad_key(&rt->b, ne->e[k].part, ne->e[k].pad);
+		if (ne->g[k] == ne->g[j]) {
+			pcb_spot(&rt->b, &rt->b.part[a.e.part], a.e.pad, &a.s);
+			add_aim(am, a);
+		}
+	}
+	for (size_t l = 0; l < rt->b.nlink; l++) {
+		size_t x = ne->m;
+
+		for (size_t k = 0; rt->b.link[l].net == ne->net && k < ne->m;
+		     k++) {
+			x = !strcmp(key[k], rt->b.link[l].a) ? k : x;
+		}
+		if (x < ne->m && ne->g[x] == ne->g[j]) {
+			link_aims(rt, (long)l, am);
+		}
+	}
+	for (size_t k = 0; k < ne->m; k++) {
+		free(key[k]);
+	}
+	free((void *)key);
+	am->to = &ne->e[j];
+}
+
+// Joins end i of ne to the copper of the group of end j, if not joined
+// yet: at whichever of its pads, or point of its tracks or vias, makes
+// the cheapest path; a connection named by pad i and pad j, its width
+// theirs.  To pad j alone as join does, while no copper joins it.
+static int join_to(struct router *rt, struct net_ends *ne, size_t i, size_t j)
+{
+	struct aims am = { NULL, 0, 0, NULL };
+	char *ka = NULL;
+	char *kb = NULL;
+	struct conn cn = { ne->net, NAN };
+	int ok = 0;
+
+	if (i >= ne->m || j >= ne->m || ne->g[i] == ne->g[j]) {
+		return 1;
+	}
+	if (lone(ne, j)) {
+		return join(rt, ne, i, j);
+	}
+	ka = pcb_pad_key(&rt->b, ne->e[i].part, ne->e[i].pad);
+	kb = pcb_pad_key(&rt->b, ne->e[j].part, ne->e[j].pad);
+	cn.w = pcb_link_width(&rt->b, ne->net, ka, kb);
+	free(ka);
+	free(kb);
+	gather_aims(rt, ne, j, &am);
+	ok = connect_to(rt, &cn, &ne->e[i], &am);
+	free(am.a);
 	if (ok) {
 		groups(rt, ne);
 	}
@@ -1583,7 +2081,9 @@ static int path_net(struct router *rt, struct net_ends *ne,
 					  st->w[a == m ? k - 1 : k]);
 				continue;
 			}
-			if (!join(rt, ne, a, b)) {
+			// The next pin joins the copper of the one before.
+			if (!(lone(ne, a) ? join(rt, ne, a, b) :
+					    join_to(rt, ne, b, a))) {
 				return 0;
 			}
 		}
@@ -1656,7 +2156,7 @@ static int route_net(struct router *rt, int n, const char **who)
 		ok = path_net(rt, &ne, &rt->b.stmt[i]);
 	}
 	while (ok && nearest_pair(rt, &ne, ij)) {
-		ok = join(rt, &ne, ij[0], ij[1]);
+		ok = join_to(rt, &ne, ij[0], ij[1]);
 	}
 	if (!ok) {
 		*who = rt->stuck;
@@ -2236,6 +2736,10 @@ static void copy_link(struct router *rt, const struct pcb *lk, size_t l,
 	long nl = pcb_add_link(&rt->b, lk->link[l].net, lk->link[l].a,
 			       lk->link[l].b, lk->link[l].w);
 
+	rt->b.link[nl].tee = lk->link[l].tee;
+	rt->b.link[nl].at.x = lk->link[l].at.x + mv.x;
+	rt->b.link[nl].at.y = lk->link[l].at.y + mv.y;
+
 	for (size_t i = 0; i < lk->ntrack; i++) {
 		struct pcb_track t = lk->track_[i];
 
@@ -2392,6 +2896,81 @@ static void keep_forks(struct router *rt)
 			free(kp);
 			free(ka);
 			free(kb);
+		}
+	}
+}
+
+// Whether the point of tee l lies on the copper of another connection
+// of its net kept: a segment of its tracks, or a via.
+static int on_kept(const struct router *rt, size_t l)
+{
+	const struct pcb_link *k = &rt->b.link[l];
+
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		const struct pcb_track *t = &rt->b.track_[i];
+
+		if (t->net != k->net || t->link < 0 || (size_t)t->link == l ||
+		    (size_t)t->link >= rt->nkept || !rt->kept[t->link]) {
+			continue;
+		}
+		for (size_t j = 1; j < t->n; j++) {
+			struct pcb_seg s = {
+				{ t->xy[(2 * j) - 2], t->xy[(2 * j) - 1] },
+				{ t->xy[2 * j], t->xy[(2 * j) + 1] }
+			};
+
+			if (pcb_seg_dist(k->at, s) < TEE_ON) {
+				return 1;
+			}
+		}
+	}
+	for (size_t i = 0; i < rt->b.nvia; i++) {
+		const struct pcb_via *v = &rt->b.via[i];
+
+		if (v->net == k->net && v->link >= 0 && (size_t)v->link != l &&
+		    (size_t)v->link < rt->nkept && rt->kept[v->link] &&
+		    hypot(v->x - k->at.x, v->y - k->at.y) < TEE_ON) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// A tee is kept only with the copper it ends on, a tee of a tee too.
+static void keep_tees(struct router *rt)
+{
+	for (int changed = 1; changed;) {
+		changed = 0;
+		for (size_t l = 0; l < rt->nkept; l++) {
+			if (rt->kept[l] && rt->b.link[l].tee &&
+			    rt->b.link[l].net >= 0 && !on_kept(rt, l)) {
+				rt->kept[l] = 0;
+				changed = 1;
+			}
+		}
+	}
+}
+
+// Marks fresh each net two of whose tracks the lock made (of its
+// connections before ours, not a block's) run side by side, the one
+// doubling the other (pcb_side_by_side): copper made before a
+// connection could end on its net's copper, made anew whole.
+static void doubled_nets(const struct router *rt, int *fresh, size_t ours)
+{
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		const struct pcb_track *t = &rt->b.track_[i];
+
+		if (t->link < 0 || (size_t)t->link >= ours || fresh[t->net]) {
+			continue;
+		}
+		for (size_t j = i + 1; !fresh[t->net] && j < rt->b.ntrack;
+		     j++) {
+			const struct pcb_track *u = &rt->b.track_[j];
+
+			fresh[t->net] = u->net == t->net &&
+					u->layer == t->layer && u->link >= 0 &&
+					(size_t)u->link < ours &&
+					pcb_side_by_side(t, u, NULL);
 		}
 	}
 }
@@ -2566,10 +3145,12 @@ static int pass(const struct pcb_run *r)
 		fresh[k] = !rt->b.netby[k] ||
 			   strcmp(rt->b.netby[k], words[k]) != 0;
 	}
+	doubled_nets(rt, fresh, ours);
 	rt->nkept = rt->b.nlink;
 	rt->kept = pcb_alloc((rt->nkept + 1) * sizeof *rt->kept);
 	keep_links(rt, fresh, ours);
 	keep_forks(rt);
+	keep_tees(rt);
 	rip_fresh(rt);
 	net_order(rt, order);
 	route_all(rt, order);

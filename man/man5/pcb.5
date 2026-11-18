@@ -131,7 +131,9 @@ is.
 The two connections take the place of any the router would make
 between the three pins; the other connections of the net are routed as
 before, the pins of the forks first, then those of the paths, then
-those of the widths.
+those of the widths, then the rest, each to the copper of the net laid
+already, a pad or track
+.RI ( pcbroute (1)).
 The track to the middle is as wide as the copper between the first pin
 and the second.
 .PP
@@ -269,7 +271,7 @@ were.
 part NAME REF X Y ROT top|bottom nets PAD NET ... by STATEMENT
 net NAME by STATEMENTS
 pad NET PART.PAD REF X Y W H top|bottom|all
-link NET PART.PAD PART.PAD|via|plane W
+link NET PART.PAD PART.PAD|via|plane W [at X Y]
 track NET LAYER W X Y X Y...
 via NET X Y DIA DRILL
 .fi
@@ -285,7 +287,11 @@ and y, and its side.
 The copper is kept by connection: a link names the two pads it joins
 (or a pad and its via, or a pad and its plane, by a neck) and its
 width, and the tracks and vias after it, up to the next link or net, are
-its copper; so an edit makes anew only the connections it touches: a
+its copper; a tee, a connection from a pad to a track or via of its net,
+names its pad, then the first pad of the connection whose copper it
+ends on, and its width, and at X Y the point it ends at there (link BUF
+ch4.gain.amp.3 ch3.gain.amp.3 0.2000 at 134.2136 -124.8237), kept only
+with that copper; so an edit makes anew only the connections it touches: a
 pad moved, a width changed, copper now in a moved part's way.
 A pin of several pads names each by its place among them (j.2/1).
 The programs keep what still matches and resolve the rest, and

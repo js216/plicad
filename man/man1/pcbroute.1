@@ -50,22 +50,33 @@ A net with pins on parts not placed yet (of an
 statement) waits whole: none of it is routed, and its copper leaves the
 lock; a plane net still gets its vias.
 Every other net is routed on the top layer as a tree of connections,
-each from a pad's center to another's (of a long pad, twice as long as
-wide or more, from any point of the line between its ends, each a half
-width in from the pad's end): the pins of its
+each from a pad's center (of a long pad, twice as long as wide or more,
+from any point of the line between its ends, each a half width in from
+the pad's end) to another's, or to the copper of the net laid already:
+the pins of its
 .B fork
 statements first (the two last pins joined, then the first pin routed
 from the middle of that copper, by its length, on a grid laid through
 that point, to its pad), then the pins of its
 .B path
-statements, then the pins of its
+statements, each next pin to the copper of the pin before, then the
+pins of its
 .B width
-statements, then the nearest pad not yet joined to the nearest joined,
-by the cheapest path over a grid of 0.05 mm in eight ways laid through
-the first pad's center, keeping the clearance from all copper of other
-nets (a run between two cells as well as the cells, and the lock's
-rounding) and the edge rule from the outline and the cutouts, their round
-corners round.
+statements, pad to pad, then the nearest pad not yet joined to the
+copper of the nearest joined, by the cheapest path over a grid of 0.05
+mm in eight ways laid through the first pad's center, keeping the
+clearance from all copper of other nets (a run between two cells as
+well as the cells, and the lock's rounding) and the edge rule from the
+outline and the cutouts, their round corners round.
+A connection to the copper laid ends on whichever of it makes the
+cheapest path: a pad (its center, or a point of a long pad's line), any
+point of a track outside the pads, or a via; ending on a track costs a
+cell more than on a pad, so a pad as near is taken, and no track runs
+beside its net's copper to a pad further on.
+Ended on a track or via, it is a tee, named in the lock by its pad, the
+first pad of the connection whose copper it ends on, and the point
+.RI ( pcb (5)).
+While no copper joins the pin it goes to, it goes to that pin's pad.
 The search keeps to one window of 256 by 256 cells (12.8 mm), laid
 about the middle of what it joins, allocated once and never grown, the
 obstacles marked only inside it; so a board of any size routes in a
@@ -83,7 +94,7 @@ A long pad is left or entered at whichever point
 of its line makes the cheapest path: a pad beside it is joined straight
 into its side, square to the line, and one past its end along the line;
 a point where the track would break the edge rule is never taken.
-Each connection takes its own width, of a
+Each connection takes its own width, a tee too, of a
 .B width
 .I PIN PIN W
 statement naming its pins, else the net's, else its class's
@@ -96,7 +107,12 @@ it keeps its width into a pad narrower than it.
 The copper is kept by connection: one keeps its copper if its net's
 statements, its pads and its width are as they were and its copper is
 clear of the pads as they stand now and keeps the edge rule, so an edit
-makes anew only the connections it touches.
+makes anew only the connections it touches; a tee keeps its copper
+only with the copper it ends on.
+A net two of whose tracks in the lock run side by side, the one doubling
+the other (as
+.IR pcbcheck (1)
+notes them), is made anew whole.
 A net that finds no way is put first and all are routed again.
 With
 .B \-v
