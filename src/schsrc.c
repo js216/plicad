@@ -1667,10 +1667,30 @@ static double out_past(struct sch_at at, const double b[4])
 	}
 }
 
+// Whether pin i goes on to another part's pin by a wire or a port, not
+// by a flag alone.
+static int goes_on(struct reader *rd, size_t i)
+{
+	if (rd->pins[i].flagpart >= 0) {
+		return 0;
+	}
+	for (size_t j = 0; j < rd->npins; j++) {
+		if (j != i && rd->pins[j].part != rd->pins[i].part &&
+		    rd->pins[j].used && !rd->pins[j].flag &&
+		    !rd->s->part[rd->pins[j].part].dev->shape->flag &&
+		    root(rd, j) == root(rd, i)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // How far out along the lead of pin pid a part hung across it the way
 // dir stands: past the branches of the pin, and past the branches and
 // the text of the flags of the pins of its part that point its way and
-// stand on that side, so the part's lead crosses none of theirs.
+// stand on that side, so the part's lead crosses none of theirs; and a
+// free column nearer the part for each such pin that goes on, so their
+// wires turn before it, nested in the pins' order.
 static int beyond(struct reader *rd, size_t pid, int dir)
 {
 	size_t k = rd->pins[pid].part;
@@ -1678,6 +1698,7 @@ static int beyond(struct reader *rd, size_t pid, int dir)
 	struct sch_at at = sch_pin_at(q, rd->pins[pid].pin);
 	int col = column(rd, k, at.dir);
 	int off = rd->pins[pid].reach ? rd->pins[pid].reach + STEP : HANG;
+	int on = 0;
 
 	for (size_t i = rd->base[k]; i < rd->base[k] + q->dev->shape->npin;
 	     i++) {
@@ -1686,6 +1707,7 @@ static int beyond(struct reader *rd, size_t pid, int dir)
 		if (!ahead(rd, pid, i, dir)) {
 			continue;
 		}
+		on += goes_on(rd, i);
 		off = rd->pins[i].reach + STEP > off ?
 			      rd->pins[i].reach + STEP :
 			      off;
@@ -1699,7 +1721,7 @@ static int beyond(struct reader *rd, size_t pid, int dir)
 			off = far > off ? up_int(far) : off;
 		}
 	}
-	return off;
+	return off + on;
 }
 
 // The first place along the lead of pin pid, pointing pd, that a part
