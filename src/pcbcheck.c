@@ -2024,9 +2024,20 @@ static long first_part(struct check *ck, const struct decap *dc)
 	return goal == (size_t)-1 ? -1 : ck->nodes[goal].part;
 }
 
-// Notes each part of fewer than SUPPLY_PINS pads (a bead) with a pad on
-// the supply of dc nearer the capacitor's ground pad than its supply
-// pad: the ground pad stands between, and splits the supply node.
+// Whether end e of a net is a pad of a series part: a placed part of
+// two pads whose other pad is on no ground (a bead, a resistor).
+static int series_part(const struct pcb *b, struct pcb_end e)
+{
+	const struct pcb_part *p = &b->part[e.part];
+
+	return p->placed && p->fp && p->fp->npad == 2 &&
+	       !is_ground(b, pcb_net_of(b, e.part, 1 - e.pad));
+}
+
+// Notes each series part with a pad on the supply of dc nearer the
+// capacitor's ground pad than its supply pad, when tracks join that
+// supply (no plane): the ground pad stands between, and splits the
+// supply node.
 static void against_ground(struct check *ck, const struct decap *dc)
 {
 	const struct pcb *b = &ck->b;
@@ -2034,14 +2045,17 @@ static void against_ground(struct check *ck, const struct decap *dc)
 	struct pcb_spot sup;
 	struct pcb_spot gnd;
 
+	if (nt->plane >= 0) {
+		return;
+	}
 	pcb_spot(b, &b->part[dc->part], dc->pad, &sup);
 	pcb_spot(b, &b->part[dc->part], 1 - dc->pad, &gnd);
 	for (size_t i = 0; i < nt->nend; i++) {
 		const struct pcb_part *p = &b->part[nt->end[i].part];
 		struct pcb_spot s;
 
-		if (nt->end[i].part == dc->part || !p->placed || !p->fp ||
-		    p->fp->npad >= SUPPLY_PINS) {
+		if (nt->end[i].part == dc->part ||
+		    !series_part(b, nt->end[i])) {
 			continue;
 		}
 		pcb_spot(b, p, nt->end[i].pad, &s);
@@ -2057,7 +2071,8 @@ static void against_ground(struct check *ck, const struct decap *dc)
 
 // Notes of each decoupling capacitor that stands farther from its pin
 // than its length, that the copper from the pin reaches only past the
-// pad of another part (a bead), or with a bead against its ground pad.
+// pad of another part (a bead), or with a series part against its
+// ground pad.
 static void decap_notes(struct check *ck)
 {
 	for (size_t q = 0; q < ck->b.npart; q++) {
