@@ -106,7 +106,8 @@ enum {
 enum {
 	STEP = 10,
 	BEND = 30,
-	CROSS = 20,
+	CROSS_STEPS = 16, // A crossing costs this many steps.
+	CROSS = STEP * CROSS_STEPS,
 	NEAR = 4,
 	CROWD = 60,
 	SIDE = 40,
