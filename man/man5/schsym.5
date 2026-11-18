@@ -23,6 +23,7 @@ side right|above|left|below
 swap NAME...
 flip NAME NAME
 flag ground|chassis|supply|port|global
+numbers
 width W                 the weight of the lines after it (0.5)
 line X Y X Y ...        a line
 loop X Y X Y ...        a closed line
@@ -46,6 +47,9 @@ is drawn only when the part is flipped, and after
 .B plain
 only when it is not: the signs of an op amp's inputs.
 A flag names a net instead of being a part.
+.B numbers
+draws the number of each pin by its lead, as a part with a pin table
+has them, for a shape whose pin names are its numbers: a connector.
 .PP
 .nf
 # resistor.sym -- a resistor, IEEE 315 zigzag

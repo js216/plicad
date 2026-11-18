@@ -55,6 +55,7 @@ struct sch_shape {
 	double box[4];
 	int side; // The side for the text when the shape stands as drawn.
 	int flip[2];
+	int numbers; // Whether its pins' numbers are drawn without a table.
 };
 
 // A device: a shape with a table of pin numbers, or a generic shape whose

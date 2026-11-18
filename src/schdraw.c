@@ -1325,14 +1325,16 @@ static int flag_box(const struct sch_part *q, double b[4], struct text_at *ta)
 	return 1;
 }
 
-// Where the number of pin p of a part with a pin table goes, and its
-// alignment, into *ta; returns 0 for a part without a table.
+// Where the number of pin p of a part with a pin table, or of a shape
+// that numbers its pins, goes, and its alignment, into *ta; returns 0
+// for a part whose pins have no numbers drawn.
 static int pin_number_at(const struct sch_part *q, size_t p, struct text_at *ta)
 {
 	struct sch_at pin_at = sch_pin_at(q, p);
 	int d = pin_at.dir;
 
-	if (q->dev->pnum[0] == q->dev->shape->pin[0].name) {
+	if (q->dev->pnum[0] == q->dev->shape->pin[0].name &&
+	    !q->dev->shape->numbers) {
 		return 0;
 	}
 	ta->x = pin_at.x * GRID - way_dx[d] * PINNUM_IN * GRID;
@@ -1921,7 +1923,8 @@ static void flag_text(struct draw *dr, const struct sch_part *q)
 	text_runs(dr, r, n, ta);
 }
 
-// The pin numbers of a part with a pin table, by its leads.
+// The pin numbers of a part with a pin table, or of a shape that
+// numbers its pins, by its leads.
 static void pin_numbers(struct draw *dr, const struct sch_part *q)
 {
 	for (size_t p = 0; p < q->dev->shape->npin; p++) {
