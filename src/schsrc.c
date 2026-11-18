@@ -241,6 +241,7 @@ struct reader {
 	long *anchor_of;
 	int *along_of;
 	struct place *places;
+	size_t *unit; // The unit of each part (union-find), see units.
 	struct alias *aliases;
 	size_t naliases;
 	struct later *laters;
@@ -689,7 +690,8 @@ static const int way_dy[4] = { 0, 1, 0, -1 };
 #define FLAG_OUT 0.4 // and how far it stands out from the pin.
 #define LABEL_GAP_X 0.3 // From a body to its label beside it,
 #define LABEL_GAP_Y 0.4 // and above or below it.
-#define CLEAR_PAD 0.5 // How far apart bodies keep.
+#define CLEAR_PAD 0.5 // How far apart bodies keep,
+#define UNIT_ROOM 3.0 // and those of two units more, in grid units.
 #define SCALE_MIN 0.1 // The least scale of a page, past it,
 #define SCALE_MAX 10.0 // and the most.
 
@@ -703,6 +705,7 @@ enum { FIRST = 2, HANG = 3, STEP = 2, BESIDE_OFF = 3, OF_GAP = 2, FAR = 80 };
 enum { PAIR_GAP = 2 }; // Between parts in parallel, in grid units.
 enum { ROOT_GAP = 6 }; // Right of all placed, a part against nothing.
 enum { BOTTOM_GAP = 6 }; // From the drawing down to the row at the bottom.
+enum { UNIT_PASSES = 8 }; // The most passes that stand the units apart.
 enum { PORT_OFF = 3 }; // From its pin out to a port with no branches.
 
 // Whether buf is a record clear KIND D: its KIND into kind, D into *d.
@@ -2716,13 +2719,271 @@ static void place_bottom(struct reader *rd)
 	}
 }
 
+// The unit of part i: the root of its tree.
+static size_t unit_of(const struct reader *rd, size_t i)
+{
+	while (rd->unit[i] != i) {
+		i = rd->unit[i];
+	}
+	return i;
+}
+
+// Joins the units of parts i and k.
+static void join_units(struct reader *rd, size_t i, size_t k)
+{
+	rd->unit[unit_of(rd, i)] = unit_of(rd, k);
+}
+
+// The length of the group path of a part's name: up to its last dot.
+static size_t group_len(const char *name)
+{
+	const char *dot = strrchr(name, '.');
+
+	return dot ? (size_t)(dot - name) : 0;
+}
+
+// Joins part k to the unit of the part it is placed against, if it is
+// placed from a pin, beside a part or between two pins; of and bottom
+// join nothing.
+static void join_placed(struct reader *rd, size_t k)
+{
+	const struct place *pl = &rd->places[k];
+
+	if (pl->kind == FROM || pl->kind == BETWEEN) {
+		join_units(rd, k, rd->pins[pl->pid[0]].part);
+	}
+	if (pl->kind == BETWEEN) {
+		join_units(rd, k, rd->pins[pl->pid[1]].part);
+	}
+	if (pl->kind == BESIDE) {
+		join_units(rd, k, pl->part);
+	}
+}
+
+// Sorts the parts into units: the parts of one group, those placed
+// against one another and the flags of their pins are one unit.
+static void units(struct reader *rd)
+{
+	size_t n = rd->s->npart;
+
+	rd->unit = sch_alloc((n + 1) * sizeof *rd->unit);
+	for (size_t i = 0; i < n; i++) {
+		rd->unit[i] = i;
+	}
+	for (size_t k = 0; k < n; k++) {
+		const char *name = rd->s->part[k].name;
+		size_t len = group_len(name);
+
+		if (rd->dead[k] || rd->s->part[k].dev->shape->flag) {
+			continue;
+		}
+		join_placed(rd, k);
+		for (size_t p = 0; p < rd->s->part[k].dev->shape->npin; p++) {
+			long f = rd->pins[rd->base[k] + p].flagpart;
+
+			if (f >= 0) {
+				join_units(rd, (size_t)f, k);
+			}
+		}
+		for (size_t m = 0; len && m < k; m++) {
+			const char *other = rd->s->part[m].name;
+
+			if (!rd->s->part[m].dev->shape->flag &&
+			    group_len(other) == len &&
+			    !strncmp(name, other, len)) {
+				join_units(rd, k, m);
+				break;
+			}
+		}
+	}
+}
+
+// Whether part i stands in a unit of the drawing: placed, and not in
+// the row at the bottom.
+static int in_units(const struct reader *rd, size_t i)
+{
+	return rd->placed[i] && !rd->dead[i] && !rd->s->part[i].bottom;
+}
+
+// Whether the box a, room out, meets the box of part o or its label
+// (the text of a flag).
+static int meets_room(const struct reader *rd, const double a[4],
+		      const struct sch_part *o, double room)
+{
+	const double r[4] = { a[0] - room, a[1] - room, a[2] + room,
+			      a[3] + room };
+	double b[4];
+	double lb[4];
+
+	padded_box(o, CLEAR_PAD, b);
+	return overlap(r, b) || (label_box(rd->s, o, lb) && overlap(r, lb));
+}
+
+// Whether parts i and k keep the room: the box of i and its label (or
+// its flag's text), room out, meet neither the box of k nor its label.
+static int parts_apart(const struct reader *rd, size_t i, size_t k, double room)
+{
+	const struct sch_part *q = &rd->s->part[i];
+	const struct sch_part *o = &rd->s->part[k];
+	double a[4];
+
+	padded_box(q, q->dev->shape->flag ? 0 : CLEAR_PAD, a);
+	if (meets_room(rd, a, o, room)) {
+		return 0;
+	}
+	return !label_box(rd->s, q, a) || !meets_room(rd, a, o, room);
+}
+
+// Whether the units of the set keep the room of units from unit t, the
+// one they were placed of, and stand clear of every other unit out of
+// the set; set marks each unit by the part at its root.
+static int set_clear(const struct reader *rd, const unsigned char *set,
+		     size_t t)
+{
+	size_t n = rd->s->npart;
+
+	for (size_t i = 0; i < n; i++) {
+		if (!in_units(rd, i) || !set[unit_of(rd, i)]) {
+			continue;
+		}
+		for (size_t k = 0; k < n; k++) {
+			size_t u = unit_of(rd, k);
+
+			if (in_units(rd, k) && !set[u] &&
+			    !parts_apart(rd, i, k, u == t ? UNIT_ROOM : 0)) {
+				return 0;
+			}
+		}
+	}
+	return 1;
+}
+
+// Moves the parts of the units of the set, their flags with them, by
+// dx, dy.
+static void shift_set(struct reader *rd, const unsigned char *set, int dx,
+		      int dy)
+{
+	for (size_t i = 0; i < rd->s->npart; i++) {
+		if (in_units(rd, i) && set[unit_of(rd, i)]) {
+			rd->s->part[i].x += dx;
+			rd->s->part[i].y += dy;
+		}
+	}
+}
+
+// Whether part k is placed of a group, or of a part of a group, that k
+// is not in: its unit stands apart from the rest.
+static int placed_apart(const struct reader *rd, size_t k)
+{
+	const struct place *pl = &rd->places[k];
+	const char *name = rd->s->part[k].name;
+	const char *other = NULL;
+	size_t len = 0;
+
+	if (pl->kind != OF || !in_units(rd, k)) {
+		return 0;
+	}
+	if (pl->group) {
+		return strncmp(name, pl->group, strlen(pl->group)) != 0;
+	}
+	other = rd->s->part[pl->part].name;
+	len = group_len(other);
+	return unit_of(rd, k) != unit_of(rd, pl->part) &&
+	       (group_len(name) != len || strncmp(name, other, len) != 0);
+}
+
+// The unit part k, placed apart, was placed of: of its part, or of the
+// first part placed of its group.
+static size_t target_unit(const struct reader *rd, size_t k)
+{
+	const struct place *pl = &rd->places[k];
+
+	if (!pl->group) {
+		return unit_of(rd, pl->part);
+	}
+	for (size_t i = 0; i < rd->s->npart; i++) {
+		if (in_units(rd, i) && !strncmp(rd->s->part[i].name, pl->group,
+						strlen(pl->group))) {
+			return unit_of(rd, i);
+		}
+	}
+	return unit_of(rd, k);
+}
+
+// Marks in set the unit of part k and every unit placed of one marked,
+// however far down: what moves with it.
+static void mark_set(const struct reader *rd, size_t k, unsigned char *set)
+{
+	int more = 1;
+
+	memset(set, 0, rd->s->npart);
+	set[unit_of(rd, k)] = 1;
+	while (more) {
+		more = 0;
+		for (size_t m = 0; m < rd->s->npart; m++) {
+			if (placed_apart(rd, m) && !set[unit_of(rd, m)] &&
+			    set[target_unit(rd, m)]) {
+				set[unit_of(rd, m)] = 1;
+				more = 1;
+			}
+		}
+	}
+}
+
+// Moves the unit of part k, and the units placed of it, on the way it
+// was placed of its neighbor until they keep the room of units from it
+// and stand clear of all others, at most FAR; if they find none they stay.  Returns
+// whether they moved.
+static int stand_apart(struct reader *rd, size_t k, unsigned char *set)
+{
+	int d = rd->places[k].dir;
+	int steps = 0;
+	size_t t = target_unit(rd, k);
+
+	mark_set(rd, k, set);
+	if (set[t]) {
+		return 0;
+	}
+	while (!set_clear(rd, set, t)) {
+		if (steps == FAR) {
+			shift_set(rd, set, -way_dx[d] * steps,
+				  -way_dy[d] * steps);
+			return 0;
+		}
+		shift_set(rd, set, way_dx[d], way_dy[d]);
+		steps++;
+	}
+	return steps > 0;
+}
+
+// Stands each unit placed of another group apart from the rest, by
+// UNIT_ROOM more than bodies keep, so the blocks of the sheet read as
+// blocks; the passes go on while one moves, UNIT_PASSES at most.
+static void units_apart(struct reader *rd)
+{
+	unsigned char *set = sch_alloc(rd->s->npart + 1);
+	int moved = 1;
+
+	for (int pass = 0; moved && pass < UNIT_PASSES; pass++) {
+		moved = 0;
+		for (size_t k = 0; k < rd->s->npart; k++) {
+			if (placed_apart(rd, k)) {
+				moved |= stand_apart(rd, k, set);
+			}
+		}
+	}
+	free(set);
+}
+
 static void place_all(struct reader *rd)
 {
+	units(rd);
 	place_ready(rd, 0);
 	place_flags(rd);
 	place_ready(rd, 1);
 	place_flags(rd);
 	center_besides(rd);
+	units_apart(rd);
 	place_bottom(rd);
 	place_flags(rd);
 	for (size_t k = 0; k < rd->s->npart; k++) {
@@ -3670,6 +3931,7 @@ static void forget(struct reader *rd)
 	free(rd->anchor_of);
 	free(rd->along_of);
 	free(rd->places);
+	free(rd->unit);
 	free(rd->aliases);
 	free(rd->laters);
 	rd->pins = NULL;
@@ -3677,6 +3939,7 @@ static void forget(struct reader *rd)
 	rd->placed = rd->besides = rd->dead = rd->along_of = NULL;
 	rd->anchor_of = NULL;
 	rd->places = NULL;
+	rd->unit = NULL;
 	rd->aliases = NULL;
 	rd->laters = NULL;
 	rd->npins = rd->naliases = rd->nlaters = 0;
