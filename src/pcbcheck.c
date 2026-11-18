@@ -20,7 +20,8 @@
 //   the copper between two pins of a width statement, and each
 //   connection of every net, is no narrower than its width (the width
 //   statements, else its class's width, else rule track; a
-//   neck to a via or plane, pcb_neck_width);
+//   neck to a via or plane, or a plane net's pad to its net's copper,
+//   pcb_neck_width);
 //   every via keeps the via gap from the pads of its net, so a neck
 //   joins them; the solder mask keeps its web between two openings and
 //   between an opening and a via; a small part of two pins with one pad
@@ -1496,8 +1497,10 @@ static void link_width(struct check *ck, const struct pcb_track *t, char *done)
 	if (!neck && !link_pad(ck, l->net, l->b, &ab[1])) {
 		return;
 	}
-	w = neck ? pcb_neck_width(&ck->b, ab[0].part, ab[0].pad, l->net) :
-		   pcb_link_width(&ck->b, l->net, l->a, l->b);
+	// A plane net's pad joins by its neck, to its net's copper too.
+	w = neck || ck->b.net[l->net].plane >= 0 ?
+		    pcb_neck_width(&ck->b, ab[0].part, ab[0].pad, l->net) :
+		    pcb_link_width(&ck->b, l->net, l->a, l->b);
 	if (t->w >= w - SLACK || (!neck && stated(ck, ab))) {
 		return;
 	}

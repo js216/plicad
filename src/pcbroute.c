@@ -28,9 +28,13 @@
 //   via PIN WAY            the via of a pin of a plane net goes that way
 // A net of a plane layer gets a via by each of its pads, on a neck
 // track, the nearest place clear of all else; the via joins the pad to
-// the plane.  Holes join every layer.  A net with pins on parts not
-// placed yet (unplaced GROUP) waits whole: none of it is routed, and
-// its copper leaves the lock; a plane net still gets its vias.  Every
+// the plane.  A pad on the top with no room for one (its capacitor
+// right at it) joins, by a track as wide as its neck, routed as any
+// connection to the copper of its net, the nearest copper of its net
+// that has a via: a pad with one, its neck, or the via.  Holes join
+// every layer.  A net with pins on parts not placed yet (unplaced
+// GROUP) waits whole: none of it is routed, and its copper leaves the
+// lock; a plane net still gets its vias.  Every
 // other net is routed on the top layer as a tree of connections from a
 // pad's center to another's, or to the copper of the net laid already:
 // the pins of its forks first (the two last pins joined, then the first
@@ -2433,9 +2437,56 @@ static void add_via(struct router *rt, const struct via_pad *vp,
 	}
 }
 
+// Joins the pad of vp, of key, on the top, by a track as wide as its
+// neck, to the nearest copper of its net that reaches the plane: a pad
+// with a via or a hole, or the copper of a via's connection, as a
+// connection to the copper of a net is routed (connect_to); returns 0
+// if there is none, or no way to it.
+static int join_plane(struct router *rt, const struct via_pad *vp,
+		      const char *key)
+{
+	int n = vp->net;
+	struct aims am = { NULL, 0, 0, vp->e };
+	struct conn cn = { n, vp->w };
+	int ok = 0;
+
+	if (vp->s.layer != 0) {
+		return 0;
+	}
+	for (size_t j = 0; j < rt->b.net[n].nend; j++) {
+		const struct pcb_end *e = &rt->b.net[n].end[j];
+		struct aim a = new_aim(AIM_PAD, -1);
+		char *k = NULL;
+
+		if (!rt->b.part[e->part].placed) {
+			continue;
+		}
+		k = pcb_pad_key(&rt->b, e->part, e->pad);
+		a.e = *e;
+		pcb_spot(&rt->b, &rt->b.part[e->part], e->pad, &a.s);
+		if (strcmp(k, key) != 0 &&
+		    (a.s.layer < 0 || (a.s.layer == 0 && has_link(rt, n, k)))) {
+			add_aim(&am, a);
+		}
+		free(k);
+	}
+	for (size_t l = 0; l < rt->b.nlink; l++) {
+		if (rt->b.link[l].net == n) {
+			link_aims(rt, (long)l, &am);
+		}
+	}
+	if (am.n) {
+		ok = connect_to(rt, &cn, vp->e, &am);
+	}
+	free(am.a);
+	return ok;
+}
+
 // Gives pad e of plane net n its via, or on the plane's own layer its
-// neck if it needs one; returns 0 if there is no room for it.
-static int pad_via(struct router *rt, int n, const struct pcb_end *e)
+// neck if it needs one; with no room for the via, if join, joins it to
+// its net's copper that has one (join_plane).  Returns 0 if it finds
+// neither.
+static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 {
 	struct via_pad vp;
 	const char *who = "";
@@ -2472,7 +2523,9 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e)
 		vp.want = via_way(rt, &vp);
 		if (via_spot(rt, &vp, at, &who)) {
 			add_via(rt, &vp, key, at);
-		} else {
+		} else if (!join) {
+			ok = 0;
+		} else if (!join_plane(rt, &vp, key)) {
 			pcb_error(&rt->b, 0,
 				  "net %s: no room for the via of %s.%s (%s); "
 				  "in the way: %s",
@@ -2489,15 +2542,16 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e)
 // Gives each pad of plane net n a via, on a neck track: the nearest
 // place clear of all else, the via gap from the pads of its net and the
 // mask web from every opening, out the way the source says or, else,
-// away from the middle of its part.  A pad on its plane's own layer
-// needs none: it is in the pour, or, a pad of a small part of two pins,
-// joined to it by a neck.
-static int vias(struct router *rt, int n)
+// away from the middle of its part; with join, a pad with no room for
+// one joins its net's copper that has one.  A pad on its plane's own
+// layer needs none: it is in the pour, or, a pad of a small part of two
+// pins, joined to it by a neck.
+static int vias(struct router *rt, int n, int join)
 {
 	int ok = 1;
 
 	for (size_t j = 0; j < rt->b.net[n].nend; j++) {
-		ok = pad_via(rt, n, &rt->b.net[n].end[j]) && ok;
+		ok = pad_via(rt, n, &rt->b.net[n].end[j], join) && ok;
 	}
 	return ok;
 }
@@ -2663,6 +2717,9 @@ static int keep_link(struct router *rt, long l, char **now, size_t nnow)
 		if (!b0 || !b1 || strcmp(b0, b1) != 0) {
 			return 0;
 		}
+	}
+	// A plane net's pad joins by its neck, to its net's copper too.
+	if (to_pad && rt->b.net[n].plane < 0) {
 		w = pcb_link_width(&rt->b, n, k->a, k->b);
 	} else {
 		w = pcb_neck_width(&rt->b, (size_t)q, pad, n);
@@ -3071,14 +3128,17 @@ static void route_all(struct router *rt, int *order)
 	}
 }
 
-// The vias of the plane nets, in order.
+// The vias of the plane nets, in order; then each pad with no room for
+// its own joins its net's copper that has one.
 static void plane_vias(struct router *rt, const int *order)
 {
-	for (size_t o = 0; o < rt->b.nnet; o++) {
-		int k = order[o];
+	for (int join = 0; join < 2; join++) {
+		for (size_t o = 0; o < rt->b.nnet; o++) {
+			int k = order[o];
 
-		if (rt->b.net[k].plane >= 0) {
-			vias(rt, k);
+			if (rt->b.net[k].plane >= 0) {
+				vias(rt, k, join);
+			}
 		}
 	}
 }
