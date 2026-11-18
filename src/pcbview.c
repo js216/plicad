@@ -338,21 +338,31 @@ static void draw_layer(struct pcbv *pv, const struct layer *l, double depth)
 }
 
 // The names, at the depth of their layer, so the copper above hides
-// them; each pixel takes their ink once, where the stencil is not yet
-// set, so the strokes that overlap make their union.
+// them; each sample takes their ink once, where the stencil is not yet
+// set, so the strokes that overlap make their union, with no seam at a
+// joint.  A stroke's soft edge goes to the coverage of its samples, not
+// to its opacity, which is the name's alone (the blend's constant): a
+// faint edge of one stroke takes no sample from the core of the next.
 
 static void name_ink(struct vg *vg, const struct vg_run *r)
 {
 	struct pcbv *pv = vg->user;
 
 	(void)r;
-	vg_color(&pv->vg, pv->name_color, pv->name_color[3]);
+	vg_color(&pv->vg, pv->name_color, 1);
 }
 
 static void draw_names(struct pcbv *pv, const struct vg_file *f)
 {
+	glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+	glEnable(GL_SAMPLE_ALPHA_TO_ONE);
+	glBlendColor(0, 0, 0, (float)pv->name_color[3]);
+	glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
 	glStencilFunc(GL_NOTEQUAL, 1, 1);
 	vg_draw(&pv->vg, f, dark, name_ink);
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+	glDisable(GL_SAMPLE_ALPHA_TO_ONE);
 }
 
 // KiCad's colors of the names: of pads, white at 90%; of tracks, white
