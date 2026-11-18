@@ -2483,7 +2483,7 @@ static int part_on_net(struct draw *dr, size_t k, size_t net)
 }
 
 // Measures the room the wire w (a box in points) of polyline p keeps
-// from the bodies of parts not on its net and from the labels.
+// from the bodies of parts not on its net.
 static void check_wire(struct draw *dr, const struct poly *p, const double w[4])
 {
 	double b[4];
@@ -2494,16 +2494,6 @@ static void check_wire(struct draw *dr, const struct poly *p, const double w[4])
 			(void)fprintf(stderr,
 				      "%s:%d: a wire of %s runs %.1f pt from "
 				      "%s (%s)\n",
-				      dr->sch.file, dr->sch.part[k].line,
-				      dr->sch.net[p->net].name, apart(w, b),
-				      dr->sch.part[k].name, ref_of(dr, k));
-			dr->failed = 1;
-		}
-		if (label(dr, k, b) &&
-		    apart(w, b) < dr->sch.clear_text - ROOM_SLACK) {
-			(void)fprintf(stderr,
-				      "%s:%d: a wire of %s runs %.1f pt from "
-				      "the label of %s (%s)\n",
 				      dr->sch.file, dr->sch.part[k].line,
 				      dr->sch.net[p->net].name, apart(w, b),
 				      dr->sch.part[k].name, ref_of(dr, k));
@@ -2596,8 +2586,9 @@ static int in_polygon(const double *c, const double *xy, size_t n)
 }
 
 // The distance from the box b to the record d of a symbol, its np
-// points placed at xy: to its strokes, past half their width, or 0 for
-// a box whose middle lies inside a closed record.
+// points placed at xy: to the middle lines of its strokes, as the
+// placer measures a wire, or 0 for a box whose middle lies inside a
+// closed record.
 static double box_draw(const double b[4], const struct sch_draw *d,
 		       const double *xy, size_t np)
 {
@@ -2607,7 +2598,7 @@ static double box_draw(const double b[4], const struct sch_draw *d,
 
 	if (d->kind == SCH_CIRCLE || d->kind == SCH_DISK) {
 		dist = point_box(xy[0], xy[1], b) - d->xy[2];
-		return fmax(0, dist - (d->w / 2));
+		return fmax(0, dist);
 	}
 	if (closed && np > 2 && in_polygon(c, xy, np)) {
 		return 0;
@@ -2618,7 +2609,7 @@ static double box_draw(const double b[4], const struct sch_draw *d,
 
 		dist = fmin(dist, box_seg(b, p, q));
 	}
-	return fmax(0, dist - (d->w / 2));
+	return dist;
 }
 
 // The distance from the box b to the symbol of part q, as it is drawn.
@@ -2858,41 +2849,137 @@ static void check_pair(struct draw *dr, const struct mark *a,
 }
 
 // Measures the room each pair of marks keeps; each too near is a fault.
-static void check_marks(struct draw *dr)
+static void check_marks(struct draw *dr, const struct marks *ms)
+{
+	for (size_t i = 0; i < ms->n; i++) {
+		for (size_t k = i + 1; k < ms->n; k++) {
+			check_pair(dr, &ms->m[i], &ms->m[k]);
+		}
+	}
+}
+
+// A piece of a wire: from p to q, in points of the drawing, of the net.
+struct piece {
+	double p[2], q[2];
+	size_t net;
+};
+
+// Whether the piece w of a wire ends at the pin of the mark t (a pin
+// number), or at the flag of the text of the mark t: the wire the text
+// stands at the end of.
+static int piece_ends_at(const struct draw *dr, const struct piece *w,
+			 const struct mark *t)
+{
+	struct sch_at at = sch_pin_at(&dr->sch.part[t->i], t->pin);
+	double x = at.x * GRID;
+	double y = at.y * GRID;
+
+	return (w->p[0] == x && w->p[1] == y) || (w->q[0] == x && w->q[1] == y);
+}
+
+// How far the piece w of a wire is from the text of the mark t, and the
+// middle between them into xy; BEST_NONE for the wire that ends at the
+// pin of a pin's number or at the flag of a flag's text, which keeps
+// no room from them.
+static double piece_apart(const struct draw *dr, const struct piece *w,
+			  const struct mark *t, double xy[2])
+{
+	const double *b = t->b;
+
+	if (t->kind != MARK_LABEL && piece_ends_at(dr, w, t)) {
+		return BEST_NONE;
+	}
+	xy[0] = (fmax(b[0], fmin(w->p[0], w->q[0])) +
+		 fmin(b[2], fmax(w->p[0], w->q[0]))) /
+		2;
+	xy[1] = (fmax(b[1], fmin(w->p[1], w->q[1])) +
+		 fmin(b[3], fmax(w->p[1], w->q[1]))) /
+		2;
+	return box_seg(b, w->p, w->q);
+}
+
+// Measures the room the polyline p keeps from the text of the mark t,
+// at the nearest of its pieces: a wire across a text is a fault, and
+// one nearer than the room of text.
+static void check_poly_text(struct draw *dr, const struct poly *p,
+			    const struct mark *t)
+{
+	char name[NAME_LEN];
+	char how[NAME_LEN];
+	double d = BEST_NONE;
+	double at[2] = { 0, 0 };
+
+	for (size_t j = 1; j < p->n; j++) {
+		const int *a = &p->xy[(2 * j) - 2];
+		const int *b = &p->xy[2 * j];
+		struct piece pc = { { a[0] * GRID, a[1] * GRID },
+				    { b[0] * GRID, b[1] * GRID },
+				    p->net };
+		double xy[2] = { 0, 0 };
+		double dj = piece_apart(dr, &pc, t, xy);
+
+		if (dj < d) {
+			d = dj;
+			at[0] = xy[0];
+			at[1] = xy[1];
+		}
+	}
+	if (d >= dr->sch.clear_text - ROOM_SLACK) {
+		return;
+	}
+	mark_name(dr, t, name, sizeof name);
+	if (d <= 0) {
+		(void)snprintf(how, sizeof how, "crosses");
+	} else {
+		(void)snprintf(how, sizeof how, "runs %.1f pt from", d);
+	}
+	(void)fprintf(stderr,
+		      "%s:%d: a wire of %s %s %s, at %.0f %.0f of page %d\n",
+		      dr->sch.file, mark_line(dr, t), dr->sch.net[p->net].name,
+		      how, name, dr->ox + (at[0] * dr->sc),
+		      dr->oy + (at[1] * dr->sc), dr->sch.page);
+	dr->failed = 1;
+}
+
+// Measures the room the polyline p keeps from every text.
+static void check_texts(struct draw *dr, const struct marks *ms,
+			const struct poly *p)
+{
+	for (size_t k = 0; k < ms->n; k++) {
+		int kind = ms->m[k].kind;
+
+		if (kind == MARK_LABEL || kind == MARK_FLAG ||
+		    kind == MARK_PINNUM) {
+			check_poly_text(dr, p, &ms->m[k]);
+		}
+	}
+}
+
+// Measures the room the drawing keeps: a wire from the bodies of parts
+// not on its net and from every text, and the room each pair of marks
+// keeps (check_marks); each pair too close is a fault.
+static void check_room(struct draw *dr)
 {
 	struct marks ms = { NULL, 0, 0 };
 
 	page_marks(dr, &ms);
-	for (size_t i = 0; i < ms.n; i++) {
-		for (size_t k = i + 1; k < ms.n; k++) {
-			check_pair(dr, &ms.m[i], &ms.m[k]);
-		}
-	}
-	free(ms.m);
-}
-
-// Measures the room the drawing keeps: a wire from the bodies of parts
-// not on its net and from the labels, and the room each pair of marks
-// keeps (check_marks); each pair too close is a fault.
-static void check_room(struct draw *dr)
-{
 	for (size_t i = 0; i < dr->npolys; i++) {
 		const struct poly *p = &dr->polys[i];
 
 		for (size_t j = 1; j < p->n; j++) {
-			double w[4] = {
-				fmin(p->xy[(2 * j) - 2], p->xy[2 * j]) * GRID,
-				fmin(p->xy[(2 * j) - 1], p->xy[(2 * j) + 1]) *
-					GRID,
-				fmax(p->xy[(2 * j) - 2], p->xy[2 * j]) * GRID,
-				fmax(p->xy[(2 * j) - 1], p->xy[(2 * j) + 1]) *
-					GRID
-			};
+			const int *a = &p->xy[(2 * j) - 2];
+			const int *b = &p->xy[2 * j];
+			double w[4] = { fmin(a[0], b[0]) * GRID,
+					fmin(a[1], b[1]) * GRID,
+					fmax(a[0], b[0]) * GRID,
+					fmax(a[1], b[1]) * GRID };
 
 			check_wire(dr, p, w);
 		}
+		check_texts(dr, &ms, p);
 	}
-	check_marks(dr);
+	check_marks(dr, &ms);
+	free(ms.m);
 }
 
 // A thing of the drawing on one axis: its span, in grid units, the
