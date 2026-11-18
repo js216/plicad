@@ -35,6 +35,9 @@
 //   pads as they are, and each net's copper was made by its current
 //   statements for its pads where they stand; the lock tells these in
 //   plain words, so the fault says what changed.
+// A note, not a fault, tells two tracks of one net that run side by
+// side, parallel and closer than a track's width apart along a stretch:
+// copper there twice.
 // Each fault is one line, in the names of the source, with the place it
 // is at, and printed once; nothing is printed when all is well.  With
 // -l each net's track length and vias are printed too, one net a line.
@@ -1827,6 +1830,37 @@ static void notes(struct check *ck)
 	}
 }
 
+// A note for each two tracks of one net on one layer that run side by
+// side, the one doubling the other (pcb_side_by_side): copper that is
+// there twice, told from the end of the stretch of the lesser x (of x
+// alike, the lesser y) to the other.
+static void doubled(const struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+
+		for (size_t j = i + 1; j < b->ntrack; j++) {
+			const struct pcb_track *u = &b->track_[j];
+			struct pcb_seg s = { { 0, 0 }, { 0, 0 } };
+			int up = 0;
+
+			if (u->net != t->net || u->layer != t->layer ||
+			    !pcb_side_by_side(t, u, &s)) {
+				continue;
+			}
+			up = s.a.x > s.b.x + SLACK ||
+			     (fabs(s.a.x - s.b.x) <= SLACK && s.a.y > s.b.y);
+			printf("%s: note: net %s: two tracks run side by side "
+			       "from %.3f %.3f to %.3f %.3f\n",
+			       b->file, b->net[t->net].name, up ? s.b.x : s.a.x,
+			       up ? s.b.y : s.a.y, up ? s.a.x : s.b.x,
+			       up ? s.a.y : s.b.y);
+		}
+	}
+}
+
 // Prints the length of the tracks of each net and its vias.
 static void print_lengths(const struct pcb *b)
 {
@@ -1903,6 +1937,7 @@ int main(int argc, char **argv)
 	check_lock(&ctx);
 	check_nets(&ctx);
 	notes(&ctx);
+	doubled(&ctx);
 	if (room) {
 		rooms(&ctx);
 	}

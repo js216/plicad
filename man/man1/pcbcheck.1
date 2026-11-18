@@ -116,6 +116,16 @@ For each unplaced statement it prints a note, and one for each net that
 waits for its parts: a net of a plane is checked among its placed pads
 alone, any other is not routed yet and may be in pieces; notes are not
 faults.
+It prints a note, too, for each two tracks of one net on one layer that
+run side by side, the one doubling the other: a segment of each, the two
+parallel and their copper closer than the narrower one's width apart,
+along a stretch longer than that width; the note gives the longest such
+stretch of a segment of either beside the other, from its end of the
+lesser x (of x alike, the lesser y) to the other:
+.PP
+.RS
+outputs.pcb: note: net BUF: two tracks run side by side from 128.387 -71.135 to 129.614 -71.135
+.RE
 .PP
 .SH EXAMPLES
 .nf
