@@ -14,7 +14,7 @@ vecps \- draw vector files as pages of PostScript
 .I x0 y0 x1 y1
 |
 .B \-p
-.IR part [, part ...]
+.IR name [, name ...]
 ] ... [
 .B \-n
 ]
@@ -59,6 +59,10 @@ gives the window,
 .B \-p
 the parts, by name or designator (again, or with commas, for more),
 whose boxes, grown by a fifth and 1 unit, make it.
+A name no part has names a group, by its path (ref10m.inv,
+outputs.ch1), or a page (ref10m): every part whose name is it or begins
+with it and a dot.
+A part of the name or designator wins over a group of it.
 Each part in the window shows its designator, from its part bracket, in
 its box; each track and pad of a net, and each wire of a sheet, its
 net's name, along the track or in the pad, sized to it but its capitals
@@ -75,6 +79,9 @@ makes a PDF of them.
 schdraw ch1.sch > ch1.vec && vecps ch1.vec > ch1.ps && ps2pdf ch1.ps
 vecps -w 86 -145 104 -115 theirs.vec=.7,.7,.7 ours.vec=.85,0,0,line > overlay.ps
 cd vec && vecps -p R403,R404 top.vec=.8,.2,.2 topsilk.vec > term.ps
+vecps -p outputs.ch1 top.vec=.8,.2,.2 topsilk.vec | ps2pdf - ch1.pdf
+vecps -p outputs.ch1 top.vec=.8,.2,.2 topsilk.vec |
+	gs -q -dSAFER -dBATCH -dNOPAUSE -sDEVICE=png16m -r150 -sOutputFile=ch1.png -
 .fi
 .SH SEE ALSO
 vec(5), gbrvec(1), ps2pdf(1)

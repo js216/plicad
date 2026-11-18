@@ -2,7 +2,7 @@
 // vecps.c -- Draw vector files as pages of PostScript
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: vecps [-w X0 Y0 X1 Y1 | -r X0 Y0 X1 Y1 | -p PART]... [-n]
+// Usage: vecps [-w X0 Y0 X1 Y1 | -r X0 Y0 X1 Y1 | -p PART|GROUP]... [-n]
 //              FILE[=R,G,B[,line]]... > out.ps
 //
 // Draws each vec(5) file, the first underneath, in its color (each of
@@ -27,7 +27,8 @@
 // A region render (-r, or -p) crops to a window and names what is in it:
 // -r X0 Y0 X1 Y1 is the window; -p PART (by its name or designator,
 // again for more, or a list with commas) the box of the parts named,
-// grown by a fifth of its size and 1 unit.  Each part in the window
+// grown by a fifth of its size and 1 unit.  A name no part has names a
+// group or page: every part of its name or of its name and a dot on.  Each part in the window
 // shows its designator (from its part bracket) in its box, and each
 // track and pad of a net its net's name, along the track or in the pad,
 // sized to it but readable on the page.
@@ -826,7 +827,7 @@ static void usage(void)
 {
 	(void)fprintf(
 		stderr,
-		"usage: vecps [-w X0 Y0 X1 Y1 | -r X0 Y0 X1 Y1 | -p PART]... "
+		"usage: vecps [-w X0 Y0 X1 Y1 | -r X0 Y0 X1 Y1 | -p PART|GROUP]... "
 		"[-n] FILE[=R,G,B[,line]]... > out.ps\n");
 	exit(2);
 }
@@ -882,31 +883,54 @@ static void read_opts(int argc, char **argv, struct opts *o)
 	o->a0 = i;
 }
 
-// The window of the parts of -p: the box of the parts named, grown by a
-// fifth of its size and 1 unit.
+// Whether the part is the group or in it: its name the group's, or the
+// group's and a dot before more.
+static int in_group(const struct part *q, const char *group)
+{
+	size_t n = strlen(group);
+
+	return !strncmp(q->name, group, n) &&
+	       (q->name[n] == '\0' || q->name[n] == '.');
+}
+
+// Grows the box b by the parts that want names: the part of that name or
+// designator or, with group, every part of the group.  Returns whether
+// any did.
+static int grow_by(const struct parts *ps, const char *want, int group,
+		   double b[4])
+{
+	int found = 0;
+
+	for (size_t p = 0; p < ps->n; p++) {
+		const struct part *q = &ps->p[p];
+		int named = group ? in_group(q, want) :
+				    !strcmp(q->name, want) ||
+					    !strcmp(q->ref, want);
+
+		if (!q->boxed || !named) {
+			continue;
+		}
+		for (int j = 0; j < 4; j++) {
+			b[j] = j < 2 ? fmin(b[j], q->b[j]) :
+				       fmax(b[j], q->b[j]);
+		}
+		found = 1;
+	}
+	return found;
+}
+
+// The window of -p: the box of the parts named, a part by its name or
+// designator, else a group or page by its path, grown by a fifth of its
+// size and 1 unit.
 static void parts_window(const struct parts *ps, struct opts *o)
 {
 	double b[4] = { NONE_YET, NONE_YET, -NONE_YET, -NONE_YET };
 	double g = NAN;
 
 	for (size_t k = 0; k < o->nwant; k++) {
-		int found = 0;
-
-		for (size_t p = 0; p < ps->n; p++) {
-			const struct part *q = &ps->p[p];
-
-			if (!q->boxed || (strcmp(q->name, o->want[k]) != 0 &&
-					  strcmp(q->ref, o->want[k]) != 0)) {
-				continue;
-			}
-			for (int j = 0; j < 4; j++) {
-				b[j] = j < 2 ? fmin(b[j], q->b[j]) :
-					       fmax(b[j], q->b[j]);
-			}
-			found = 1;
-		}
-		if (!found) {
-			fail(o->want[k], "no such part");
+		if (!grow_by(ps, o->want[k], 0, b) &&
+		    !grow_by(ps, o->want[k], 1, b)) {
+			fail(o->want[k], "no such part or group");
 		}
 	}
 	g = fmax(b[2] - b[0], b[3] - b[1]) / GROW_SHARE + 1;

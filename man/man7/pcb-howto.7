@@ -28,7 +28,22 @@ Fix what the faults name, and run again.
 Placement and routing are best effort: the same source and lock need
 not give the same places or copper, so judge the board by its check.
 .IP 5. 3
-Stop when it checks clean: pcbcheck prints nothing and exits 0.
+When it checks clean (pcbcheck prints nothing and exits 0), render the
+block, from the directory of the board's vec files:
+.RS
+.nf
+vecps -p GROUP edge.vec=.5,.5,.5,line top.vec=.8,.2,.2 \e
+	topsilk.vec drill.vec=.2,.2,.2 | ps2pdf - GROUP.pdf
+.fi
+.RE
+and read it against the block's notes junction by junction: the chain in signal
+order, every connection short and direct, no part far from what it
+connects to, no detours, vias straight out of their pads, no doubled
+tracks, designators readable.
+Fix what it shows, and run again.
+.IP 6. 3
+Go on to the next block, or stop after the last, when it checks clean
+and reads right.
 .PD
 .SH EXAMPLE
 An op amp, its feedback resistor between amp.in- and amp.out (so
