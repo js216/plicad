@@ -41,7 +41,8 @@
 // Each fault is one line, in the names of the source, with the place it
 // is at, and printed once; nothing is printed when all is well.  Notes,
 // not faults, tell what waits for parts not placed, and each decoupling
-// capacitor farther from its supply pin than its length, or past a bead.
+// capacitor farther from its supply pin than its length, past a bead, or
+// with a bead against its ground pad.
 // With -l each net's track length and vias are printed too, one net a
 // line.
 
@@ -1827,9 +1828,40 @@ static long first_part(struct check *ck, const struct decap *dc)
 	return goal == (size_t)-1 ? -1 : ck->nodes[goal].part;
 }
 
+// Notes each part of fewer than SUPPLY_PINS pads (a bead) with a pad on
+// the supply of dc nearer the capacitor's ground pad than its supply
+// pad: the ground pad stands between, and splits the supply node.
+static void against_ground(struct check *ck, const struct decap *dc)
+{
+	const struct pcb *b = &ck->b;
+	const struct pcb_net *nt = &b->net[dc->net];
+	struct pcb_spot sup;
+	struct pcb_spot gnd;
+
+	pcb_spot(b, &b->part[dc->part], dc->pad, &sup);
+	pcb_spot(b, &b->part[dc->part], 1 - dc->pad, &gnd);
+	for (size_t i = 0; i < nt->nend; i++) {
+		const struct pcb_part *p = &b->part[nt->end[i].part];
+		struct pcb_spot s;
+
+		if (nt->end[i].part == dc->part || !p->placed || !p->fp ||
+		    p->fp->npad >= SUPPLY_PINS) {
+			continue;
+		}
+		pcb_spot(b, p, nt->end[i].pad, &s);
+		if (pcb_spot_dist(&gnd, s.x, s.y) <
+		    pcb_spot_dist(&sup, s.x, s.y)) {
+			printf("%s: note: %s stands against the ground pad of "
+			       "%s; the supply node goes round it\n",
+			       b->file, label(ck, p),
+			       label(ck, &b->part[dc->part]));
+		}
+	}
+}
+
 // Notes of each decoupling capacitor that stands farther from its pin
-// than its length, or that the copper from the pin reaches only past the
-// pad of another part (a bead).
+// than its length, that the copper from the pin reaches only past the
+// pad of another part (a bead), or with a bead against its ground pad.
 static void decap_notes(struct check *ck)
 {
 	for (size_t q = 0; q < ck->b.npart; q++) {
@@ -1853,6 +1885,7 @@ static void decap_notes(struct check *ck)
 			       pin_label(ck, dc.pin),
 			       label(ck, &ck->b.part[first]));
 		}
+		against_ground(ck, &dc);
 	}
 }
 

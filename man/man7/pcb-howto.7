@@ -70,7 +70,8 @@ A bead or filter part goes on the rail side of the capacitor: never
 between the capacitor and the pin, and never against the capacitor's
 ground pad, so the supply node stays in one piece.
 Pcbcheck notes a capacitor farther from its pin than its own length, or
-one the copper from the pin reaches only past another part's pad.
+one the copper from the pin reaches only past another part's pad, or
+with a bead against its ground pad.
 .SH STATEMENTS
 .nf
 fix PART at X Y [rot R] [bottom]      only where the mechanics put it
