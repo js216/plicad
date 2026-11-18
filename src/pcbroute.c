@@ -35,7 +35,7 @@
 // pad's center to another's, or to the copper of the net laid already:
 // the pins of its forks first (the two last pins joined, then the first
 // pin to the middle of that copper, a point met any way), then those of
-// its paths, each next pin to the copper of the one before, then the
+// its paths, each next pin to the pad of the one before, then the
 // pins of its widths, pad to pad, then the nearest pad not yet joined
 // to the copper of the nearest joined, ending on whichever of its pads,
 // points of its tracks or vias makes the cheapest path (a track a cell
@@ -2081,9 +2081,9 @@ static int path_net(struct router *rt, struct net_ends *ne,
 					  st->w[a == m ? k - 1 : k]);
 				continue;
 			}
-			// The next pin joins the copper of the one before.
-			if (!(lone(ne, a) ? join(rt, ne, a, b) :
-					    join_to(rt, ne, b, a))) {
+			// The next pin joins the pad of the one before, never
+			// its other copper: the pins in their order.
+			if (!join(rt, ne, a, b)) {
 				return 0;
 			}
 		}
