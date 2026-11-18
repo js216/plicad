@@ -277,7 +277,8 @@ static void element(struct vg *vg, char kind)
 }
 
 // A text record: segments of the pen of the stroke font, its size the
-// capital height.
+// capital height; of a negative size, mirrored left for right about its
+// point before it turns.
 static void text(struct vg *vg, const char *line)
 {
 	double size = NAN;
@@ -287,6 +288,7 @@ static void text(struct vg *vg, const char *line)
 	double w = NAN;
 	double c = NAN;
 	double sn = NAN;
+	double along = 1; // -1 mirrored.
 	double *sg = NULL;
 	const char *r = line;
 	int align = 0;
@@ -298,21 +300,25 @@ static void text(struct vg *vg, const char *line)
 	    !at) {
 		return;
 	}
+	along = size < 0 ? -1 : 1;
+	size = fabs(size);
 	c = cos(angle * PI / HALF_TURN);
 	sn = sin(angle * PI / HALF_TURN);
 	n = stroke_text(line + at, size, &sg);
 	w = stroke_width(line + at, size);
-	x -= c * w * align / 2;
-	y -= sn * w * align / 2;
+	x -= along * c * w * align / 2;
+	y -= along * sn * w * align / 2;
 	run(vg);
 	for (size_t k = 0; k < n; k++) {
 		double a[2];
 		double b[2];
+		double ax = along * sg[4 * k];
+		double bx = along * sg[(4 * k) + 2];
 
-		a[0] = x + sg[4 * k] * c - sg[(4 * k) + 1] * sn;
-		a[1] = y + sg[4 * k] * sn + sg[(4 * k) + 1] * c;
-		b[0] = x + sg[(4 * k) + 2] * c - sg[(4 * k) + 3] * sn;
-		b[1] = y + sg[(4 * k) + 2] * sn + sg[(4 * k) + 3] * c;
+		a[0] = x + ax * c - sg[(4 * k) + 1] * sn;
+		a[1] = y + ax * sn + sg[(4 * k) + 1] * c;
+		b[0] = x + bx * c - sg[(4 * k) + 3] * sn;
+		b[1] = y + bx * sn + sg[(4 * k) + 3] * c;
 		segment(vg, a, b, STROKE_PEN * size / 2);
 	}
 	free(sg);

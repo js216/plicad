@@ -10,8 +10,10 @@
 // the holes as disks; what each layer draws is pcbplot's.  Each file
 // says first what it is, by KiCad's name of the layer (layer F.Cu); a
 // part's records are bracketed by part, a net's by net (with its class,
-// if the netlist gives it one), and a plane is a zone of its net; each part's box is given by name, so pcbview names
-// and selects them.
+// if the netlist gives it one), and a plane is a zone of its net; each
+// part's box is given by name, so pcbview names and selects them.  A
+// designator is a text record of its part (mirrored on the bottom), the
+// Gerber's strokes of it, so a viewer knows it for the part's label.
 
 #include "pcbplot.h"
 #include "pcbsrc.h"
@@ -323,8 +325,20 @@ static void v_pin(void *ctx, struct plot_pin p)
 	(void)fprintf(v->out, "pin %s %.4f %.4f\n", p.name, p.x, p.y);
 }
 
+// A designator: a text record, of a negative size if mirrored; its
+// strokes' box into its part's.
+static void v_text(void *ctx, const struct pcb_text *t, const double box[4])
+{
+	struct vec_out *v = ctx;
+
+	open_brackets(v, 0, box, 2);
+	(void)fprintf(v->out, "text %.4f %.4f 0 %.4f %.4f %s\n",
+		      t->mirror ? -t->size : t->size, t->angle, t->x, t->y,
+		      t->text);
+}
+
 static const struct pcb_plot vec = { v_begin, v_end,  v_part,	v_net, v_dark,
-				     v_flash, v_line, v_region, v_pin };
+				     v_flash, v_line, v_region, v_pin, v_text };
 
 // The holes: the vias' and the parts' plated holes, as disks.
 static void holes(struct vec_out *v)

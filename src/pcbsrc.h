@@ -345,10 +345,24 @@ struct pcb_stroke {
 		// of a designator that found no room.
 	int bottom;
 };
-// The strokes of the silkscreen: n of them at s.
+// A designator as a text of the stroke font: the part, its side, the
+// text (the part's), its capitals size high, its baseline's left end at
+// (x, y), turned angle degrees counterclockwise, mirrored left for right
+// about that end before it turns (on the bottom, read from below).  Its
+// strokes are those of its part with ref set.
+struct pcb_text {
+	size_t part;
+	int bottom, mirror;
+	const char *text;
+	double size, x, y, angle;
+};
+// The strokes of the silkscreen: n of them at s; and the designators,
+// nt of them at t, as texts (freed with s).
 struct pcb_strokes {
 	struct pcb_stroke *s;
 	size_t n;
+	struct pcb_text *t;
+	size_t nt;
 };
 // The silkscreen of the board, in the stroke font (stroke.h): the lines
 // of each placed part's footprint, its designator, and the text of each
@@ -362,7 +376,8 @@ struct pcb_strokes {
 // side placed before it, and inside the board by the edge rule; the
 // designators with the fewest places clear choose first; with none
 // clear, a designator takes its first place.  Nothing moves for them.
-// On the bottom a text reads from below.  Returns the strokes.
+// On the bottom a text reads from below.  Returns the strokes, and the
+// designators as texts.
 struct pcb_strokes pcb_silk(const struct pcb *b);
 // The box of the designator of part q among the strokes, if it has one.
 int pcb_ref_box(const struct pcb_strokes *ss, size_t q, double box[4]);

@@ -3157,6 +3157,32 @@ static void text_strokes(struct strokes *ss, const struct pcb_stroke *pen,
 	free(sg);
 }
 
+// The designator text of part q in its place, as text_strokes draws
+// it: the baseline's left end a descender up from the box's lower left;
+// turned, at its lower right, reading upward; on the bottom mirrored,
+// from the right end of the box, or turned, from its lower left reading
+// downward.
+static struct pcb_text ref_text(const char *text, const struct place *at,
+				size_t q, int bottom)
+{
+	double dn = stroke_descends(text) ? at->size / 3 : 0;
+	struct pcb_text t = {
+		q, bottom, bottom, text, at->size, at->x, at->y, 0
+	};
+
+	if (!at->rot) {
+		t.x = at->x + (bottom ? at->w : 0);
+		t.y = at->y + dn;
+	} else if (!bottom) {
+		t.x = at->x + at->w - dn;
+		t.angle = QUARTER;
+	} else {
+		t.x = at->x + dn;
+		t.angle = -QUARTER;
+	}
+	return t;
+}
+
 // The words of a text statement: text TEXT at X Y [size H] [bottom];
 // its place goes to at, its side to bottom, and its text to the caller
 // to free.  Returns NULL if they are not so.
@@ -3199,6 +3225,8 @@ struct silk {
 	struct place *at;
 	char *has;
 	struct strokes out;
+	struct pcb_text *ref;
+	size_t nref;
 };
 
 // Takes the place at of a designator, of a side, among those done.
@@ -3358,11 +3386,13 @@ struct pcb_strokes pcb_silk(const struct pcb *b)
 	int *side = pcb_alloc(nt * sizeof *side);
 	struct place *at = pcb_alloc((b->npart + 1) * sizeof *at);
 	char *has = pcb_alloc(b->npart + 1);
-	struct silk sk = { b, { box, side, NULL, 0 }, at, has, { NULL, 0 } };
+	struct silk sk = {
+		b, { box, side, NULL, 0 }, at, has, { NULL, 0 }, NULL, 0
+	};
 	struct place *o = pcb_alloc((size_t)RULE_PLACES * sizeof *o);
 	size_t *order = pcb_alloc((b->npart + 1) * sizeof *order);
 	size_t nrule = 0;
-	struct pcb_strokes out = { NULL, 0 };
+	struct pcb_strokes out = { NULL, 0, NULL, 0 };
 
 	// A ref statement says where; those first take their places.
 	nrule = refs_by_statement(&sk, order);
@@ -3380,6 +3410,9 @@ struct pcb_strokes pcb_silk(const struct pcb *b)
 			};
 
 			text_strokes(&sk.out, &pen, b->part[q].ref, &sk.at[q]);
+			sk.ref = pcb_grow(sk.ref, sk.nref, sizeof *sk.ref);
+			sk.ref[sk.nref++] = ref_text(b->part[q].ref, &sk.at[q],
+						     q, b->part[q].bottom);
 		}
 	}
 	free_texts(&sk);
@@ -3391,6 +3424,8 @@ struct pcb_strokes pcb_silk(const struct pcb *b)
 	free(has);
 	out.s = sk.out.s;
 	out.n = sk.out.n;
+	out.t = sk.ref;
+	out.nt = sk.nref;
 	return out;
 }
 

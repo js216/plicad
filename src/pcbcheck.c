@@ -494,6 +494,7 @@ static void check_silk(struct check *ck)
 		}
 	}
 	free(ss.s);
+	free(ss.t);
 }
 
 // Joins pieces i and j of copper that touch; tells them if they are of

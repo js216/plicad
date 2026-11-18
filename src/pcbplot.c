@@ -315,6 +315,24 @@ static void courtyards(const struct plotter *pl, int bottom)
 	p->end(pl->ctx);
 }
 
+// The designator of part q as a text, where its first stroke stands,
+// once (said), for a writer of texts.
+static void ref_text(const struct plotter *pl, const struct pcb_strokes *ss,
+		     size_t q, char *said)
+{
+	double box[4];
+
+	if (said[q] || !pcb_ref_box(ss, q, box)) {
+		return;
+	}
+	said[q] = 1;
+	for (size_t i = 0; i < ss->nt; i++) {
+		if (ss->t[i].part == q) {
+			pl->p->text(pl->ctx, &ss->t[i], box);
+		}
+	}
+}
+
 // The silkscreen of one side, cut where the mask opens.
 static void silk(const struct plotter *pl, int bottom)
 {
@@ -325,19 +343,24 @@ static void silk(const struct plotter *pl, int bottom)
 	size_t n = ss.n;
 	struct plot_file f = { bottom ? "bottomsilk" : "topsilk",
 			       bottom ? "Legend,Bot" : "Legend,Top" };
+	char *said = pcb_alloc(b->npart + 1); // The designators written.
 
 	p->begin(pl->ctx, f);
 	for (size_t i = 0; i < n; i++) {
-		if (s[i].bottom == bottom) {
+		if (s[i].bottom != bottom) {
+			continue;
+		}
+		p->part(pl->ctx,
+			s[i].part < b->npart ? b->part[s[i].part].name : NULL);
+		if (p->text && s[i].ref && s[i].part < b->npart) {
+			ref_text(pl, &ss, s[i].part, said);
+		} else {
 			const double xy[4] = { s[i].x0, s[i].y0, s[i].x1,
 					       s[i].y1 };
 
-			p->part(pl->ctx, s[i].part < b->npart ?
-						 b->part[s[i].part].name :
-						 NULL);
 			p->line(pl->ctx, s[i].w, xy, 2);
-			p->part(pl->ctx, NULL);
 		}
+		p->part(pl->ctx, NULL);
 	}
 	p->dark(pl->ctx, 0);
 	for (size_t q = 0; q < b->npart; q++) {
@@ -358,7 +381,9 @@ static void silk(const struct plotter *pl, int bottom)
 		}
 	}
 	p->dark(pl->ctx, 1);
+	free(said);
 	free(ss.s);
+	free(ss.t);
 	p->end(pl->ctx);
 }
 

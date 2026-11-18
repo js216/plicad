@@ -277,9 +277,9 @@ static void drill(const struct gerber_out *g)
 	close_out(g, f);
 }
 
-static const struct pcb_plot gerber = { g_begin, g_end,	   g_part,
-					g_net,	 polarity, g_flash,
-					g_line,	 g_region, NULL };
+static const struct pcb_plot gerber = { g_begin,  g_end,   g_part, g_net,
+					polarity, g_flash, g_line, g_region,
+					NULL,	  NULL };
 
 int main(int argc, char **argv)
 {

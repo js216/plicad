@@ -106,16 +106,21 @@ struct pt {
 
 // Writes text in the stroke font, its capitals size high, turned a
 // degrees counterclockwise about (x, y), from which it runs flush left
-// (align 0), centered (1) or flush right (2).
+// (align 0), centered (1) or flush right (2); of a negative size,
+// mirrored left for right about (x, y) before it turns.
 static void strokes(const char *t, double size, double a, int align, double x,
 		    double y)
 {
 	double *sg = NULL;
-	size_t n = stroke_text(t, size, &sg);
+	const char *mirror = size < 0 ? " -1 1 scale" : "";
+	size_t n = 0;
 
-	printf("gsave %.3f %.3f translate %.3f rotate %.4f 0 translate "
+	size = fabs(size);
+	n = stroke_text(t, size, &sg);
+	printf("gsave %.3f %.3f translate %.3f rotate%s %.4f 0 translate "
 	       "%.4f setlinewidth newpath",
-	       x, y, a, -stroke_width(t, size) * align / 2, STROKE_PEN * size);
+	       x, y, a, mirror, -stroke_width(t, size) * align / 2,
+	       STROKE_PEN * size);
 	for (size_t j = 0; j < n; j++) {
 		printf(" %.4f %.4f moveto %.4f %.4f lineto", sg[4 * j],
 		       sg[(4 * j) + 1], sg[(4 * j) + 2], sg[(4 * j) + 3]);

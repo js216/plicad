@@ -33,6 +33,11 @@ what it is, not by its name.
 The records of a part are bracketed by its name, and those of a net by
 its; a plane is a zone of its net; each part's box is named, for
 .IR pcbview (1).
+A designator on the silkscreen is a text record of its part, where
+its first stroke stood, of the strokes the Gerber draws for it (a
+mirrored one, of a negative size, on the bottom), so a viewer knows
+the label of a part from its drawing; the text statements of the
+board stay lines.
 .SH EXAMPLES
 .nf
 pcbvec -o view ch1.pcb < ch1.lock

@@ -31,8 +31,10 @@ struct plot_pin {
 
 // The primitives a writer gives, each with the writer's own ctx: a layer
 // file begins and ends; the part and the net of what follows (NULL for
-// none); the polarity; a flash; a stroke of width w; a region; and
-// where a pad is, for a writer that names pins (NULL for none).
+// none); the polarity; a flash; a stroke of width w; a region; where a
+// pad is, for a writer that names pins (NULL for none); and a
+// designator as a text, box the box of its strokes, for a writer that
+// writes texts (NULL for none: the strokes are lines).
 struct pcb_plot {
 	void (*begin)(void *ctx, struct plot_file f);
 	void (*end)(void *ctx);
@@ -43,6 +45,7 @@ struct pcb_plot {
 	void (*line)(void *ctx, double w, const double *xy, size_t n);
 	void (*region)(void *ctx, const double *xy, size_t n);
 	void (*pin)(void *ctx, struct plot_pin p);
+	void (*text)(void *ctx, const struct pcb_text *t, const double box[4]);
 };
 
 // Draws each copper layer (a signal layer its pads, tracks and vias; a
