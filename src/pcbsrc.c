@@ -1045,11 +1045,57 @@ double pcb_link_width(const struct pcb *b, int n, const char *a, const char *bb)
 	return b->net[n].width;
 }
 
-double pcb_neck_width(const struct pcb *b, const struct pcb_part *q, int n)
+// The width of the copper that joins pad k of part q on net o, not a
+// plane's: the widest of its tracks, each of a width statement naming the
+// pad, else of the net's width.
+static double joint_width(const struct pcb *b, size_t q, size_t k, int o)
 {
-	double w = b->net[n].width;
+	char *key = pcb_pad_key(b, q, k);
+	double w = 0;
+	size_t named = 0;
 
-	return pcb_small_two_pin(q) ? fmin(w, b->track) : w;
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		char *e[2] = { NULL, NULL };
+
+		if (strcmp(st->w[0], "width") != 0 || st->n != 4) {
+			continue;
+		}
+		e[0] = pin_key(b, st->w[1]);
+		e[1] = pin_key(b, st->w[2]);
+		if ((e[0] && !strcmp(e[0], key)) ||
+		    (e[1] && !strcmp(e[1], key))) {
+			w = fmax(w, strtod(st->w[3], NULL));
+			named++;
+		}
+		free(e[0]);
+		free(e[1]);
+	}
+	free(key);
+	if (named + 1 < b->net[o].nend) {
+		w = fmax(w, b->net[o].width);
+	}
+	return w;
+}
+
+double pcb_neck_width(const struct pcb *b, size_t q, size_t k, int n)
+{
+	const struct pcb_part *p = &b->part[q];
+	double w = b->net[n].width;
+	int o = -1;
+
+	if (!p->fp || p->fp->npad != 2) {
+		return w;
+	}
+	w = fmin(w, b->track);
+	o = pcb_net_of(b, q, 1 - k);
+	if (o < 0) {
+		return w;
+	}
+	if (b->net[o].plane >= 0) {
+		return fmin(w, b->net[o].width);
+	}
+	return fmin(w, joint_width(b, q, 1 - k, o));
 }
 
 int pcb_add_link(struct pcb *b, int n, const char *a, const char *bb, double w)

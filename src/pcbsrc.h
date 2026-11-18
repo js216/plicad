@@ -324,10 +324,12 @@ char *pcb_pad_key(const struct pcb *b, size_t q, size_t k);
 // else rule track.
 double pcb_link_width(const struct pcb *b, int n, const char *a,
 		      const char *bb);
-// The width of the neck of a pad of part q on plane net n, to its via or
-// its plane: the net's, but no wider than rule track on a small part of
-// two pins, which takes heat alike at its two pads.
-double pcb_neck_width(const struct pcb *b, const struct pcb_part *q, int n);
+// The width of the neck of pad k of part q on plane net n, to its via or
+// its plane: the net's, but on a part of two pins, which takes heat alike
+// at its two pads, no wider than rule track nor than the copper that
+// joins its other pad (the widest of its tracks, or its own neck on a
+// plane too).
+double pcb_neck_width(const struct pcb *b, size_t q, size_t k, int n);
 // Adds a connection; returns its index.
 int pcb_add_link(struct pcb *b, int n, const char *a, const char *bb, double w);
 // The designator of a part, or its name if it has none: for the lock,

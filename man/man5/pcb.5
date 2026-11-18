@@ -105,9 +105,10 @@ else rule track.
 A class will carry the other requirements of its nets later, as an
 impedance.
 A track keeps its width end to end, into a pad narrower than it too;
-the one copper narrower is the neck of a plane net's pad of a small
-part of two pins (each pad 1 mm2 or less), to its via or its plane: no
-wider than rule track, so the part heats alike at its pads.
+the one copper narrower is the neck of a plane net's pad of a part of
+two pins, to its via or its plane: no wider than rule track, nor than
+the copper that joins its other pad (the widest of its tracks, or its
+own neck if it is on a plane too), so the part heats alike at its pads.
 The rules, in mm: clearance between copper of two nets (0.2); track,
 the width of a track (0.2); via, a via's diameter and drill (0.6 0.3);
 viagap, from the edge of a pad soldered (a pad with paste, or a plated

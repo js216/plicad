@@ -1954,7 +1954,7 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e)
 		return 1; // A hole is on the plane already.
 	}
 	key = pcb_pad_key(&rt->b, e->part, e->pad);
-	vp.w = pcb_neck_width(&rt->b, vp.q, n);
+	vp.w = pcb_neck_width(&rt->b, e->part, e->pad, n);
 	if (has_link(rt, n, key)) {
 		free(key);
 		return 1; // Kept.
@@ -2042,8 +2042,8 @@ static const char *pad_line(char **lines, size_t n, const char *key)
 	return NULL;
 }
 
-// The part of a pad's key on net n, or -1.
-static long part_of_key(struct router *rt, int n, const char *key)
+// The part of a pad's key on net n, or -1; its pad in *pad, if pad.
+static long part_of_key(struct router *rt, int n, const char *key, size_t *pad)
 {
 	for (size_t j = 0; j < rt->b.net[n].nend; j++) {
 		char *k = pcb_pad_key(&rt->b, rt->b.net[n].end[j].part,
@@ -2052,6 +2052,9 @@ static long part_of_key(struct router *rt, int n, const char *key)
 
 		free(k);
 		if (same) {
+			if (pad) {
+				*pad = rt->b.net[n].end[j].pad;
+			}
 			return (long)rt->b.net[n].end[j].part;
 		}
 	}
@@ -2145,7 +2148,8 @@ static int keep_link(struct router *rt, long l, char **now, size_t nnow)
 	int to_pad = strcmp(k->b, "via") != 0 && strcmp(k->b, "plane") != 0;
 	const char *a0 = pad_line(rt->b.netpad[n], rt->b.nnetpad[n], k->a);
 	const char *a1 = pad_line(now, nnow, k->a);
-	long q = part_of_key(rt, n, k->a);
+	size_t pad = 0;
+	long q = part_of_key(rt, n, k->a, &pad);
 	double w = NAN;
 
 	if (!a0 || !a1 || strcmp(a0, a1) != 0 || q < 0) {
@@ -2161,7 +2165,7 @@ static int keep_link(struct router *rt, long l, char **now, size_t nnow)
 		}
 		w = pcb_link_width(&rt->b, n, k->a, k->b);
 	} else {
-		w = pcb_neck_width(&rt->b, &rt->b.part[q], n);
+		w = pcb_neck_width(&rt->b, (size_t)q, pad, n);
 	}
 	return fabs(w - k->w) < SAME && link_clear(rt, l);
 }
@@ -2215,7 +2219,7 @@ static void rip_block(struct router *rt, const char *group, size_t first)
 	for (size_t l = 0; l < first; l++) {
 		long qa = rt->b.link[l].net >= 0 ?
 				  part_of_key(rt, rt->b.link[l].net,
-					      rt->b.link[l].a) :
+					      rt->b.link[l].a, NULL) :
 				  -1;
 
 		if (qa >= 0 && of_group(rt->b.part[qa].name, group)) {

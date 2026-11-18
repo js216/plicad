@@ -23,8 +23,8 @@
 //   every via keeps the via gap from the pads of its net, so a neck
 //   joins them; the solder mask keeps its web between two openings and
 //   between an opening and a via; a small part of two pins with one pad
-//   on a plane joins it by a neck no wider than a track, with no via by
-//   it, so its pads heat alike;
+//   on a plane joins it by a neck no wider than a track or the copper of
+//   its other pad, with no via by it, so its pads heat alike;
 //   no silkscreen (a footprint's lines, a designator) runs over an
 //   opening of the solder mask, where it would be cut;
 //   no two courtyards on one side overlap, and no courtyard on either
@@ -870,12 +870,14 @@ static void check_maskweb(struct check *ck)
 
 // The heat of soldering: a small part of two pins with one pad on a
 // plane's net and the other not must join the plane by a neck no wider
-// than a track, and no via by it, so both pads heat alike.
+// than a track or the copper of its other pad (pcb_neck_width), and no
+// via by it, so both pads heat alike.
 // Pad at of a small part of two pins, on the plane net n, whose other
-// pad is on no plane: no via by it, and no track wider than a neck.
+// pad is on no plane: no via by it, and no track wider than its neck.
 static void thermal_pad(struct check *ck, struct pcb_end at, int n)
 {
 	const struct item *pad = NULL;
+	double neck = pcb_neck_width(&ck->b, at.part, at.pad, n);
 
 	for (size_t i = 0; i < ck->nitems && !pad; i++) {
 		if (ck->items[i].part == (long)at.part &&
@@ -895,7 +897,7 @@ static void thermal_pad(struct check *ck, struct pcb_end at, int n)
 		if (t->via && g < ck->b.viagap - SLACK) {
 			why = "a via by it";
 		} else if (!t->via && same_layer(t, pad) && g <= TOUCH &&
-			   2 * t->r > ck->b.track + SLACK) {
+			   2 * t->r > neck + SLACK) {
 			why = "a track wider than a neck";
 		}
 		if (why) {
@@ -1246,7 +1248,7 @@ static void link_width(struct check *ck, const struct pcb_track *t, char *done)
 	if (!neck && !link_pad(ck, l->net, l->b, &ab[1])) {
 		return;
 	}
-	w = neck ? pcb_neck_width(&ck->b, &ck->b.part[ab[0].part], l->net) :
+	w = neck ? pcb_neck_width(&ck->b, ab[0].part, ab[0].pad, l->net) :
 		   pcb_link_width(&ck->b, l->net, l->a, l->b);
 	if (t->w >= w - SLACK || (!neck && stated(ck, ab))) {
 		return;
