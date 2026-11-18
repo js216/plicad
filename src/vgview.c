@@ -41,9 +41,9 @@
 #define HELP_LEAD (VG_CAP * 5 / 3) // A capital and two thirds apart.
 #define FIT_SLACK 1e-9 // What fit adds to a box of no size.
 #define WHEEL_ZOOM 1.25 // The zoom of a step of the wheel.
-#define SAME_PLACE 1e-9 // A view this near is where it was,
-#define SAME_ZOOM 1e-12 // and a zoom this near as it was.
 #define PICK_PIXELS 3.0 // How near a click picks, in pixels.
+#define CENTER_PIXELS 1.0 // A selection this near the middle is centered.
+#define CENTER_ZOOM 2.0 // The zoom of c, in; of C, out.
 enum {
 	VG_WIDTH = 1000, // The first size of the window.
 	VG_HEIGHT = 700,
@@ -72,7 +72,6 @@ void vg_setup(struct vg *vg, void *user)
 	vg->sel = -1;
 	vg->fresh = 1;
 	vg->redraw = 1;
-	vg->last_sel = -1;
 	vg->user = user;
 }
 
@@ -463,28 +462,30 @@ void vg_fit(struct vg *vg, const double box[4])
 	fit(vg);
 }
 
-// Centers the selected part; again, with nothing changed in between,
-// zooms in two times about it.
-static void center(struct vg *vg)
+// Whether the point (x, y) of the drawing is within a pixel of the
+// middle of the window.
+static int centered(const struct vg *vg, double x, double y)
 {
-	double *last = vg->last;
+	return fabs(x - vg->x) * vg->zoom <= CENTER_PIXELS &&
+	       fabs(y - vg->y) * vg->zoom <= CENTER_PIXELS;
+}
+
+// c (in 1) and C (in 0): centers the selected part; if it is centered
+// already, or none is selected, zooms in two times (out for C) about the
+// middle of the window.
+static void center(struct vg *vg, int in)
+{
 	double b[4];
 
 	vg_part_box(vg, vg->sel, b);
-	if (b[2] < b[0]) {
-		return;
-	}
-	if (fabs(vg->x - last[0]) + fabs(vg->y - last[1]) < SAME_PLACE &&
-	    fabs(vg->zoom - last[2]) < SAME_ZOOM && vg->last_sel == vg->sel) {
-		vg->zoom *= 2;
-	} else {
+	if (b[2] >= b[0] &&
+	    !centered(vg, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2)) {
 		vg->x = (b[0] + b[2]) / 2;
 		vg->y = (b[1] + b[3]) / 2;
+	} else {
+		vg->zoom *= in ? CENTER_ZOOM : 1 / CENTER_ZOOM;
 	}
-	last[0] = vg->x;
-	last[1] = vg->y;
-	last[2] = vg->zoom;
-	vg->last_sel = vg->sel;
+	vg->fresh = 0;
 }
 
 // A command of stdin: of the other viewer, or of a script.
@@ -495,7 +496,7 @@ static void command(struct vg *vg, const char *s)
 	} else if (!strncmp(s, "select ", strlen("select "))) {
 		vg->sel = vg_part(vg, s + strlen("select "));
 	} else if (!strcmp(s, "center")) {
-		center(vg);
+		center(vg, 1);
 	} else if (!strncmp(s, "shot ", strlen("shot "))) {
 		// Drawn now, as all before it has left it; a path too long
 		// for the shot is none.
@@ -592,13 +593,8 @@ static void common_key(struct vg *vg, KeySym k)
 		}
 	} else if (k == XK_space) {
 		fit(vg);
-	} else if (k == XK_c) {
-		center(vg);
-	} else if (k == XK_C) {
-		// About the middle of the window: c again, then C, gives back
-		// the zoom.
-		vg->zoom /= 2;
-		vg->fresh = 0;
+	} else if (k == XK_c || k == XK_C) {
+		center(vg, k == XK_c);
 	} else if (k == XK_question) {
 		vg->help = !vg->help;
 	} else if (k && vg->viewer->key) {

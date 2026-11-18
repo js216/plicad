@@ -24,15 +24,15 @@
 // badge and its group's parts are lit magenta.  The texts over the
 // drawing and the help are in the stroke font, at one size whatever
 // the zoom.  The selected part is drawn in light cyan, and its page
-// shows when it is newly selected; c centers it (again: zooms in two
-// times), C zooms out two times, F5 reads the file again (Loading... in
-// the upper right meanwhile), ? shows or hides a help of the keys, and
-// q quits.  The
-// window's title is the path of the file as given.  Commands come on
-// stdin, one a line: "select NAME", "select", "center",
-// "shot FILE" (the next frame as a picture), and "page next", "page
-// prev" and "page N".  So two viewers
-// cross-probe through two FIFOs, each one's stdout the other's stdin.
+// shows when it is newly selected; c centers it (centered, or none
+// selected: zooms in two times), C as c but zooms out, F5 reads the
+// file again (Loading... in the upper right meanwhile), ? shows or
+// hides a help of the keys, and q quits.  The window's title is the
+// path of the file as given.  Commands come on stdin, one a line:
+// "select NAME", "select", "center" (c), "shot FILE" (the next frame
+// as a picture), and "page next", "page prev" and "page N".  So two
+// viewers cross-probe through two FIFOs, each one's stdout the other's
+// stdin.
 
 #include "stroke.h"
 #include "util.h"
@@ -91,8 +91,8 @@ static const char *const help[] = {
 	"click a port    the first other page it lists; a number, that page",
 	"F5              read the file again",
 	"Esc             deselect the part and the net, hide this help",
-	"c               center the selected part, again: zoom in",
-	"C               zoom out",
+	"c               center the selected part; centered: zoom in",
+	"C               center the selected part; centered: zoom out",
 	"?               this help, on and off",
 	"q               quit",
 	NULL,

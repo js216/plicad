@@ -69,10 +69,12 @@ The keys:
 .PP
 .RS
 .nf
-c           center the selected part; again, with nothing
-            changed in between, zoom in two times about it
-C           zoom out two times about the middle of the window,
-            centering nothing
+c           center the selected part; if it is centered
+            already (its box's middle within a pixel of the
+            window's), or none is selected, zoom in two times
+            about the middle of the window: the first press
+            centers, each next one zooms
+C           as c, but zoom out two times
 Space       fit the sheet: its frame at the edge of the window
 F5          read the file again, the view kept; Loading...
             in the upper right corner meanwhile
@@ -89,7 +91,7 @@ selects,
 .B select
 clears (for scripts: the viewers never send it), and
 .B center
-is c;
+is c, exactly;
 .B fit
 as Space,
 .B reload

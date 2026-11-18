@@ -103,11 +103,8 @@ struct vg {
 	char shot[VG_SHOT_LEN];
 	double fit_box[4];
 	// A drag: the button down, whether it moved, the last point and the
-	// monitor of the pointer; the view a part was last centered at, and
-	// the part.
+	// monitor of the pointer.
 	int down, moved, lx, ly, mon[4];
-	double last[3];
-	int last_sel;
 	// The names of the parts, nets and classes of nets (vecgl.c).
 	char **parts, **nets, **classes;
 	size_t nparts, nnets;
