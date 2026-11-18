@@ -55,6 +55,21 @@ thing, at its gap at least, the way said or any; a block placed near a
 thing moves whole to the nearest spot where all its parts stand clear.
 No part moves for a designator: the designators find their room among
 the parts as placed.
+A part or block pushed far, past the larger side of its courtyard (of
+a block, of the box of its parts') and past 2 mm, is told in a note
+on stderr, with its line and the first thing in the way where it asked
+to stand: the courtyard, keep-out or plated hole of a part (by name and
+designator), a via of another block, the board's edge or a cutout:
+.PP
+.nf
+outputs.pcb:114: note: ref10m.load.rp (R101) stands 22.5 mm from where
+it asks, pushed past the courtyard of ref10m.ocxo.j (J101)
+.fi
+.PP
+(on one line).
+The place is good; the note says what to move to have the part where
+its statement asks.
+A part kept from the lock, fixed or placed near a thing is never told.
 A group laid out alone whose root is fixed keeps clear of the parts
 fixed outside it, as they stand from its root.
 What is not moved, a part fixed or kept from the lock or a block fixed
@@ -107,3 +122,4 @@ pcbplace outputs.pcb outputs.lock | pcbroute outputs.pcb > new.lock
 pcb(5), pcbroute(1), pcbcheck(1), pcb-howto(7)
 .SH DIAGNOSTICS
 FILE:LINE: and the fault, each on a line; exit status 1 on any.
+FILE:LINE: note: and a part pushed far, which is no fault.

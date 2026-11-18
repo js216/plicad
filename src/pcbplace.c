@@ -42,10 +42,12 @@
 // laid out alone whose root is fixed keeps clear of the parts fixed
 // outside it, where they stand from its root.  What is not moved, a
 // part fixed or kept, or a block fixed by its root, and comes on
-// another part or a keep-out is a fault.  With -v each placement is
-// told on stderr, with the line and the rule it came from, and the
-// difficulty of the group laid out: the number of its parts, the parts
-// alike on the same nets counted once, and each block one.
+// another part or a keep-out is a fault.  A part or block pushed past
+// its size and past 2 mm is told in a note on stderr, with what was in
+// its way.  With -v each placement is told on stderr, with the line and
+// the rule it came from, and the difficulty of the group laid out: the
+// number of its parts, the parts alike on the same nets counted once,
+// and each block one.
 //
 // A layout is made by groups (blocks): a run lays out every group of a
 // block statement alone, the deepest first, then the board, each
@@ -77,6 +79,10 @@ enum { DECIMAL = 10 }; // The base of decimal numbers.
 #define SLACK 1e-6 // What the edge lets go of rounding, in mm.
 #define FAR 1e300 // Beyond any length.
 #define RATS_SHARE 1e-3 // What the ratsnest weighs against a pad's reach.
+// A push is far, and told, past the size of what is pushed and past
+// this, in mm: a part pushed less than its size stands by where it
+// asks, and a small part a few steps off is no news.
+#define PUSH_FAR 2.0
 enum {
 	GAP = 0, // Between courtyards, by default: they may touch.
 	STEPS_MOST = 4000, // The most steps out a group laid out alone takes.
@@ -199,20 +205,24 @@ static int on_hole(const struct placer *pl, const double c[4],
 	return 0;
 }
 
+// Where a part stands of the board: on it, off its edge, in a cutout.
+enum { ON_BOARD, OFF_EDGE, IN_CUTOUT };
+
 // Whether part k stands off the board, or in a cutout (of a group laid
-// out alone, never); the fault, if so, goes to why.
+// out alone, never): which (ON_BOARD for neither); the fault, if so,
+// goes to why.
 static int off_board(const struct placer *pl, size_t k, char *why, size_t n)
 {
 	double c[4];
 
 	if (pl->scope) {
-		return 0;
+		return ON_BOARD;
 	}
 	pcb_court(&pl->b.part[k], c);
 	if (c[0] < pl->b.board[0] || c[1] < pl->b.board[1] ||
 	    c[2] > pl->b.board[2] || c[3] > pl->b.board[3]) {
 		(void)snprintf(why, n, "off the board");
-		return 1;
+		return OFF_EDGE;
 	}
 	{
 		const double in[4] = { c[0] + SLACK, c[1] + SLACK, c[2] - SLACK,
@@ -220,10 +230,10 @@ static int off_board(const struct placer *pl, size_t k, char *why, size_t n)
 
 		if (pcb_edge_dist(&pl->b, 1, in, 0, NULL) <= 0) {
 			(void)snprintf(why, n, "in a cutout");
-			return 1;
+			return IN_CUTOUT;
 		}
 	}
-	return 0;
+	return ON_BOARD;
 }
 
 // Whether part k stands clear of the other parts: its courtyard off
@@ -313,6 +323,136 @@ static double ratsnest(struct placer *pl, size_t k)
 	return sum;
 }
 
+// The distance from (x, y) to the box c, 0 inside it.
+static double box_dist(const double c[4], double x, double y)
+{
+	return hypot(fmax(fmax(c[0] - x, x - c[2]), 0),
+		     fmax(fmax(c[1] - y, y - c[3]), 0));
+}
+
+// Whether the keep-out of a hole of part o overlaps the courtyard c.
+static int keeps_off(const struct placer *pl, const struct pcb_part *o,
+		     const double c[4])
+{
+	for (size_t p = 0; p < o->fp->npad; p++) {
+		struct pcb_disk d = { NAN, NAN, NAN };
+
+		if (pcb_keepout(&pl->b, o, p, &d) &&
+		    box_dist(c, d.x, d.y) < d.r - TOUCH) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether part o is in the way of part q where q stands: what of it,
+// if so, goes to what: its courtyard, the keep-out of a hole of it, or
+// a plated hole of it.
+static int part_in_way(const struct placer *pl, const struct pcb_part *q,
+		       const struct pcb_part *o, char *what, size_t n)
+{
+	char why[WHY_LEN];
+	double c[4];
+
+	pcb_court(q, c);
+	if (pcb_clash(&pl->b, q, o, why, sizeof why)) {
+		if (keeps_off(pl, o, c)) {
+			(void)snprintf(what, n,
+				       "the keep-out of a hole of %s (%s)",
+				       o->name, pcb_ref(o));
+		} else {
+			(void)snprintf(what, n, "the courtyard of %s (%s)",
+				       o->name, pcb_ref(o));
+		}
+		return 1;
+	}
+	if (on_hole(pl, c, o)) {
+		(void)snprintf(what, n, "a plated hole of %s (%s)", o->name,
+			       pcb_ref(o));
+		return 1;
+	}
+	return 0;
+}
+
+// What first stands in the way of part k where it stands, into what:
+// a part placed (not of its block), a part fixed outside, the board's
+// edge or a cutout; returns 0 if nothing does.
+static int in_way(const struct placer *pl, size_t k, char *what, size_t n)
+{
+	const struct pcb_part *q = &pl->b.part[k];
+	char why[WHY_LEN];
+	int off = ON_BOARD;
+
+	for (size_t i = 0; i < pl->b.npart; i++) {
+		const struct pcb_part *o = &pl->b.part[i];
+
+		if (i == k || !o->placed || !o->fp ||
+		    (pl->block_of[k] >= 0 &&
+		     pl->block_of[i] == pl->block_of[k])) {
+			continue;
+		}
+		if (part_in_way(pl, q, o, what, n)) {
+			return 1;
+		}
+	}
+	for (size_t i = 0; i < pl->nfixed_out; i++) {
+		if (part_in_way(pl, q, &pl->fixed_out[i], what, n)) {
+			return 1;
+		}
+	}
+	off = off_board(pl, k, why, sizeof why);
+	if (off != ON_BOARD) {
+		(void)snprintf(what, n, "%s",
+			       off == OFF_EDGE ? "the board's edge" :
+						 "a cutout");
+		return 1;
+	}
+	return 0;
+}
+
+// Where what a statement places asks to stand (of a block, its root),
+// its size (the larger side of its courtyard, or of a block's box of
+// them), and what stands in its way there ("" for nothing).
+struct asked {
+	double x, y;
+	double size;
+	char what[WHY_LEN];
+};
+
+// Tells, on stderr, that what is told of, placed by statement st, was
+// pushed far from where it asked, a: past its size or PUSH_FAR.  A
+// note, not a fault: the place is good, but what pushed it may be
+// better moved.
+static void tell_far(const struct placer *pl, const struct pcb_stmt *st,
+		     const char *who, const struct asked *a, double x, double y)
+{
+	double dist = hypot(x - a->x, y - a->y);
+
+	if (dist <= fmax(a->size, PUSH_FAR) || !a->what[0]) {
+		return;
+	}
+	(void)fflush(stdout);
+	(void)fprintf(stderr,
+		      "%s:%d: note: %s stands %.1f mm from where it asks, "
+		      "pushed past %s\n",
+		      pl->b.file, st->line, who, dist, a->what);
+}
+
+// Where part k asks to stand, as it stands now, before it is pushed.
+static void ask_part(const struct placer *pl, size_t k, struct asked *a)
+{
+	const struct pcb_part *q = &pl->b.part[k];
+	double c[4];
+
+	pcb_court(q, c);
+	a->x = q->x;
+	a->y = q->y;
+	a->size = fmax(c[2] - c[0], c[3] - c[1]);
+	if (!in_way(pl, k, a->what, sizeof a->what)) {
+		a->what[0] = '\0';
+	}
+}
+
 // Moves part k out the way until it stands clear; returns 0 if it
 // leaves the board first.
 static int push(struct placer *pl, size_t k, const struct dir *d)
@@ -340,9 +480,9 @@ static int push(struct placer *pl, size_t k, const struct dir *d)
 }
 
 // Whether a pad of block b comes within the clearance of a via of
-// another block placed, as that block's lock has the via, moved with it;
-// the fault, if so, goes to why.
-static int on_via(struct placer *pl, size_t b, char *why, size_t n)
+// another block placed, as that block's lock has the via, moved with it:
+// that block, -1 for none; the fault, if so, goes to why.
+static long on_via(const struct placer *pl, size_t b, char *why, size_t n)
 {
 	for (size_t o = 0; o < pl->nblocks; o++) {
 		const struct block *ob = &pl->blocks[o];
@@ -378,13 +518,13 @@ static int on_via(struct placer *pl, size_t b, char *why, size_t n)
 							pl->b.part[i].name,
 							pcb_ref(&pl->b.part[i]),
 							ob->group);
-						return 1;
+						return (long)o;
 					}
 				}
 			}
 		}
 	}
-	return 0;
+	return -1;
 }
 
 // Whether part i of block b stands clear, of the board too if board is
@@ -413,7 +553,7 @@ static int block_part_clear(const struct placer *pl, size_t i, int board,
 static int block_clear_on(struct placer *pl, size_t b, int board, char *why,
 			  size_t n)
 {
-	if (on_via(pl, b, why, n)) {
+	if (on_via(pl, b, why, n) >= 0) {
 		return 0;
 	}
 	for (size_t i = 0; i < pl->b.npart; i++) {
@@ -453,6 +593,55 @@ static int push_block(struct placer *pl, size_t b, const struct dir *d)
 		}
 	}
 	return 1;
+}
+
+// What first stands in the way of block b where it stands, into what:
+// what is in the way of a part of it, or a via of another block;
+// returns 0 if nothing does.
+static int block_in_way(const struct placer *pl, size_t b, char *what, size_t n)
+{
+	char why[NAME_LEN];
+	long o = -1;
+
+	for (size_t i = 0; i < pl->b.npart; i++) {
+		if (pl->block_of[i] == (long)b && in_way(pl, i, what, n)) {
+			return 1;
+		}
+	}
+	o = on_via(pl, b, why, sizeof why);
+	if (o >= 0) {
+		(void)snprintf(what, n, "a via of block %s",
+			       pl->blocks[o].group);
+		return 1;
+	}
+	return 0;
+}
+
+// Where block b asks to stand, by its root r, as it stands now, before
+// it is pushed.
+static void ask_block(const struct placer *pl, size_t b, size_t r,
+		      struct asked *a)
+{
+	double c[4] = { FAR, FAR, -FAR, -FAR };
+
+	for (size_t i = 0; i < pl->b.npart; i++) {
+		double e[4];
+
+		if (pl->block_of[i] != (long)b) {
+			continue;
+		}
+		pcb_court(&pl->b.part[i], e);
+		c[0] = fmin(c[0], e[0]);
+		c[1] = fmin(c[1], e[1]);
+		c[2] = fmax(c[2], e[2]);
+		c[3] = fmax(c[3], e[3]);
+	}
+	a->x = pl->b.part[r].x;
+	a->y = pl->b.part[r].y;
+	a->size = fmax(c[2] - c[0], c[3] - c[1]);
+	if (!block_in_way(pl, b, a->what, sizeof a->what)) {
+		a->what[0] = '\0';
+	}
 }
 
 // The box of a thing placed against: the courtyard of the part, else
@@ -1287,6 +1476,23 @@ static int place_by(struct placer *pl, struct placing *pg, int block)
 	return 0;
 }
 
+// Pushes part k of placing pg out its way until it stands clear, and
+// tells if it is pushed far; returns 0 if it leaves the board first.
+static int push_told(struct placer *pl, size_t k, const struct placing *pg)
+{
+	const struct pcb_part *q = &pl->b.part[k];
+	struct asked a;
+	char who[NAME_LEN];
+
+	ask_part(pl, k, &a);
+	if (!push(pl, k, &dirs[pg->way])) {
+		return 0;
+	}
+	(void)snprintf(who, sizeof who, "%s (%s)", q->name, pcb_ref(q));
+	tell_far(pl, pg->st, who, &a, q->x, q->y);
+	return 1;
+}
+
 // Carries out the statement of part k, turned as *block_rot says if it
 // is given (the root of a block, whose turn its lock has); a block's
 // root is not pushed here (the block is, whole), and its way goes to
@@ -1310,7 +1516,7 @@ static int place(struct placer *pl, size_t k, const int *block_rot,
 		*way_out = pg.way;
 		return 1;
 	}
-	if (pg.way >= 0 && !push(pl, k, &dirs[pg.way])) {
+	if (pg.way >= 0 && !push_told(pl, k, &pg)) {
 		q->placed = 0;
 		pcb_error(&pl->b, st->line,
 			  "no room for %s (%s) %s of its anchor", q->name,
@@ -1380,6 +1586,25 @@ static void center_block(struct placer *pl, size_t b, const struct pcb_stmt *st,
 	}
 }
 
+// Pushes block b out the way d until it stands clear, and tells if it
+// is pushed far; returns 0 if it leaves the board.
+static int push_block_told(struct placer *pl, size_t b, const struct dir *d)
+{
+	const struct block *bl = &pl->blocks[b];
+	size_t r = (size_t)bl->root;
+	struct asked a;
+	char who[NAME_LEN];
+
+	ask_block(pl, b, r, &a);
+	if (!push_block(pl, b, d)) {
+		return 0;
+	}
+	(void)snprintf(who, sizeof who, "block %s", bl->group);
+	tell_far(pl, &pl->b.stmt[pl->stmt_of[r]], who, &a, pl->b.part[r].x,
+		 pl->b.part[r].y);
+	return 1;
+}
+
 // Places block b: its root by its statement, turned as its lock has it;
 // its parts as its lock has them, moved with the root, unturned; then
 // pushed out the root's way until it stands clear.
@@ -1445,7 +1670,7 @@ static int place_block(struct placer *pl, size_t b)
 	}
 	// A fixed root is the mechanics': the block stays where it puts it,
 	// and what it comes on is a fault.
-	if (way >= 0 && !block_clear(pl, b) && !push_block(pl, b, &dirs[way])) {
+	if (way >= 0 && !push_block_told(pl, b, &dirs[way])) {
 		pcb_error(&pl->b, pl->b.stmt[pl->stmt_of[r]].line,
 			  "no room for block %s", bl->group);
 	} else if (way < 0) {
