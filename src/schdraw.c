@@ -109,6 +109,7 @@ enum {
 	NEAR = 4,
 	CROWD = 60,
 	SIDE = 40,
+	TEXT_STEP = 400, // A step within the room of a text: a long way round.
 	TRIES = 40,
 	PASSES = 2
 };
@@ -162,9 +163,10 @@ struct draw {
 	// The grid of the router: the bodies, the pins (the net of each, -1
 	// none, -2 a pin on no net) and the edges (the group whose wire
 	// takes each, -1 none): edge 2a runs right from point a, edge 2a+1
-	// up.
+	// up; and the edges within the room of a text (etext).
 	int x0, y0, w, h;
 	unsigned char *blocked;
+	unsigned char *etext;
 	int *pinnet;
 	int *eown;
 	struct group *groups;
@@ -655,6 +657,7 @@ static void expand(struct draw *dr, const struct leg *lg, int s, struct gpt x)
 		}
 		c = step_cost(dr, lg, s,
 			      (struct gstep){ idx(dr, p.x, p.y), nd }, p);
+		c += c >= 0 && dr->etext[e] ? TEXT_STEP : 0;
 		ns = (idx(dr, p.x, p.y) * 4) + nd;
 		if (c >= 0 && c < dr->cost[ns]) {
 			dr->cost[ns] = c;
@@ -2638,6 +2641,70 @@ static double box_symbol(const struct sch_part *q, const double b[4])
 	return dist;
 }
 
+// Marks the edges of the grid from (x, y), right and up, that come
+// within the room of text of the box b, but those that end at the
+// point pt of the pin of the text: the wire that leaves the pin a
+// number stands by.
+static void text_edges_at(struct draw *dr, const double b[4], int x, int y,
+			  const int pt[2])
+{
+	const double p[2] = { x * GRID, y * GRID };
+
+	for (int d = 0; d < 2; d++) {
+		const double q[2] = { (x + way_dx[d]) * GRID,
+				      (y + way_dy[d]) * GRID };
+		int at = (x == pt[0] && y == pt[1]) ||
+			 (x + way_dx[d] == pt[0] && y + way_dy[d] == pt[1]);
+		int e = 0;
+
+		if (!inside(dr, x, y) ||
+		    !inside(dr, x + way_dx[d], y + way_dy[d]) || at) {
+			continue;
+		}
+		e = edge(dr, (struct gstep){ idx(dr, x, y), d });
+		if (box_seg(b, p, q) < dr->sch.clear_text - ROOM_SLACK) {
+			dr->etext[e] = 1;
+		}
+	}
+}
+
+// Marks the edges that come within the room of text of the box b, in
+// points, of the text of the pin at pt.
+static void text_box_edges(struct draw *dr, const double b[4], struct sch_at pt)
+{
+	const int at[2] = { pt.x, pt.y };
+	double m = dr->sch.clear_text;
+
+	for (int y = lo((b[1] - m) / GRID); y <= hi((b[3] + m) / GRID); y++) {
+		for (int x = lo((b[0] - m) / GRID); x <= hi((b[2] + m) / GRID);
+		     x++) {
+			text_edges_at(dr, b, x, y, at);
+		}
+	}
+}
+
+// Marks the edges of the grid within the room of the texts known before
+// the wires: the text of each flag and the number of each pin; the
+// router keeps off them at a cost, the labels keep off the wires.
+static void text_edges(struct draw *dr)
+{
+	dr->etext = sch_alloc(2 * (size_t)dr->w * (size_t)dr->h);
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		const struct sch_part *q = &dr->sch.part[i];
+		struct text_at ta = { NAN, NAN, 0 };
+		double b[4];
+
+		if (q->dev->shape->flag && flag_box(q, b, &ta)) {
+			text_box_edges(dr, b, sch_pin_at(q, 0));
+		}
+		for (size_t p = 0; p < q->dev->shape->npin; p++) {
+			if (pin_number_box(q, p, b)) {
+				text_box_edges(dr, b, sch_pin_at(q, p));
+			}
+		}
+	}
+}
+
 // The things of the drawing that keep room from one another, each a
 // box in points of the drawing: the body of a part or a flag, the label
 // of a part, the text of a flag, the number of a pin and the badge of a
@@ -3386,6 +3453,7 @@ static void clear_page(struct draw *dr)
 	free(dr->groups);
 	free(dr->labels);
 	free(dr->blocked);
+	free(dr->etext);
 	free(dr->pinnet);
 	free(dr->eown);
 	free(dr->heap);
@@ -3400,6 +3468,7 @@ static void clear_page(struct draw *dr)
 	dr->groups = NULL;
 	dr->labels = NULL;
 	dr->blocked = NULL;
+	dr->etext = NULL;
 	dr->pinnet = dr->eown = NULL;
 	dr->heap = dr->cost = dr->from = NULL;
 	dr->npolys = dr->ngroups = dr->nheap = 0;
@@ -3454,6 +3523,7 @@ int main(int argc, char **argv)
 		cross_refs(&ctx);
 		drop_unplaced(&ctx);
 		grid(&ctx);
+		text_edges(&ctx);
 		make_groups(&ctx);
 		route_all(&ctx);
 		trace(&ctx);
