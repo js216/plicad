@@ -161,6 +161,16 @@ on the page, in points:
 x.sch:108: the text of the supply -12V overlaps the text of the global SIG_PRESENT_N (line 109), at 346 170 of page 1
 .fi
 .PP
+Anything drawn out of the frame of the sheet (the box of the lines of
+its template) is a fault, by the line of its statement, a wire by its
+net; so is a row at the bottom taller than the foot of the sheet, by
+the line of its first part:
+.PP
+.nf
+x.sch:90: the row at the bottom stands 80 pt tall, over the 24 pt of the foot of the sheet, page 1
+x.sch:94: the ground GND stands out of the frame, at 46 -2 of page 1
+.fi
+.PP
 .PP
 For print,
 .IR vecps (1)

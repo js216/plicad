@@ -87,6 +87,7 @@
 #define ROOM_SLACK 0.01 // What the room the drawing keeps lets go, in points.
 #define NO_ROW (-1e9) // The top of the row at the bottom when there is none,
 #define ROW_FLOOR (-1e8) // and over any top it has.
+#define FAR_PT 1e9 // Past any point of a sheet, in points.
 enum {
 	MARGIN = 8, // Grid units round everything, for the router.
 	LABEL_OUTS = 4, // The steps a label moves out.
@@ -189,6 +190,8 @@ struct draw {
 	// row in grid units, NO_ROW for none.
 	double foot[4];
 	double row_top;
+	// The box of the lines of the template, its frame, in points.
+	double frame[4];
 };
 
 static void *xrealloc(void *p, size_t n)
@@ -1684,6 +1687,20 @@ static void sheet_text(struct draw *dr, const char *buf)
 	}
 }
 
+// Grows the frame of the sheet by the points of the line record s.
+static void frame_line(struct draw *dr, const char *s)
+{
+	double v[2] = { 0, 0 };
+	const char *end = s;
+
+	while (read_numbers(end, v, 2, &end) == 2) {
+		dr->frame[0] = fmin(dr->frame[0], v[0]);
+		dr->frame[1] = fmin(dr->frame[1], v[1]);
+		dr->frame[2] = fmax(dr->frame[2], v[0]);
+		dr->frame[3] = fmax(dr->frame[3], v[1]);
+	}
+}
+
 // Reads the sheet TEMPLATE.sheet and, if print is set, writes it, its
 // fields filled in: the paper and the room for the drawing come back.
 static void sheet(struct draw *dr, double room[4], double paper[2], int print)
@@ -1694,6 +1711,8 @@ static void sheet(struct draw *dr, double room[4], double paper[2], int print)
 
 	room[0] = room[1] = room[2] = room[3] = 0;
 	dr->foot[0] = dr->foot[1] = dr->foot[2] = dr->foot[3] = 0;
+	dr->frame[0] = dr->frame[1] = FAR_PT;
+	dr->frame[2] = dr->frame[3] = -FAR_PT;
 	paper[0] = paper[1] = 0;
 	if (!path) {
 		sch_die("%s: no sheet %s in the library", dr->sch.file,
@@ -1707,6 +1726,9 @@ static void sheet(struct draw *dr, double room[4], double paper[2], int print)
 		const char *end = NULL;
 
 		buf[strcspn(buf, "\n")] = 0;
+		if (!strncmp(buf, "line ", strlen("line "))) {
+			frame_line(dr, buf + strlen("line"));
+		}
 		if (!strncmp(buf, "paper", strlen("paper")) &&
 		    read_numbers(buf + strlen("paper"), paper, 2, &end) == 2) {
 			if (print) {
@@ -3025,6 +3047,61 @@ static void check_texts(struct draw *dr, const struct marks *ms,
 	}
 }
 
+// Whether the box b of the drawing, in its points, stands out of the
+// frame of the sheet, on the page; where, into xy.
+static int out_of_frame(const struct draw *dr, const double b[4], double xy[2])
+{
+	double p[4] = { dr->ox + (b[0] * dr->sc), dr->oy + (b[1] * dr->sc),
+			dr->ox + (b[2] * dr->sc), dr->oy + (b[3] * dr->sc) };
+	const double *f = dr->frame;
+
+	xy[0] = p[0] < f[0] ? p[0] : p[2] > f[2] ? p[2] : (p[0] + p[2]) / 2;
+	xy[1] = p[1] < f[1] ? p[1] : p[3] > f[3] ? p[3] : (p[1] + p[3]) / 2;
+	return f[2] > f[0] &&
+	       (p[0] < f[0] - ROOM_SLACK || p[1] < f[1] - ROOM_SLACK ||
+		p[2] > f[2] + ROOM_SLACK || p[3] > f[3] + ROOM_SLACK);
+}
+
+// Tells each mark, and each wire, that stands out of the frame of the
+// sheet: a fault.
+static void check_frame(struct draw *dr, const struct marks *ms)
+{
+	char name[NAME_LEN];
+	double xy[2] = { 0, 0 };
+
+	for (size_t k = 0; k < ms->n; k++) {
+		if (!out_of_frame(dr, ms->m[k].b, xy)) {
+			continue;
+		}
+		mark_name(dr, &ms->m[k], name, sizeof name);
+		(void)fprintf(stderr,
+			      "%s:%d: %s stands out of the frame, at %.0f "
+			      "%.0f of page %d\n",
+			      dr->sch.file, mark_line(dr, &ms->m[k]), name,
+			      xy[0], xy[1], dr->sch.page);
+		dr->failed = 1;
+	}
+	for (size_t i = 0; i < dr->npolys; i++) {
+		const struct poly *p = &dr->polys[i];
+		double b[4] = { FAR_PT, FAR_PT, -FAR_PT, -FAR_PT };
+
+		for (size_t j = 0; j < p->n; j++) {
+			b[0] = fmin(b[0], p->xy[2 * j] * GRID);
+			b[1] = fmin(b[1], p->xy[(2 * j) + 1] * GRID);
+			b[2] = fmax(b[2], p->xy[2 * j] * GRID);
+			b[3] = fmax(b[3], p->xy[(2 * j) + 1] * GRID);
+		}
+		if (p->n && out_of_frame(dr, b, xy)) {
+			(void)fprintf(stderr,
+				      "%s: a wire of %s stands out of the "
+				      "frame, at %.0f %.0f of page %d\n",
+				      dr->sch.file, dr->sch.net[p->net].name,
+				      xy[0], xy[1], dr->sch.page);
+			dr->failed = 1;
+		}
+	}
+}
+
 // Measures the room the drawing keeps: a wire from the bodies of parts
 // not on its net and from every text, and the room each pair of marks
 // keeps (check_marks); each pair too close is a fault.
@@ -3049,6 +3126,7 @@ static void check_room(struct draw *dr)
 		check_texts(dr, &ms, p);
 	}
 	check_marks(dr, &ms);
+	check_frame(dr, &ms);
 	free(ms.m);
 }
 
@@ -3310,6 +3388,32 @@ static int foot_shift(const struct draw *dr, size_t a, double first,
 	return hi(((dr->foot[0] - dr->ox) / unit) - first);
 }
 
+// Tells it, a fault, if the row at the bottom, from first to last up
+// the sheet in grid units, is taller than the foot of the sheet: at the
+// line of its first part, of n spans sp.
+static void row_fits(struct draw *dr, const struct span *sp, size_t n,
+		     double first, double last)
+{
+	double tall = (last - first) * GRID * dr->sc;
+	double room = dr->foot[3] - dr->foot[1];
+	int line = 0;
+
+	if (tall <= room + ROOM_SLACK) {
+		return;
+	}
+	for (size_t k = 0; k < n; k++) {
+		if (!sp[k].wire && in_row(dr, 0, sp[k].i) &&
+		    (!line || dr->sch.part[sp[k].i].line < line)) {
+			line = dr->sch.part[sp[k].i].line;
+		}
+	}
+	(void)fprintf(stderr,
+		      "%s:%d: the row at the bottom stands %.0f pt tall, "
+		      "over the %.0f pt of the foot of the sheet, page %d\n",
+		      dr->sch.file, line, tall, room, dr->sch.page);
+	dr->failed = 1;
+}
+
 // Moves the row at the bottom, its wires with it, to the left end of the
 // foot of the sheet, in the middle of its height.
 static void to_foot(struct draw *dr)
@@ -3328,6 +3432,9 @@ static void to_foot(struct draw *dr)
 				first = fmin(first, sp[k].lo);
 				last = fmax(last, sp[k].hi);
 			}
+		}
+		if (a) {
+			row_fits(dr, sp, n, first, last);
 		}
 		d = foot_shift(dr, a, first, last);
 		for (size_t k = 0; k < n; k++) {
