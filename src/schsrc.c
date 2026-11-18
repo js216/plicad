@@ -1060,11 +1060,16 @@ static int flag_label_box(const struct sch *s, const struct sch_part *q,
 	return 1;
 }
 
-// The side of the label of q as its shape has it, turned with it.
-static int own_side(const struct sch_part *q)
+int sch_own_side(const struct sch_part *q)
 {
 	int side = q->dev->shape->side;
 
+	if (q->dev->shape->npin == 2 && !q->dev->shape->flag) {
+		struct sch_at a = sch_pin_at(q, 0);
+		struct sch_at b = sch_pin_at(q, 1);
+
+		return abs(a.x - b.x) >= abs(a.y - b.y) ? SCH_U : SCH_R;
+	}
 	if (q->mirror && (side == 0 || side == 2)) {
 		side = 2 - side;
 	}
@@ -1089,7 +1094,7 @@ static int label_box_at(const struct sch *s, const struct sch_part *q, int want,
 	h = d.h / g;
 	sch_box(q, bx);
 	if (side < 0) {
-		side = own_side(q);
+		side = sch_own_side(q);
 	}
 	if (side == 0 || side == 2) {
 		b[0] = side == 0 ? bx[2] + LABEL_GAP_X :
@@ -1166,7 +1171,7 @@ static int label_side(struct reader *rd, const struct sch_part *q, long skip)
 	if (q->side >= 0 || q->dev->shape->flag) {
 		return q->side;
 	}
-	own = own_side(q);
+	own = sch_own_side(q);
 	for (int i = 0; i < 4; i++) {
 		struct label_try lt = { (own + i - 1) % 4, skip };
 

@@ -209,6 +209,10 @@ struct sch_dims {
 	double w, h;
 };
 struct sch_dims sch_label_size(const struct sch_part *q);
+// The side the label of part q takes when its statement says none: of a
+// part of two pins lying flat, above; standing, on its right; of any
+// other, its shape's side, turned with it.
+int sch_own_side(const struct sch_part *q);
 // The symbols of the library next to the program: ../lib/symbols from
 // the directory of argv0.
 char *sch_default_lib(const char *argv0);

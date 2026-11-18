@@ -93,7 +93,8 @@ all are routed, each is routed again among the others and the cheaper
 path kept.
 Each label then takes, among the places along each side of its part,
 the one that covers least of the drawing, its own side and its middle
-first.
+first; a place that the checks below would tell too near takes part
+only if no place is clean.
 .PP
 Blocks that stand side by side across the sheet are spread to fill
 it: a block is a run of parts, with their pins and labels, and wires

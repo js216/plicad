@@ -1504,24 +1504,27 @@ static void label_spot(const struct draw *dr, const struct sch_part *q,
 	}
 }
 
+struct mark;
+static struct mark *marks_now(struct draw *dr, const double r[4], size_t *n);
+static int label_fits(const struct draw *dr, size_t i, const double b[4],
+		      const struct mark *m, size_t n);
+
 // Places the label of part i: on each side of the part, its own side
 // first, slid along the side and moved out from it, at the place of
-// least clash, near its middle and its own side rather than not.
+// least clash, near its middle and its own side rather than not; a
+// place the checks of the drawing would tell too near clashes.
 static void place_label(struct draw *dr, size_t i)
 {
 	const struct sch_part *q = &dr->sch.part[i];
 	struct label *b = &dr->labels[i];
 	double bx[4];
 	double best = BEST_NONE;
-	int side = q->side >= 0 ? q->side : q->dev->shape->side;
+	int side = q->side >= 0 ? q->side : sch_own_side(q);
 	int order[4];
+	size_t nm = 0;
+	struct mark *m = NULL;
+	double reach[4];
 
-	if (q->side < 0) {
-		if (q->mirror && (side == 0 || side == 2)) {
-			side = 2 - side;
-		}
-		side = (side + q->rot) % 4;
-	}
 	order[0] = side;
 	order[1] = (side + 2) % 4;
 	order[2] = (side + 1) % 4;
@@ -1529,7 +1532,13 @@ static void place_label(struct draw *dr, size_t i)
 	sch_box(q, bx);
 	for (int k = 0; k < 4; k++) {
 		bx[k] *= GRID;
+		reach[k] = bx[k];
 	}
+	// As far as any place tried, and the room the checks keep past it.
+	grow(reach, b->w + b->h + dr->sch.clear_label + LABEL_ABOVE +
+			    (LABEL_OUT * LABEL_OUTS) +
+			    (2 * dr->sch.clear_text) + NOTE_ROOM + 1);
+	m = marks_now(dr, reach, &nm);
 	for (int r = 0; r < 4; r++) {
 		int s = order[r];
 		double span = s % 2 ? (bx[2] - bx[0] + b->w) / 2 :
@@ -1556,6 +1565,11 @@ static void place_label(struct draw *dr, size_t i)
 				c = (c > 0 ? CLASH_RULE + c : 0) +
 				    r * SIDE_COST + fabs(lt.t) * SLIDE_COST +
 				    lt.out;
+				// Only a place that would win is checked.
+				if (c < best && c < CLASH_RULE &&
+				    !label_fits(dr, i, box, m, nm)) {
+					c += 2 * CLASH_RULE;
+				}
 				if (c < best) {
 					best = c;
 					b->x = xy[0];
@@ -1565,6 +1579,7 @@ static void place_label(struct draw *dr, size_t i)
 			}
 		}
 	}
+	free(m);
 }
 
 static void labels_all(struct draw *dr)
@@ -2886,57 +2901,66 @@ static void too_near(struct draw *dr, const struct mark *a,
 	dr->failed = 1;
 }
 
-// Measures the room the text of mark t keeps from the body of mark b:
-// from the strokes of its symbol as drawn, so a text in an empty corner
-// of the box of a body is clear of it, and a label of another part from
-// the box of a part too, as the label placer keeps it; tells it if too
-// near.  A text of the body's own pins or of its own flag keeps none,
-// nor the number of a pin from the flag standing on the pin.
-static void check_body_text(struct draw *dr, const struct mark *b,
-			    const struct mark *t)
+// Whether the text of mark t keeps too little room from the body of
+// mark b, how near into d: from the strokes of its symbol as drawn, so
+// a text in an empty corner of the box of a body is clear of it, and a
+// label of another part from the box of a part too, as the label placer
+// keeps it.  A text of the body's own pins or of its own flag keeps
+// none, nor the number of a pin from the flag standing on the pin.
+static int body_text_near(const struct draw *dr, const struct mark *b,
+			  const struct mark *t, double *d)
 {
 	double room = dr->sch.clear_text - ROOM_SLACK;
-	double d = NAN;
 
 	if ((b->i == t->i && t->kind != MARK_LABEL) ||
 	    (t->kind == MARK_PINNUM && is_flag(dr, b) &&
 	     flag_on_pin(dr, b, t))) {
-		return;
+		return 0;
 	}
-	d = box_symbol(&dr->sch.part[b->i], t->b);
-	if (d >= room && t->kind == MARK_LABEL && b->i != t->i &&
+	*d = box_symbol(&dr->sch.part[b->i], t->b);
+	if (*d >= room && t->kind == MARK_LABEL && b->i != t->i &&
 	    !is_flag(dr, b)) {
-		d = apart(b->b, t->b);
+		*d = apart(b->b, t->b);
 	}
-	if (d < room) {
-		too_near(dr, t, b, d);
-	}
+	return *d < room;
 }
 
-// Measures the room the marks a and b keep, a before b in the drawing,
-// and tells it if too little: a body from a body, the room of bodies; a
-// text from a body, check_body_text; a badge of a note from anything,
-// the room it is placed with; a text from a text, the room of text.
-static void check_pair(struct draw *dr, const struct mark *a,
-		       const struct mark *b)
+// Whether the marks a and b keep too little room, how near into d: a
+// body from a body, the room of bodies; a text from a body,
+// body_text_near; a badge of a note from anything, the room it is placed
+// with; a text from a text, the room of text.
+static int pair_near(const struct draw *dr, const struct mark *a,
+		     const struct mark *b, double *d)
 {
 	double room = dr->sch.clear_text;
-	double d = apart(a->b, b->b);
 
+	*d = apart(a->b, b->b);
 	if (a->kind == MARK_NOTE || b->kind == MARK_NOTE) {
 		room = NOTE_ROOM;
 	} else if (a->kind == MARK_BODY && b->kind == MARK_BODY) {
 		room = is_flag(dr, a) || is_flag(dr, b) ? -1 :
 							  dr->sch.clear_body;
-	} else if (a->kind == MARK_BODY || b->kind == MARK_BODY) {
-		if (a->kind == MARK_BODY) {
-			check_body_text(dr, a, b);
-		} else {
-			check_body_text(dr, b, a);
-		}
+	} else if (a->kind == MARK_BODY) {
+		return body_text_near(dr, a, b, d);
+	} else if (b->kind == MARK_BODY) {
+		return body_text_near(dr, b, a, d);
+	}
+	return *d < room - ROOM_SLACK;
+}
+
+// Measures the room the marks a and b keep, a before b in the drawing,
+// and tells it if too little (pair_near): a text by a body first.
+static void check_pair(struct draw *dr, const struct mark *a,
+		       const struct mark *b)
+{
+	double d = NAN;
+
+	if (!pair_near(dr, a, b, &d)) {
 		return;
 	}
-	if (d < room - ROOM_SLACK) {
+	if (a->kind == MARK_BODY && b->kind != MARK_BODY) {
+		too_near(dr, b, a, d);
+	} else {
 		too_near(dr, a, b, d);
 	}
 }
@@ -2991,17 +3015,13 @@ static double piece_apart(const struct draw *dr, const struct piece *w,
 	return box_seg(b, w->p, w->q);
 }
 
-// Measures the room the polyline p keeps from the text of the mark t,
-// at the nearest of its pieces: a wire across a text is a fault, and
-// one nearer than the room of text.
-static void check_poly_text(struct draw *dr, const struct poly *p,
-			    const struct mark *t)
+// Whether the polyline p keeps too little room from the text of the
+// mark t, at the nearest of its pieces: crosses it, or runs nearer than
+// the room of text; how near into *d, and where into at.
+static int poly_text_near(const struct draw *dr, const struct poly *p,
+			  const struct mark *t, double *d, double at[2])
 {
-	char name[NAME_LEN];
-	char how[NAME_LEN];
-	double d = BEST_NONE;
-	double at[2] = { 0, 0 };
-
+	*d = BEST_NONE;
 	for (size_t j = 1; j < p->n; j++) {
 		const int *a = &p->xy[(2 * j) - 2];
 		const int *b = &p->xy[2 * j];
@@ -3011,13 +3031,26 @@ static void check_poly_text(struct draw *dr, const struct poly *p,
 		double xy[2] = { 0, 0 };
 		double dj = piece_apart(dr, &pc, t, xy);
 
-		if (dj < d) {
-			d = dj;
+		if (dj < *d) {
+			*d = dj;
 			at[0] = xy[0];
 			at[1] = xy[1];
 		}
 	}
-	if (d >= dr->sch.clear_text - ROOM_SLACK) {
+	return *d < dr->sch.clear_text - ROOM_SLACK;
+}
+
+// Measures the room the polyline p keeps from the text of the mark t: a
+// wire across a text is a fault, and one nearer than the room of text.
+static void check_poly_text(struct draw *dr, const struct poly *p,
+			    const struct mark *t)
+{
+	char name[NAME_LEN];
+	char how[NAME_LEN];
+	double d = BEST_NONE;
+	double at[2] = { 0, 0 };
+
+	if (!poly_text_near(dr, p, t, &d, at)) {
 		return;
 	}
 	mark_name(dr, t, name, sizeof name);
@@ -3032,6 +3065,48 @@ static void check_poly_text(struct draw *dr, const struct poly *p,
 		      how, name, dr->ox + (at[0] * dr->sc),
 		      dr->oy + (at[1] * dr->sc), dr->sch.page);
 	dr->failed = 1;
+}
+
+// The marks of the page now that reach into the box r: a count into n,
+// the array malloc'd.
+static struct mark *marks_now(struct draw *dr, const double r[4], size_t *n)
+{
+	struct marks ms = { NULL, 0, 0 };
+
+	page_marks(dr, &ms);
+	*n = 0;
+	for (size_t k = 0; k < ms.n; k++) {
+		const double *b = ms.m[k].b;
+
+		if (b[0] <= r[2] && b[2] >= r[0] && b[1] <= r[3] &&
+		    b[3] >= r[1]) {
+			ms.m[(*n)++] = ms.m[k];
+		}
+	}
+	return ms.m;
+}
+
+// Whether the label of part i, in the box b, passes the checks against
+// the n marks m and the wires: none would tell it too near.
+static int label_fits(const struct draw *dr, size_t i, const double b[4],
+		      const struct mark *m, size_t n)
+{
+	struct mark t = { { b[0], b[1], b[2], b[3] }, MARK_LABEL, i, 0 };
+	double d = NAN;
+	double at[2] = { 0, 0 };
+
+	for (size_t k = 0; k < n; k++) {
+		if ((m[k].kind != MARK_LABEL || m[k].i != i) &&
+		    pair_near(dr, &m[k], &t, &d)) {
+			return 0;
+		}
+	}
+	for (size_t k = 0; k < dr->npolys; k++) {
+		if (poly_text_near(dr, &dr->polys[k], &t, &d, at)) {
+			return 0;
+		}
+	}
+	return 1;
 }
 
 // Measures the room the polyline p keeps from every text.
