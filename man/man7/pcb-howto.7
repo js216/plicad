@@ -61,6 +61,16 @@ width main.filt.amp.out main.filt.rf.2 0.4
 .fi
 .PP
 A clean make prints nothing: no fault, no note.
+.SH STANDARD PRACTICE
+Every board does this, unless a note of the schematic says otherwise.
+A decoupling capacitor (one that joins a supply pin's net, of class
+power, to ground) stands right at its pin, joined by a short direct
+track, with its ground via right at its ground pad.
+A bead or filter part goes on the rail side of the capacitor: never
+between the capacitor and the pin, and never against the capacitor's
+ground pad, so the supply node stays in one piece.
+Pcbcheck notes a capacitor farther from its pin than its own length, or
+one the copper from the pin reaches only past another part's pad.
 .SH STATEMENTS
 .nf
 fix PART at X Y [rot R] [bottom]      only where the mechanics put it

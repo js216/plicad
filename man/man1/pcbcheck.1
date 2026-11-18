@@ -127,6 +127,28 @@ lesser x (of x alike, the lesser y) to the other:
 outputs.pcb: note: net BUF: two tracks run side by side from 128.387 -71.135 to 129.614 -71.135
 .RE
 .PP
+It notes each decoupling capacitor out of place: a capacitor (its symbol capacitor) of
+two pins, one on a ground (a net whose name holds GND) and the other on a
+net of class power that reaches a supply pin (a pad of a part of three
+pins or more); of the net's supply pins, it decouples the one nearest
+its center.
+It is noted when its center stands farther from that pin's copper than
+its own length (its pads end to end), and when the copper from the pin
+reaches the pad of another part (a bead) before it, past vias and the
+pin's own part:
+.PP
+.RS
+.nf
+outputs.pcb: note: ref10m.vpos.c (C101) decouples
+    ref10m.inv.amp.v+ (U101 pin 7) from 3.4 mm away
+outputs.pcb: note: ref10m.vpos.c (C101) decouples
+    ref10m.inv.amp.v+ (U101 pin 7), but ref10m.vpos.fb (FB101)
+    comes before it
+.fi
+.RE
+.PP
+Notes are not faults.
+.PP
 .SH EXAMPLES
 .nf
 pcbcheck -l outputs.pcb < outputs.lock | sort -k3 -n

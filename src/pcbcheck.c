@@ -39,8 +39,11 @@
 // side, parallel and closer than a track's width apart along a stretch:
 // copper there twice.
 // Each fault is one line, in the names of the source, with the place it
-// is at, and printed once; nothing is printed when all is well.  With
-// -l each net's track length and vias are printed too, one net a line.
+// is at, and printed once; nothing is printed when all is well.  Notes,
+// not faults, tell what waits for parts not placed, and each decoupling
+// capacitor farther from its supply pin than its length, or past a bead.
+// With -l each net's track length and vias are printed too, one net a
+// line.
 
 #include "pcbsrc.h"
 #include "util.h"
@@ -56,7 +59,11 @@
 #define FAR 1e300 // Beyond any length.
 #define NEAR_FAR 1e299 // A length below this is reached.
 #define ROOM_MOST 5.0 // The most room told of a side, in mm.
+#define GROUND "GND" // A net whose name holds this is a ground.
+#define POWER "power" // The class of a supply net.
+#define CAPACITOR "capacitor" // The symbol of a capacitor.
 enum {
+	SUPPLY_PINS = 3, // A part of this many pads or more has supply pins.
 	BOX = 4, // The corners of a box,
 	BOX_XY = 2 * BOX, // and their coordinates.
 	FORK_WORDS = 6, // The words of fork NET PIN to PIN PIN.
@@ -1553,10 +1560,10 @@ static void relax(const struct check *ck, size_t u, double *d, size_t *prev)
 }
 
 // The node of the graph nearest node src, by Dijkstra's method, that is
-// a via or a pad of another part than q, or -1; prev the node before
-// each.
+// a pad of another part than q, or (vias set) a via, or -1; prev the
+// node before each.
 static size_t nearest_end(const struct check *ck, size_t src, size_t q,
-			  size_t *prev)
+			  int vias, size_t *prev)
 {
 	double *d = pcb_alloc(ck->nnodes * sizeof *d);
 	char *done = pcb_alloc(ck->nnodes);
@@ -1574,9 +1581,9 @@ static size_t nearest_end(const struct check *ck, size_t src, size_t q,
 			break;
 		}
 		done[u] = 1;
-		if (u != src &&
-		    (ck->nodes[u].via || (ck->nodes[u].part >= 0 &&
-					  ck->nodes[u].part != (long)q))) {
+		if (u != src && ((vias && ck->nodes[u].via) ||
+				 (ck->nodes[u].part >= 0 &&
+				  ck->nodes[u].part != (long)q))) {
 			goal = u;
 			break;
 		}
@@ -1585,6 +1592,20 @@ static size_t nearest_end(const struct check *ck, size_t src, size_t q,
 	free(d);
 	free(done);
 	return goal;
+}
+
+// The node of the graph of pad at, or -1.
+static size_t node_of(const struct check *ck, struct pcb_end at)
+{
+	size_t src = (size_t)-1;
+
+	for (size_t i = 0; i < ck->nnodes; i++) {
+		if (ck->nodes[i].part == (long)at.part &&
+		    ck->nodes[i].pad == (long)at.pad) {
+			src = i;
+		}
+	}
+	return src;
 }
 
 // The shortest copper of net n from pad at to the nearest pad of another
@@ -1598,17 +1619,12 @@ static size_t reach(struct check *ck, int n, struct pcb_end at, double **path)
 	size_t m = 0;
 
 	net_graph(ck, n);
-	for (size_t i = 0; i < ck->nnodes; i++) {
-		if (ck->nodes[i].part == (long)at.part &&
-		    ck->nodes[i].pad == (long)at.pad) {
-			src = i;
-		}
-	}
+	src = node_of(ck, at);
 	if (src == (size_t)-1) {
 		return 0;
 	}
 	prev = pcb_alloc(ck->nnodes * sizeof *prev);
-	goal = nearest_end(ck, src, at.part, prev);
+	goal = nearest_end(ck, src, at.part, 1, prev);
 	if (goal != (size_t)-1) {
 		*path = pcb_alloc(2 * (ck->nnodes + 1) * sizeof **path);
 		for (size_t u = goal; u != (size_t)-1; u = prev[u]) {
@@ -1674,6 +1690,169 @@ static void loops(struct check *ck)
 		}
 		free(a);
 		free(b);
+	}
+}
+
+// A decoupling capacitor: the part, its pad on the supply net, and the
+// pin it decouples, the supply pin of the net nearest its center; how
+// far its center is from the pin's copper, and its length, its pads end
+// to end.
+struct decap {
+	size_t part, pad;
+	int net;
+	struct pcb_end pin;
+	double far, len;
+};
+
+// Whether net n is a ground: its name holds GROUND.
+static int is_ground(const struct pcb *b, int n)
+{
+	return n >= 0 && strstr(b->net[n].name, GROUND) != NULL;
+}
+
+// Whether net n is a supply: of class power, and no ground.
+static int is_supply(const struct pcb *b, int n)
+{
+	return n >= 0 && b->net[n].klass && !strcmp(b->net[n].klass, POWER) &&
+	       !is_ground(b, n);
+}
+
+// The supply pin of the net of dc nearest the center (x, y) of its
+// capacitor: a pad of a placed part of SUPPLY_PINS pads or more; 0 if
+// there is none.
+static int supply_pin(const struct pcb *b, struct decap *dc, double x, double y)
+{
+	const struct pcb_net *nt = &b->net[dc->net];
+	int found = 0;
+
+	dc->far = FAR;
+	for (size_t i = 0; i < nt->nend; i++) {
+		const struct pcb_part *p = &b->part[nt->end[i].part];
+		struct pcb_spot s;
+		double d = 0;
+
+		if (nt->end[i].part == dc->part || !p->placed || !p->fp ||
+		    p->fp->npad < SUPPLY_PINS) {
+			continue;
+		}
+		pcb_spot(b, p, nt->end[i].pad, &s);
+		d = pcb_spot_dist(&s, x, y);
+		if (d < dc->far) {
+			dc->far = d;
+			dc->pin = nt->end[i];
+			found = 1;
+		}
+	}
+	return found;
+}
+
+// Whether placed part q is a decoupling capacitor, a capacitor of two
+// pins, one on a ground and the other on a supply that reaches a supply
+// pin, into dc.
+static int decap_of(const struct pcb *b, size_t q, struct decap *dc)
+{
+	const struct pcb_part *p = &b->part[q];
+	int n0 = 0;
+	int n1 = 0;
+	struct pcb_spot s0;
+	struct pcb_spot s1;
+
+	if (!p->placed || !p->fp || p->fp->npad != 2 ||
+	    strcmp(p->type, CAPACITOR) != 0) {
+		return 0;
+	}
+	n0 = pcb_net_of(b, q, 0);
+	n1 = pcb_net_of(b, q, 1);
+	if (is_supply(b, n0) && is_ground(b, n1)) {
+		dc->pad = 0;
+	} else if (is_ground(b, n0) && is_supply(b, n1)) {
+		dc->pad = 1;
+	} else {
+		return 0;
+	}
+	dc->part = q;
+	dc->net = dc->pad ? n1 : n0;
+	pcb_spot(b, p, 0, &s0);
+	pcb_spot(b, p, 1, &s1);
+	dc->len = fmax(fabs(s0.x - s1.x) + ((s0.w + s1.w) / 2),
+		       fabs(s0.y - s1.y) + ((s0.h + s1.h) / 2));
+	return supply_pin(b, dc, (s0.x + s1.x) / 2, (s0.y + s1.y) / 2);
+}
+
+// The pin of pad at for a message: PART.NAME (REF pin N) of a part with
+// pin names (in-:2,out:6), else PART.N (REF).
+static const char *pin_label(struct check *ck, struct pcb_end at)
+{
+	static char buf[NAME_LEN];
+	const struct pcb_part *p = &ck->b.part[at.part];
+	const char *num = p->fp->pad[at.pad].name;
+	const char *s = p->pins;
+	size_t len = strlen(num);
+
+	while (s && *s) {
+		const char *c = strchr(s, ':');
+		const char *e = strchr(s, ',');
+
+		if (!e) {
+			e = s + strlen(s);
+		}
+		if (c && c < e && (size_t)(e - c - 1) == len &&
+		    !strncmp(c + 1, num, len)) {
+			(void)snprintf(buf, sizeof buf, "%s.%.*s (%s pin %s)",
+				       p->name, (int)(c - s), s, pcb_ref(p),
+				       num);
+			return buf;
+		}
+		s = *e ? e + 1 : e;
+	}
+	return pad_name(ck, at.part, at.pad);
+}
+
+// The part whose pad the copper of the supply of dc reaches first from
+// its pin, past vias and the pin's own part's pads, or -1.
+static long first_part(struct check *ck, const struct decap *dc)
+{
+	size_t *prev = NULL;
+	size_t src = (size_t)-1;
+	size_t goal = (size_t)-1;
+
+	net_graph(ck, dc->net);
+	src = node_of(ck, dc->pin);
+	if (src == (size_t)-1) {
+		return -1;
+	}
+	prev = pcb_alloc(ck->nnodes * sizeof *prev);
+	goal = nearest_end(ck, src, dc->pin.part, 0, prev);
+	free(prev);
+	return goal == (size_t)-1 ? -1 : ck->nodes[goal].part;
+}
+
+// Notes of each decoupling capacitor that stands farther from its pin
+// than its length, or that the copper from the pin reaches only past the
+// pad of another part (a bead).
+static void decap_notes(struct check *ck)
+{
+	for (size_t q = 0; q < ck->b.npart; q++) {
+		struct decap dc;
+		long first = -1;
+
+		memset(&dc, 0, sizeof dc);
+		if (!decap_of(&ck->b, q, &dc)) {
+			continue;
+		}
+		if (dc.far > dc.len) {
+			printf("%s: note: %s decouples %s from %.1f mm away\n",
+			       ck->b.file, label(ck, &ck->b.part[q]),
+			       pin_label(ck, dc.pin), dc.far);
+		}
+		first = first_part(ck, &dc);
+		if (first >= 0 && (size_t)first != q) {
+			printf("%s: note: %s decouples %s, but %s comes "
+			       "before it\n",
+			       ck->b.file, label(ck, &ck->b.part[q]),
+			       pin_label(ck, dc.pin),
+			       label(ck, &ck->b.part[first]));
+		}
 	}
 }
 
@@ -1828,6 +2007,7 @@ static void notes(struct check *ck)
 			       ck->b.file, ck->b.net[k].name);
 		}
 	}
+	decap_notes(ck);
 }
 
 // A note for each two tracks of one net on one layer that run side by
