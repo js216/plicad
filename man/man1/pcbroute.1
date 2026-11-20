@@ -46,8 +46,11 @@ A pad on the top with no room for its via (its decoupling capacitor
 right at it, its neighbors beside it) joins the plane through the
 nearest copper of its net that has one: a track as wide as its neck,
 routed as a connection to the copper of a net, to a pad with a via or a
-hole, that pad's neck, or the via; there is no room only if that finds
-no way either.
+hole, that pad's neck, or the via.
+The vias are made after the tracks; a pad the tracks made anew leave
+neither room nor way (the tracks of its neighbors round it) has its via
+or its track made before them, and they are routed again, round it;
+there is no room only if that finds none either.
 A decoupling capacitor that stands at its supply pin, of a plane's net
 .RI ( pcb (5):
 no farther from the pin than its own length), is joined to the pin
