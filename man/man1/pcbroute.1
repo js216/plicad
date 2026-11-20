@@ -32,12 +32,16 @@ Routing is best effort
 the same source and lock need not give the same copper, and later
 routers may be stochastic.
 .PP
-Each pad of a net of a plane layer gets a via on a neck track, the
-nearest place clear of all else, its ring the via gap from the pads of
-its net and the mask web from every opening of the mask, away from its
-part or the way a
+Each pad of a net of a plane layer gets a via on a neck track, at a
+place clear of all else, its ring the via gap from the pads of
+its net and the mask web from every opening of the mask: the nearest
+such place straight out of the pad (away from the middle of its part:
+along a long pad, of any other along x or y, as it stands farther out),
+0.3 to 3 mm from its center, or the way a
 .B via
-statement says; a pad of a pin with a plated hole needs none.
+statement says; with none clear there, the nearest along x or y, then
+of 16 ways round, a way out from the part before one over it.
+A pad of a pin with a plated hole needs none.
 A pad on the top with no room for its via (its decoupling capacitor
 right at it, its neighbors beside it) joins the plane through the
 nearest copper of its net that has one: a track as wide as its neck,

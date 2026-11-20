@@ -28,7 +28,8 @@
 //                          middle of their copper
 //   via PIN WAY            the via of a pin of a plane net goes that way
 // A net of a plane layer gets a via by each of its pads, on a neck
-// track, the nearest place clear of all else; the via joins the pad to
+// track, the nearest place clear of all else straight out of the pad,
+// another way only if none is clear there; the via joins the pad to
 // the plane.  A pad on the top with no room for one (its capacitor
 // right at it) joins, by a track as wide as its neck, routed as any
 // connection to the copper of its net, the nearest copper of its net
@@ -2633,26 +2634,46 @@ static double via_along(const struct router *rt, const struct via_pad *vp,
 	return FAR;
 }
 
-// The best place for the via of the pad of vp, into at; 0 if none is,
-// what is in the way to *who.
+// The way straight out of the pad of vp, of right, up, left and down,
+// away from the middle of its part: along a long pad (pcb_pad_ends), a
+// lead's; of any other, along x or y, as the pad stands farther out.
+static int pad_way(const struct via_pad *vp)
+{
+	const struct pcb_spot *s = &vp->s;
+	double e[2][2];
+	double ox = s->x - vp->q->x;
+	double oy = s->y - vp->q->y;
+	int along_x = pcb_pad_ends(s, e) == 2 ? s->w > s->h :
+						fabs(ox) >= fabs(oy);
+
+	if (along_x) {
+		return ox < 0 ? 2 : 0;
+	}
+	return oy < 0 ? 3 : 1;
+}
+
+// The place for the via of the pad of vp, into at: the nearest clear
+// straight out of the pad (pad_way), or the way the source says; with
+// none clear there, the best of the ways along x and y, then of all 16
+// (via_along).  Returns 0 if none is, what is in the way to *who.
 static int via_spot(const struct router *rt, const struct via_pad *vp,
 		    double at[2], const char **who)
 {
-	double best = FAR;
+	int quarter = VIA_WAYS / 4;
+	int out = vp->want >= 0 ? vp->want : pad_way(vp);
+	double best = via_along(rt, vp, out * quarter, at, who);
 
-	for (int d = 0; d < VIA_WAYS; d++) {
-		int dir = (int)lround(d * PI / VIA_HALF / (PI / 2)) % 4;
-		double here[2];
-		double score = NAN;
+	for (int step = quarter; vp->want < 0 && best > NEAR_FAR && step;
+	     step /= quarter) {
+		for (int d = 0; d < VIA_WAYS; d += step) {
+			double here[2];
+			double score = via_along(rt, vp, d, here, who);
 
-		if (vp->want >= 0 && (d % 4 || dir != vp->want)) {
-			continue;
-		}
-		score = via_along(rt, vp, d, here, who);
-		if (score < best) {
-			best = score;
-			at[0] = here[0];
-			at[1] = here[1];
+			if (score < best) {
+				best = score;
+				at[0] = here[0];
+				at[1] = here[1];
+			}
 		}
 	}
 	return best <= NEAR_FAR;
@@ -2796,7 +2817,8 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 // Gives each pad of plane net n a via, on a neck track: the nearest
 // place clear of all else, the via gap from the pads of its net and the
 // mask web from every opening, out the way the source says or, else,
-// away from the middle of its part; with join, a pad with no room for
+// straight out of the pad, another way only with no place clear there
+// (via_spot); with join, a pad with no room for
 // one joins its net's copper that has one.  A pad on its plane's own
 // layer needs none: it is in the pour, or, a pad of a small part of two
 // pins, joined to it by a neck.
