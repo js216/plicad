@@ -66,6 +66,9 @@
 #define PINNUM 3.25 // The pin numbers of an integrated circuit.
 #define NOTE_BOX 10.0 // The side of the box of a note, in points of the page,
 #define NOTE_ROOM 1.0 // and the room round it, in points of the drawing.
+// The room round a note box that a corner must have to be taken in the
+// first pass, in points of the drawing: two units of the grid.
+#define NOTE_WIDE (2 * GRID)
 #define FLAG_TEXT_OFF 2.5 // The text of a flag beyond its end, in points,
 #define PORT_TIP 1.7 // and the tip of a port before it,
 #define GLOBAL_TIP 1.2 // and of a global.
@@ -100,7 +103,8 @@ enum {
 	TURN = 90, // A text that reads upward is turned so, in degrees.
 	CIRCLE_STEPS = 128, // The pieces of a circle.
 	PAGE_LEN = 16, // Room for a page number.
-	NOTE_STEPS = 400, // The most steps a note box goes out.
+	NOTE_STEPS = 400, // The most steps a note box goes out,
+	NOTE_WIDE_STEPS = 12, // and the most in its first pass.
 	SPREAD_MIN = 2, // The least gap between blocks spread, in grid units.
 	NAME_LEN = 512 // Room for the name of a thing of the drawing.
 };
@@ -2164,15 +2168,32 @@ static int meets_part(struct draw *dr, size_t i, const double b[4])
 	return 0;
 }
 
-// Whether a note's box, in points of the drawing, is clear of all that
-// is drawn, a point apart, and inside the room (r, in points of the
-// drawing), or the foot of the sheet if foot is set: the wires and dots, the bodies of the parts and the flags,
-// all their text, and the other notes' boxes.
-static int note_clear(struct draw *dr, const double nb[4], const double r[4],
-		      int foot)
+// A row of note boxes being placed: the room, the box of the group, the
+// first box of the row among those placed, the boxes, and their side.
+struct note_row {
+	const double *r;
+	double e[4];
+	size_t first, n;
+	double side;
+	int foot; // Whether all the group's parts stand in the row at the foot.
+};
+
+// Whether a note's box of the row nr, in points of the drawing, is
+// clear of all that is drawn, room apart, and inside the room of the
+// row (in points of the drawing), or the foot of the sheet if its
+// group stands there: the wires and dots, the bodies of the parts and
+// the flags, all their text, and the other notes' boxes; the boxes of
+// its own row, which stand side by side, a point apart whatever the
+// room.
+static int note_clear(struct draw *dr, const double nb[4],
+		      const struct note_row *nr, double room)
 {
-	double b[4] = { nb[0] - NOTE_ROOM, nb[1] - NOTE_ROOM, nb[2] + NOTE_ROOM,
-			nb[3] + NOTE_ROOM };
+	const double *r = nr->r;
+	int foot = nr->foot;
+	double b[4] = { nb[0] - room, nb[1] - room, nb[2] + room,
+			nb[3] + room };
+	const double own[4] = { nb[0] - NOTE_ROOM, nb[1] - NOTE_ROOM,
+				nb[2] + NOTE_ROOM, nb[3] + NOTE_ROOM };
 	// The foot of the sheet, in points of the drawing: the row's room.
 	double f[4] = { (dr->foot[0] - dr->ox) / dr->sc,
 			(dr->foot[1] - dr->oy) / dr->sc,
@@ -2193,7 +2214,7 @@ static int note_clear(struct draw *dr, const double nb[4], const double r[4],
 		}
 	}
 	for (size_t i = 0; i < dr->nnote_box; i++) {
-		if (boxes_meet(b, dr->note_box[i])) {
+		if (boxes_meet(i < nr->first ? b : own, dr->note_box[i])) {
 			return 0;
 		}
 	}
@@ -2258,16 +2279,6 @@ static int all_in_row(const struct draw *dr, const char *g)
 	return any;
 }
 
-// A row of note boxes being placed: the room, the box of the group, the
-// first box of the row among those placed, the boxes, and their side.
-struct note_row {
-	const double *r;
-	double e[4];
-	size_t first, n;
-	double side;
-	int foot; // Whether all the group's parts stand in the row at the foot.
-};
-
 // A corner of the box of a group, k, and the steps out along its
 // diagonal; or ABOVE, half a unit over the top of the box, from as far
 // left of its left end, and the steps to the right from there.
@@ -2277,8 +2288,9 @@ struct corner {
 };
 
 // Places the row of note boxes at the corner co of its group's box;
-// returns whether all are clear there.
-static int row_at(struct draw *dr, const struct note_row *nr, struct corner co)
+// returns whether all are clear there, room apart.
+static int row_at(struct draw *dr, const struct note_row *nr, struct corner co,
+		  double room)
 {
 	int k = co.k;
 	int step = co.step;
@@ -2305,7 +2317,7 @@ static int row_at(struct draw *dr, const struct note_row *nr, struct corner co)
 		nb[1] = y;
 		nb[2] = bx + side;
 		nb[3] = y + side;
-		ok = note_clear(dr, nb, nr->r, nr->foot);
+		ok = note_clear(dr, nb, nr, room);
 		dr->nnote_box += ok ? 1 : 0;
 	}
 	return ok;
@@ -2313,18 +2325,29 @@ static int row_at(struct draw *dr, const struct note_row *nr, struct corner co)
 
 // Places the row of note boxes: each corner in turn, a step further out
 // each round: the upper left, the upper right, the lower left, the
-// lower right, the row going out from the box.  Of a group whose parts
+// lower right, the row going out from the box.  In a first pass a
+// place is taken only with NOTE_WIDE of room round the row, so a side
+// with free room is taken before a tight spot, and no farther out than
+// NOTE_WIDE_STEPS, so the row stays by its group; if no place has
+// that, a second pass takes the first with NOTE_ROOM.  Of a group whose parts
 // all stand in the row at the foot, the one place is above its parts
 // at their left end: off the upper left corner, a step further right
-// each round, so the badges of such groups stand alike.
+// each round, with NOTE_ROOM alone, so the badges of such groups stand
+// alike.
 // Returns 0 if there is no room.
 static int place_row(struct draw *dr, const struct note_row *nr)
 {
-	for (int step = 0; step < NOTE_STEPS; step++) {
-		for (int k = nr->foot ? ABOVE : 0; k < (nr->foot ? ABOVE + 1 : 4);
-		     k++) {
-			if (row_at(dr, nr, (struct corner){ k, step })) {
-				return 1;
+	static const double rooms[2] = { NOTE_WIDE, NOTE_ROOM };
+	static const int steps[2] = { NOTE_WIDE_STEPS, NOTE_STEPS };
+
+	for (int pass = nr->foot ? 1 : 0; pass < 2; pass++) {
+		for (int step = 0; step < steps[pass]; step++) {
+			for (int k = nr->foot ? ABOVE : 0;
+			     k < (nr->foot ? ABOVE + 1 : 4); k++) {
+				if (row_at(dr, nr, (struct corner){ k, step },
+					   rooms[pass])) {
+					return 1;
+				}
 			}
 		}
 	}
