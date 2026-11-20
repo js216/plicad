@@ -667,7 +667,8 @@ struct place {
 };
 
 // A pin: the root of its net (union-find), how far along its lead its
-// branches reach, whether its line goes on, and its flag.  The pins a
+// branches reach, whether its line goes on (series: a part placed from
+// it continues it), and its flag.  The pins a
 // statement joins (a placement, a wire, a flag to its pin) are a set
 // of their own within the net (set, union-find), which flags of one
 // name join to others; at the root of each, the group of its pins
@@ -675,6 +676,7 @@ struct place {
 struct pinrec {
 	size_t part, pin, up, set;
 	int rest, rflag;
+	int led; // Whether its part was placed by it: joined to another's.
 	int reach, series, used, line;
 	struct sch_shape *flag;
 	const char *global; // The global name the pin is on, if any.
@@ -1352,12 +1354,55 @@ static void ground_spot(struct reader *rd, size_t pid, int *fx, int *fy)
 	       wired_pin(rd, rd->pins[pid].part, rd->pins[pid].pin));
 }
 
-// Whether the flag of pin r is a ground or a chassis, which hangs under
-// its pin.
-static int grounds(const struct pinrec *r)
+// Whether the flag of pin i is a ground or a chassis that hangs under
+// its pin.  One on a pin that points aside, with a pin in use of its
+// part one unit under it that points the same way, does not: where it
+// would hang is that pin's way out, so it stands at the end of its own
+// line as a supply does, turned on its side to face the pin.
+static int grounds(struct reader *rd, size_t i)
 {
-	return r->flagpart >= 0 && (strcmp(r->flag->flag, "ground") == 0 ||
-				    strcmp(r->flag->flag, "chassis") == 0);
+	const struct pinrec *r = &rd->pins[i];
+	const struct sch_part *q = &rd->s->part[r->part];
+	struct sch_at at = sch_pin_at(q, r->pin);
+
+	if (r->flagpart < 0 || (strcmp(r->flag->flag, "ground") != 0 &&
+				strcmp(r->flag->flag, "chassis") != 0)) {
+		return 0;
+	}
+	for (size_t p = 0; p < q->dev->shape->npin; p++) {
+		struct sch_at o = sch_pin_at(q, p);
+
+		if (at.dir != SCH_D && rd->pins[rd->base[r->part] + p].used &&
+		    o.dir == at.dir && o.x == at.x && o.y == at.y - 1) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Whether the way out of pin i is taken, so that its supply, global or
+// port stands aside, on a stub off its wire: a part placed from it goes
+// on in line, or its own part was placed by it, and a wire leaves it
+// for another pin: it is the first pin with a flag of its set, which
+// the other pins are wired to (make_nets), and there is one.
+static int taken(struct reader *rd, size_t i)
+{
+	const struct pinrec *r = &rd->pins[i];
+	int others = 0;
+
+	if (r->flagpart < 0 || !(r->series || r->led)) {
+		return 0;
+	}
+	for (size_t j = 0; j < rd->npins; j++) {
+		if (rd->pins[j].flagpart < 0 && set_of(rd, j) == set_of(rd, i) &&
+		    !rd->s->part[rd->pins[j].part].dev->shape->flag) {
+			others = 1;
+		} else if (j < i && rd->pins[j].flagpart >= 0 &&
+			   set_of(rd, j) == set_of(rd, i)) {
+			return 0;
+		}
+	}
+	return others;
 }
 
 // Stands the flag of pin i off units out from the pin, facing it.
@@ -1385,8 +1430,9 @@ static int column(struct reader *rd, size_t k, int d)
 		const struct pinrec *r = &rd->pins[rd->base[k] + p];
 		int need = 1;
 
-		if (r->flagpart < 0 || grounds(r) ||
-		    sch_pin_at(q, r->pin).dir != d) {
+		if (r->flagpart < 0 || grounds(rd, rd->base[k] + p) ||
+		    sch_pin_at(q, r->pin).dir != d ||
+		    taken(rd, rd->base[k] + p)) {
 			continue;
 		}
 		if (r->reach) {
@@ -1420,8 +1466,10 @@ static int clear_unit(struct reader *rd, size_t k)
 			continue;
 		}
 		f = &rd->s->part[r->flagpart];
-		if (grounds(r)) {
+		if (grounds(rd, i)) {
 			ground_spot(rd, i, &f->x, &f->y);
+		} else if (taken(rd, i)) {
+			continue; // It finds its place aside, once all stand.
 		} else if (!f->placed) {
 			put_flag(rd, i, column(rd, k, sch_pin_at(q, p).dir));
 		}
@@ -1443,7 +1491,7 @@ static void mark(struct reader *rd, size_t k, int on)
 		const struct pinrec *r = &rd->pins[rd->base[k] + p];
 		struct sch_part *f = NULL;
 
-		if (!grounds(r)) {
+		if (!grounds(rd, rd->base[k] + p)) {
 			continue;
 		}
 		f = &rd->s->part[r->flagpart];
@@ -1786,7 +1834,7 @@ static int beyond(struct reader *rd, size_t pid, int dir)
 		off = rd->pins[i].reach + STEP > off ?
 			      rd->pins[i].reach + STEP :
 			      off;
-		if (rd->pins[i].flagpart < 0) {
+		if (rd->pins[i].flagpart < 0 || taken(rd, i)) {
 			continue;
 		}
 		put_flag(rd, i, col);
@@ -2592,8 +2640,36 @@ static void place_ready(struct reader *rd, int between)
 	}
 }
 
+// Stands the flag of pin i, whose way out is taken, aside: a unit out
+// along the wire of the pin a stub leaves it across, and the flag
+// stands at its end, facing the wire.  The stub goes up from a wire
+// that runs flat, right from one that stands, or the other way, and is
+// as short as stands clear, a unit at the least.
+static void stand_aside(struct reader *rd, size_t i)
+{
+	const struct pinrec *r = &rd->pins[i];
+	struct sch_part *f = &rd->s->part[r->flagpart];
+	struct sch_at at = sch_pin_at(&rd->s->part[r->part], r->pin);
+	int flat = at.dir == SCH_R || at.dir == SCH_L;
+
+	for (int off = 1; off <= FAR; off++) {
+		for (int t = 0; t < 2; t++) {
+			int side = (flat ? SCH_U : SCH_R) + (2 * t);
+
+			f->rot = ((side + 2) % 4 - f->dev->shape->pin[0].dir +
+				  4) % 4;
+			f->x = at.x + way_dx[at.dir] + (way_dx[side] * off);
+			f->y = at.y + way_dy[at.dir] + (way_dy[side] * off);
+			if (clear(rd, f, (long)r->part)) {
+				return;
+			}
+		}
+	}
+}
+
 // Places the supplies and the ports of the sheet, past the branches of
-// their pins, on the parts placed so far.
+// their pins, on the parts placed so far; aside, of a pin whose way out
+// is taken.
 static void place_flags(struct reader *rd)
 {
 	for (size_t i = 0; i < rd->npins; i++) {
@@ -2607,7 +2683,10 @@ static void place_flags(struct reader *rd)
 		}
 		f = &rd->s->part[r->flagpart];
 		d = sch_pin_at(&rd->s->part[r->part], r->pin).dir;
-		for (int off = column(rd, r->part, d);; off++) {
+		if (taken(rd, i)) {
+			stand_aside(rd, i);
+		}
+		for (int off = column(rd, r->part, d); !taken(rd, i); off++) {
 			put_flag(rd, i, off);
 			if (clear(rd, f, (long)r->part) ||
 			    off > r->reach + FAR) {
@@ -3771,6 +3850,7 @@ static void resolve_anchor(struct reader *rd, size_t k)
 			return;
 		}
 		join_pins(rd, rd->base[k] + e, pl->pid[0]);
+		rd->pins[rd->base[k] + e].led = 1;
 	} else if (pl->kind == BESIDE || pl->kind == OF) {
 		pl->part = (size_t)a;
 		if (pl->kind == OF) {
@@ -3786,6 +3866,7 @@ static void resolve_anchor(struct reader *rd, size_t k)
 		}
 		for (size_t p = 0; p < rd->s->part[k].dev->shape->npin; p++) {
 			join_pins(rd, rd->base[k] + p, rd->base[pl->part] + p);
+			rd->pins[rd->base[k] + p].led = 1;
 		}
 	} else if (pl->kind == BETWEEN) {
 		pl->pid[0] = (size_t)a;
@@ -3799,6 +3880,7 @@ static void resolve_anchor(struct reader *rd, size_t k)
 		}
 		join_pins(rd, rd->base[k], pl->pid[0]);
 		join_pins(rd, rd->base[k] + 1, pl->pid[1]);
+		rd->pins[rd->base[k]].led = rd->pins[rd->base[k] + 1].led = 1;
 	}
 }
 
