@@ -59,9 +59,12 @@
 // fixed window of 256 by 256 cells (12.8 mm) laid about the middle of
 // what it joins; a connection whose ends do not fit is routed in
 // sections along the line between its pads, each in the window, each
-// joint slid sideways off copper if need be.  The nets are routed with
-// the fewest and nearest pads first; a net that finds no way is put
-// first and all that was made anew is made again.
+// joint slid sideways off copper if need be; one that finds no way
+// along the line (a cutout lies across it) is searched once more in
+// one window over both ends, in cells as coarse as makes it fit, and
+// the points of the way found are the joints of its sections.  The
+// nets are routed with the fewest and nearest pads first; a net that
+// finds no way is put first and all that was made anew is made again.
 // With -v each connection and via is told on stderr.
 //
 // A run routes every group of a block statement alone, the deepest
@@ -92,8 +95,11 @@
 enum {
 	WIN = 256, // The side of the window of the router, in cells: 12.8 mm.
 	MARGIN = 24, // Cells between a section's ends and the window's sides.
-	SLIDE = 30 // How far a section's end slides sideways, in cells.
+	SLIDE = 30, // How far a section's end slides sideways, in cells.
+	ZONE = 16, // How near an end the way round may be tight, in its cells,
+	LEG = 148 // and how far apart its joints are at most, in cells.
 };
+#define ROOM 1.5 // The window of the way round, in distances of the ends.
 enum {
 	WAYS = 8, // The ways a cell is entered.
 	FORK_WORDS = 6, // The words of fork NET PIN to PIN PIN.
@@ -166,12 +172,14 @@ struct router {
 	struct pcb_lib *lib;
 	const char *scope;
 	int **padnet;
-	// The window: cell (i, j) is at ((x0 + i) CELL + ox, (y0 + j) CELL +
+	// The window: cell (i, j) is at ((x0 + i) cell + ox, (y0 + j) cell +
 	// oy), the grid laid through the center of the pad a connection
 	// leaves, the window about the middle of the section routed; every
-	// search stays inside it.
+	// search stays inside it.  A cell is CELL wide, but for the way
+	// round (way_round), which looks for it in cells coarser.
 	int x0, y0;
 	double ox, oy;
+	double cell;
 	// Cells the net now routed may not take: 1 by copper, which its own
 	// pads at the ends may override, 2 by the edge, which nothing
 	// overrides.
@@ -277,12 +285,12 @@ static int up_int(double v)
 
 static double cx(const struct router *rt, int i)
 {
-	return ((rt->x0 + i) * CELL) + rt->ox;
+	return ((rt->x0 + i) * rt->cell) + rt->ox;
 }
 
 static double cy(const struct router *rt, int j)
 {
-	return ((rt->y0 + j) * CELL) + rt->oy;
+	return ((rt->y0 + j) * rt->cell) + rt->oy;
 }
 
 // A part for a message: NAME (REF).
@@ -416,10 +424,10 @@ static void mark_box(struct router *rt, const struct mark *mk)
 {
 	const double *b = mk->box;
 	double d = mk->d;
-	int i0 = down_int((b[0] - d - rt->ox) / CELL) - rt->x0;
-	int i1 = up_int((b[2] + d - rt->ox) / CELL) - rt->x0;
-	int j0 = down_int((b[1] - d - rt->oy) / CELL) - rt->y0;
-	int j1 = up_int((b[3] + d - rt->oy) / CELL) - rt->y0;
+	int i0 = down_int((b[0] - d - rt->ox) / rt->cell) - rt->x0;
+	int i1 = up_int((b[2] + d - rt->ox) / rt->cell) - rt->x0;
+	int j0 = down_int((b[1] - d - rt->oy) / rt->cell) - rt->y0;
+	int j1 = up_int((b[3] + d - rt->oy) / rt->cell) - rt->y0;
 	double mx = (b[0] + b[2]) / 2;
 	double my = (b[1] + b[3]) / 2;
 	double r = (b[2] - b[0]) / 2;
@@ -449,10 +457,10 @@ static void mark_box(struct router *rt, const struct mark *mk)
 // Marks bad the cells within d of the segment s.
 static void mark_seg(struct router *rt, struct pcb_seg s, double d)
 {
-	int i0 = down_int((fmin(s.a.x, s.b.x) - d - rt->ox) / CELL) - rt->x0;
-	int i1 = up_int((fmax(s.a.x, s.b.x) + d - rt->ox) / CELL) - rt->x0;
-	int j0 = down_int((fmin(s.a.y, s.b.y) - d - rt->oy) / CELL) - rt->y0;
-	int j1 = up_int((fmax(s.a.y, s.b.y) + d - rt->oy) / CELL) - rt->y0;
+	int i0 = down_int((fmin(s.a.x, s.b.x) - d - rt->ox) / rt->cell) - rt->x0;
+	int i1 = up_int((fmax(s.a.x, s.b.x) + d - rt->ox) / rt->cell) - rt->x0;
+	int j0 = down_int((fmin(s.a.y, s.b.y) - d - rt->oy) / rt->cell) - rt->y0;
+	int j1 = up_int((fmax(s.a.y, s.b.y) + d - rt->oy) / rt->cell) - rt->y0;
 
 	for (int j = j0 < 0 ? 0 : j0; j <= j1 && j < WIN; j++) {
 		for (int i = i0 < 0 ? 0 : i0; i <= i1 && i < WIN; i++) {
@@ -554,11 +562,13 @@ static void window_copper(struct router *rt, const struct conn *cn,
 }
 
 // Marks the edge, cell by cell, where the window comes near it, for a
-// track of width w.
+// track of width w; in cells coarser than CELL, for a run between two
+// of them too.
 static void window_edge(struct router *rt, double w)
 {
 	const double win[4] = { cx(rt, 0), cy(rt, 0), cx(rt, WIN - 1),
 				cy(rt, WIN - 1) };
+	double r = (w / 2) + ((rt->cell - CELL) * HALF_DIAG);
 
 	if (rt->scope ||
 	    pcb_edge_dist(&rt->b, 1, win, 0, NULL) > rt->b.edge + w) {
@@ -569,10 +579,14 @@ static void window_edge(struct router *rt, double w)
 			double x = cx(rt, i);
 			double y = cy(rt, j);
 			const double at[4] = { x, y, x, y };
+			double d = pcb_edge_dist(&rt->b, 0, at, r, NULL);
 
-			if (pcb_edge_dist(&rt->b, 0, at, w / 2, NULL) <
-			    rt->b.edge) {
+			if (d < rt->b.edge) {
 				rt->bad[(j * WIN) + i] |= 2U;
+			} else {
+				// A cell this far off the edge: so are those
+				// nearer it than the rest.
+				i += (int)((d - rt->b.edge) / rt->cell);
 			}
 		}
 	}
@@ -588,12 +602,12 @@ static void window(struct router *rt, const struct conn *cn, struct pcb_pt mid,
 
 	wo.mid = mid;
 	wo.d = (cn->w / 2) + rt->b.clearance;
-	wo.r = (WIN * CELL / 2) + wo.d + 1;
-	wo.h = CELL * HALF_DIAG; // Half a diagonal step.
-	rt->ox = fmod(grid.x, CELL);
-	rt->oy = fmod(grid.y, CELL);
-	rt->x0 = (int)lround((mid.x - rt->ox) / CELL) - (WIN / 2);
-	rt->y0 = (int)lround((mid.y - rt->oy) / CELL) - (WIN / 2);
+	wo.r = (WIN * rt->cell / 2) + wo.d + 1;
+	wo.h = rt->cell * HALF_DIAG; // Half a diagonal step.
+	rt->ox = fmod(grid.x, rt->cell);
+	rt->oy = fmod(grid.y, rt->cell);
+	rt->x0 = (int)lround((mid.x - rt->ox) / rt->cell) - (WIN / 2);
+	rt->y0 = (int)lround((mid.y - rt->oy) / rt->cell) - (WIN / 2);
 	memset(rt->bad, 0, sizeof rt->bad);
 	window_pads(rt, cn, &wo);
 	window_copper(rt, cn, &wo);
@@ -717,8 +731,8 @@ static void reach(struct router *rt, struct step st)
 // The cell nearest p, or -1 off the window.
 static int cell_at(const struct router *rt, const double p[2])
 {
-	long i = lround((p[0] - rt->ox) / CELL) - rt->x0;
-	long j = lround((p[1] - rt->oy) / CELL) - rt->y0;
+	long i = lround((p[0] - rt->ox) / rt->cell) - rt->x0;
+	long j = lround((p[1] - rt->oy) / rt->cell) - rt->y0;
 
 	if (i < 0 || j < 0 || i >= WIN || j >= WIN) {
 		return -1;
@@ -819,10 +833,10 @@ static void mark_pad(struct router *rt, unsigned char *in,
 	if (!s) {
 		return;
 	}
-	i0 = down_int((s->x - s->w / 2 - rt->ox) / CELL) - rt->x0;
-	i1 = up_int((s->x + s->w / 2 - rt->ox) / CELL) - rt->x0;
-	j0 = down_int((s->y - s->h / 2 - rt->oy) / CELL) - rt->y0;
-	j1 = up_int((s->y + s->h / 2 - rt->oy) / CELL) - rt->y0;
+	i0 = down_int((s->x - s->w / 2 - rt->ox) / rt->cell) - rt->x0;
+	i1 = up_int((s->x + s->w / 2 - rt->ox) / rt->cell) - rt->x0;
+	j0 = down_int((s->y - s->h / 2 - rt->oy) / rt->cell) - rt->y0;
+	j1 = up_int((s->y + s->h / 2 - rt->oy) / rt->cell) - rt->y0;
 	for (int j = j0 < 0 ? 0 : j0; j <= j1 && j < WIN; j++) {
 		for (int i = i0 < 0 ? 0 : i0; i <= i1 && i < WIN; i++) {
 			in[(j * WIN) + i] |= (unsigned char)inside_spot(
@@ -843,10 +857,10 @@ static void mark_line(const struct router *rt, unsigned char *g,
 		return;
 	}
 	l = hypot(e[1][0] - e[0][0], e[1][1] - e[0][1]);
-	int n = steps_upto(l, CELL / 2);
+	int n = steps_upto(l, rt->cell / 2);
 
 	for (int k = 0; k < n; k++) {
-		double t = k * (CELL / 2);
+		double t = k * (rt->cell / 2);
 		const double at[2] = { e[0][0] + ((e[1][0] - e[0][0]) * t / l),
 				       e[0][1] +
 					       ((e[1][1] - e[0][1]) * t / l) };
@@ -993,11 +1007,11 @@ static void aim_pad(struct router *rt, int k, double w)
 static void aim_seg(struct router *rt, int k, double w)
 {
 	struct pcb_seg g = rt->aims->a[k].g;
-	double r = CELL * HALF_DIAG;
-	int i0 = down_int((fmin(g.a.x, g.b.x) - r - rt->ox) / CELL) - rt->x0;
-	int i1 = up_int((fmax(g.a.x, g.b.x) + r - rt->ox) / CELL) - rt->x0;
-	int j0 = down_int((fmin(g.a.y, g.b.y) - r - rt->oy) / CELL) - rt->y0;
-	int j1 = up_int((fmax(g.a.y, g.b.y) + r - rt->oy) / CELL) - rt->y0;
+	double r = rt->cell * HALF_DIAG;
+	int i0 = down_int((fmin(g.a.x, g.b.x) - r - rt->ox) / rt->cell) - rt->x0;
+	int i1 = up_int((fmax(g.a.x, g.b.x) + r - rt->ox) / rt->cell) - rt->x0;
+	int j0 = down_int((fmin(g.a.y, g.b.y) - r - rt->oy) / rt->cell) - rt->y0;
+	int j1 = up_int((fmax(g.a.y, g.b.y) + r - rt->oy) / rt->cell) - rt->y0;
 
 	for (int j = j0 < 0 ? 0 : j0; j <= j1 && j < WIN; j++) {
 		for (int i = i0 < 0 ? 0 : i0; i <= i1 && i < WIN; i++) {
@@ -1094,6 +1108,23 @@ struct path {
 	size_t n;
 };
 
+// Clears the ends and the states of the search for a new one.
+static void new_search(struct router *rt)
+{
+	memset(rt->inp, 0, sizeof rt->inp);
+	memset(rt->inq, 0, sizeof rt->inq);
+	memset(rt->ga, 0, sizeof rt->ga);
+	memset(rt->gb, 0, sizeof rt->gb);
+	rt->tb[0] = rt->tb[1] = WIN;
+	rt->tb[2] = rt->tb[3] = -1;
+	rt->aims = NULL;
+	if (++rt->search == 0) {
+		memset(rt->stamp, 0, sizeof rt->stamp);
+		rt->search = 1;
+	}
+	rt->nheap = 0;
+}
+
 // Lays the window for the section sc of the connection cn and marks its
 // ends; returns 0 if an end is off it or breaks the edge rule.
 static int section_window(struct router *rt, const struct conn *cn,
@@ -1107,12 +1138,7 @@ static int section_window(struct router *rt, const struct conn *cn,
 	window(rt, cn, mid, grid);
 	ce[0] = cell_at(rt, a);
 	ce[1] = cell_at(rt, b);
-	memset(rt->inp, 0, sizeof rt->inp);
-	memset(rt->inq, 0, sizeof rt->inq);
-	memset(rt->ga, 0, sizeof rt->ga);
-	memset(rt->gb, 0, sizeof rt->gb);
-	rt->tb[0] = rt->tb[1] = WIN;
-	rt->tb[2] = rt->tb[3] = -1;
+	new_search(rt);
 	rt->aims = sc->aims;
 	// Nothing overrides the edge, not even at the ends.
 	if (ce[0] < 0 || ce[1] < 0 ||
@@ -1126,29 +1152,28 @@ static int section_window(struct router *rt, const struct conn *cn,
 	if (sc->aims) {
 		aim_pads(rt);
 	}
-	if (++rt->search == 0) {
-		memset(rt->stamp, 0, sizeof rt->stamp);
-		rt->search = 1;
-	}
-	rt->nheap = 0;
 	return 1;
 }
 
 // In line: the section sc from cell ca to cell cb as one straight track,
-// into out, if it is clear; returns whether it is.
+// into out, if it is clear; returns whether it is.  In line are ends
+// along x or y, and two joints, in no pad, on a diagonal.
 static int straight(struct router *rt, const struct sect *sc, const int ce[2],
 		    struct path *out)
 {
 	int ca = ce[0];
 	int cb = ce[1];
-	int di = (cb % WIN > ca % WIN) - (cb % WIN < ca % WIN);
-	int dj = (cb / WIN > ca / WIN) - (cb / WIN < ca / WIN);
+	int ni = (cb % WIN) - (ca % WIN);
+	int nj = (cb / WIN) - (ca / WIN);
+	int di = (ni > 0) - (ni < 0);
+	int dj = (nj > 0) - (nj < 0);
 	int d = 0;
 	int clear = 1;
 
 	if (rt->ga[ca] != 1 || rt->gb[cb] != 1 ||
 	    (fabs(sc->a[0] - sc->b[0]) >= SAME &&
-	     fabs(sc->a[1] - sc->b[1]) >= SAME)) {
+	     fabs(sc->a[1] - sc->b[1]) >= SAME &&
+	     (sc->sa || sc->sb || sc->aims || abs(ni) != abs(nj)))) {
 		return 0;
 	}
 	for (int c = ca; clear && c != cb; c += (dj * WIN) + di) {
@@ -1395,19 +1420,31 @@ static int midpoint(const struct router *rt, const struct conn *cn,
 
 // A connection being routed in sections: from pa to pb, in its pads s0
 // and s1 (NULL for a point), or pb on the copper of aims (NULL: none),
-// the way across u, in k sections; the corners so far, and where it got
-// stuck.
+// in k sections, their joints the points of joint; the corners so far,
+// and where it got stuck.
 struct sections {
 	double pa[2];
 	double pb[2];
 	const struct pcb_spot *s0;
 	const struct pcb_spot *s1;
 	const struct aims *aims;
-	double u[2];
 	int k;
+	double *joint;
 	struct path all;
 	double near[2];
 };
+
+// Whether the run from a through b to c goes straight on.
+static int straight_on(const double a[2], const double b[2], const double c[2])
+{
+	double ux = b[0] - a[0];
+	double uy = b[1] - a[1];
+	double vx = c[0] - b[0];
+	double vy = c[1] - b[1];
+
+	return fabs((ux * vy) - (uy * vx)) < SAME * hypot(ux, uy) &&
+	       (ux * vx) + (uy * vy) > 0;
+}
 
 // Routes section i of sn of the connection cn, and adds its corners;
 // returns 0 if there is no way.
@@ -1426,28 +1463,23 @@ static int add_section(struct router *rt, const struct conn *cn,
 	} else {
 		memcpy(from, sn->all.xy + (2 * nall) - 2, sizeof from);
 	}
-	if (i == sn->k - 1) {
-		memcpy(to, sn->pb, sizeof to);
-	} else {
-		const double p[2] = {
-			sn->pa[0] + ((sn->pb[0] - sn->pa[0]) * (i + 1) / sn->k),
-			sn->pa[1] + ((sn->pb[1] - sn->pa[1]) * (i + 1) / sn->k)
-		};
-
-		if (!midpoint(rt, cn, p, sn->u, to)) {
-			sn->near[0] = p[0];
-			sn->near[1] = p[1];
-			return 0;
-		}
-	}
+	memcpy(to, i == sn->k - 1 ? sn->pb : sn->joint + (2 * i), sizeof to);
 	sc.a = from;
 	sc.sa = i ? NULL : sn->s0;
 	sc.b = to;
 	sc.sb = i == sn->k - 1 ? sn->s1 : NULL;
 	sc.aims = i == sn->k - 1 ? sn->aims : NULL;
 	ok = section(rt, cn, &sc, &out, sn->near);
-	// The sections end to end, each joint once.
+	// The sections end to end, each joint once, and none a corner of
+	// a track that runs straight on through it.
 	for (size_t j = nall ? 1 : 0; ok && j < out.n; j++) {
+		const double *e = sn->all.xy;
+
+		if (sn->all.n >= 2 && j == 1 &&
+		    straight_on(e + (2 * sn->all.n) - 4,
+				e + (2 * sn->all.n) - 2, out.xy + 2)) {
+			sn->all.n--;
+		}
 		sn->all.xy = pcb_grow(sn->all.xy, (2 * sn->all.n) + 1,
 				      sizeof *sn->all.xy);
 		sn->all.xy[2 * sn->all.n] = out.xy[2 * j];
@@ -1500,37 +1532,166 @@ static int add_link_track(struct router *rt, const struct conn *cn,
 	return l;
 }
 
-// Joins pad a to pad b by the connection cn: from the center of a to
-// the center of b (of a long pad, from any point of the line between its
-// ends, the nearest the other pad first), in sections along the
-// straight line between them, each within the window; or, with at,
-// from the point at on copper of the net, left any way, to a, on a grid
-// laid through at, the connection named by a and b all the same.
-// Returns 0 if there is no way, and stuck says where.
-// Routes the connection cn of sn from sn->pa to sn->pb in sections
-// along the straight line between them, each within the window, on a
-// grid laid through pa; returns 0 if there is no way.
-static int run_sections(struct router *rt, const struct conn *cn,
+// How far p is from q along x or y, the farther.
+static double apart(const double p[2], const double q[2])
+{
+	return fmax(fabs(p[0] - q[0]), fabs(p[1] - q[1]));
+}
+
+// The joints of the way round of sn, of the corners p of its search,
+// from pb to pa, in cells of the coarse grid: each corner, and the cells
+// along a run that keep two joints no more than LEG cells apart, but
+// none within MARGIN cells of an end, which a section reaches.
+static void joints(const struct router *rt, struct sections *sn, struct path p)
+{
+	const double *last = sn->pa;
+	size_t nj = 0;
+
+	sn->joint = pcb_alloc(2 * sizeof *sn->joint);
+	for (size_t c = p.n - 1; c > 0; c--) {
+		const double *a = &p.xy[2 * c];
+		const double *b = &p.xy[(2 * c) - 2];
+		int n = (int)lround(apart(a, b) / rt->cell);
+
+		for (int s = 1; s <= n; s++) {
+			const double q[2] = { a[0] + ((b[0] - a[0]) * s / n),
+					      a[1] + ((b[1] - a[1]) * s / n) };
+
+			if ((s < n && apart(q, last) < LEG * CELL) ||
+			    apart(q, sn->pa) <= MARGIN * CELL ||
+			    apart(q, sn->pb) <= MARGIN * CELL ||
+			    (c == 1 && s == n)) {
+				continue;
+			}
+			sn->joint = pcb_grow(sn->joint, (2 * nj) + 1,
+					     sizeof *sn->joint);
+			memcpy(sn->joint + (2 * nj), q, sizeof q);
+			last = sn->joint + (2 * nj++);
+		}
+	}
+	sn->k = (int)nj + 1;
+}
+
+// The way round what blocks the straight line of the connection cn of
+// sn: one window laid over both its ends, with room round them, its
+// cells as coarse as makes it fit, searched from pa to pb as any window
+// is.  A cell keeps off copper and the edge by what a run between two
+// cells takes, so the way is clear and off the pads; but within ZONE
+// cells of an end, where a pad stands among others no such way goes
+// between, a cell need only be clear itself, and the sections find the
+// way from one to the next.  The points of the way found are the joints
+// of sn; returns 0 if there is none.
+static int way_round(struct router *rt, const struct conn *cn,
+		     struct sections *sn)
+{
+	struct pcb_pt mid = { (sn->pa[0] + sn->pb[0]) / 2,
+			      (sn->pa[1] + sn->pb[1]) / 2 };
+	struct pcb_pt grid = { sn->pa[0], sn->pa[1] };
+	struct path p = { NULL, 0 };
+	const char *who = NULL;
+	int ca = 0;
+	int cb = 0;
+	int goal = -1;
+
+	rt->cell = ceil(apart(sn->pa, sn->pb) * ROOM / ((WIN - 1) * CELL)) *
+		   CELL;
+	window(rt, cn, mid, grid);
+	new_search(rt);
+	ca = cell_at(rt, sn->pa);
+	cb = cell_at(rt, sn->pb);
+	for (int c = 0; c < WIN * WIN; c++) {
+		struct disk_on d = { cx(rt, c % WIN), cy(rt, c / WIN),
+				     cn->w / 2, 0, cn->net };
+
+		if ((abs((c % WIN) - (ca % WIN)) <= ZONE &&
+		     abs((c / WIN) - (ca / WIN)) <= ZONE) ||
+		    (abs((c % WIN) - (cb % WIN)) <= ZONE &&
+		     abs((c / WIN) - (cb / WIN)) <= ZONE)) {
+			rt->bad[c] = (rt->bad[c] & 2U) |
+				     (unsigned char)!free_at(rt, &d, &who);
+		}
+	}
+	rt->ga[ca] = rt->gb[cb] = 1;
+	rt->tb[0] = rt->tb[2] = cb % WIN;
+	rt->tb[1] = rt->tb[3] = cb / WIN;
+	goal = search_to(rt, &ca);
+	sn->joint = NULL;
+	if (goal < 0) {
+		sn->near[0] = cx(rt, ca % WIN);
+		sn->near[1] = cy(rt, ca / WIN);
+	} else {
+		trace(rt, goal, &p);
+		joints(rt, sn, p);
+		free(p.xy);
+	}
+	rt->cell = CELL;
+	return goal >= 0;
+}
+
+// The joints of the straight way of the connection cn of sn: as few
+// sections as keep each within the window, their joints points of the
+// straight line from pa to pb on the grid, each slid across the line
+// off copper if need be (midpoint); returns 0 if one finds no clear
+// place.
+static int straight_way(struct router *rt, const struct conn *cn,
 			struct sections *sn)
 {
 	double span = (WIN - (2 * MARGIN) - (2 * SLIDE)) * CELL;
-	double len = hypot(sn->pb[0] - sn->pa[0], sn->pb[1] - sn->pa[1]);
-	int ok = 1;
+	double dx = sn->pb[0] - sn->pa[0];
+	double dy = sn->pb[1] - sn->pa[1];
+	double len = hypot(dx, dy);
+	const double u[2] = { len > 0 ? -dy / len : 0, len > 0 ? dx / len : 1 };
 
-	sn->u[0] = len > 0 ? -(sn->pb[1] - sn->pa[1]) / len : 0;
-	sn->u[1] = len > 0 ? (sn->pb[0] - sn->pa[0]) / len : 1;
-	sn->k = (int)ceil(
-		fmax(fabs(sn->pb[0] - sn->pa[0]), fabs(sn->pb[1] - sn->pa[1])) /
-		span);
+	sn->k = (int)ceil(apart(sn->pa, sn->pb) / span);
 	sn->k = sn->k < 1 ? 1 : sn->k;
+	sn->joint = pcb_alloc((size_t)(2 * sn->k) * sizeof *sn->joint);
 	rt->ox = fmod(sn->pa[0], CELL);
 	rt->oy = fmod(sn->pa[1], CELL);
+	for (int i = 1; i < sn->k; i++) {
+		const double p[2] = { sn->pa[0] + (dx * i / sn->k),
+				      sn->pa[1] + (dy * i / sn->k) };
+
+		if (!midpoint(rt, cn, p, u, sn->joint + (2 * i) - 2)) {
+			memcpy(sn->near, p, sizeof p);
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Routes the connection cn of sn from sn->pa to sn->pb in sections,
+// each within the window, on a grid laid through pa: along the straight
+// line between them or, if that finds no way (a cutout, the edge or a
+// field of parts lies across the line), along the way round (way_round).
+// Returns 0 if there is no way.
+static int run_sections(struct router *rt, const struct conn *cn,
+			struct sections *sn)
+{
+	int ok = straight_way(rt, cn, sn);
+
 	for (int i = 0; ok && i < sn->k; i++) {
 		ok = add_section(rt, cn, sn, i);
 	}
+	if (!ok && sn->k > 1) {
+		free(sn->joint);
+		sn->all.n = 0;
+		ok = way_round(rt, cn, sn);
+		for (int i = 0; ok && i < sn->k; i++) {
+			ok = add_section(rt, cn, sn, i);
+		}
+	}
+	free(sn->joint);
+	sn->joint = NULL;
 	return ok;
 }
 
+// Joins pad a to pad b by the connection cn: from the center of a to
+// the center of b (of a long pad, from any point of the line between its
+// ends, the nearest the other pad first), in sections (run_sections),
+// each within the window; or, with at, from the point at on copper of
+// the net, left any way, to a, on a grid laid through at, the
+// connection named by a and b all the same.  Returns 0 if there is no
+// way, and stuck says where.
 static int connect(struct router *rt, const struct conn *cn,
 		   const struct pcb_end *a, const struct pcb_end *b,
 		   const double *at)
@@ -3210,6 +3371,7 @@ static int pass(const struct pcb_run *r)
 	rt->all = r->ctx;
 	rt->lib = r->lib;
 	rt->scope = r->group;
+	rt->cell = CELL;
 	pcb_read(&rt->b, r->file, r->lib, r->in, rt->scope);
 	rt->padnet = (int **)pcb_alloc((rt->b.npart + 1) * sizeof *rt->padnet);
 	ours = block_copper(rt);
