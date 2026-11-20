@@ -1160,6 +1160,39 @@ static int set_clear(struct placer *pl, struct mover m)
 	return m.b >= 0 ? block_clear(pl, (size_t)m.b) : clear(pl, m.k);
 }
 
+// Whether part k keeps the edge rule, its courtyard that far inside the
+// outline and off the cutouts, where the outline is known (on the
+// board), unless the rule excepts it.
+static int keeps_edge(const struct placer *pl, size_t k)
+{
+	double c[4];
+
+	if (pl->scope && !pl->b.onboard) {
+		return 1;
+	}
+	for (size_t i = 0; i < pl->b.nexcept; i++) {
+		if (!strcmp(pl->b.edge_except[i], pl->b.part[k].name) ||
+		    of_group(pl->b.part[k].name, pl->b.edge_except[i])) {
+			return 1;
+		}
+	}
+	pcb_court(&pl->b.part[k], c);
+	return pcb_edge_dist(&pl->b, 1, c, 0, NULL) >= pl->b.edge - TOUCH;
+}
+
+// Whether what m moves stands clear, a spot of a near statement: its
+// courtyards inside the board by the edge rule too.
+static int near_clear(struct placer *pl, struct mover m)
+{
+	for (size_t i = 0; i < pl->b.npart; i++) {
+		if ((m.b >= 0 ? pl->block_of[i] == m.b : i == m.k) &&
+		    !keeps_edge(pl, i)) {
+			return 0;
+		}
+	}
+	return set_clear(pl, m);
+}
+
 // Moves part k, or block b, of m by (dx, dy).
 static void set_move(struct placer *pl, struct mover m, double dx, double dy)
 {
@@ -1244,7 +1277,7 @@ static int near_along(struct placer *pl, struct mover m, const double t[4],
 			nt->sd = sd;
 			near_spot(t, nt, xy);
 			set_move(pl, m, xy[0] - c[0], xy[1] - c[1]);
-			if (set_clear(pl, m)) {
+			if (near_clear(pl, m)) {
 				return 1;
 			}
 			set_move(pl, m, c[0] - xy[0], c[1] - xy[1]);
