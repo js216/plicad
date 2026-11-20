@@ -3729,13 +3729,16 @@ static void unit_box(const struct reader *rd, size_t u, double b[4])
 	}
 }
 
-// Moves the unit of part k, placed of a part the way d, so the box of
-// its bodies stands centered on the part across the way; and ties its
-// parts to the part for the drawing, which keeps them together.
+// Ties the parts of the unit of part k, placed of a part, to that part
+// for the drawing, which keeps them together; and, if k shares no net
+// with the part, so that no pin of the one is lined up with a pin of
+// the other, moves the unit so the box of its bodies stands centered
+// on the part across the way.
 static void center_on(struct reader *rd, size_t k)
 {
 	const struct place *pl = &rd->places[k];
 	int a = pl->dir % 2 ? 0 : 1; // The axis across: x for up or down.
+	size_t pr[2] = { 0, 0 };
 	double b[4];
 	double o[4];
 	int sh = 0;
@@ -3745,8 +3748,11 @@ static void center_on(struct reader *rd, size_t k)
 	if (b[2] < b[0]) {
 		return;
 	}
-	sh = (int)lround(((o[a] + o[a + 2]) - (b[a] + b[a + 2])) / 2);
-	shift_unit(rd, unit_of(rd, k), a ? 0 : sh, a ? sh : 0);
+	if (!of_pins(rd, k, (long)pl->part, pr)) {
+		sh = (int)lround(((o[a] + o[a + 2]) - (b[a] + b[a + 2])) /
+				 2);
+		shift_unit(rd, unit_of(rd, k), a ? 0 : sh, a ? sh : 0);
+	}
 	for (size_t i = 0; i < rd->s->npart; i++) {
 		if (in_units(rd, i) && unit_of(rd, i) == unit_of(rd, k)) {
 			rd->s->part[i].tie = (long)pl->part;
@@ -3794,14 +3800,16 @@ static int seed_place(struct reader *rd, size_t k, int at[2])
 
 // Places the block that part k started, laid out already, against the
 // blocks placed before it, whole: its first part where its statement
-// says (next to the part or the group it is placed of; against
+// says (next to the part or the group it is placed of, by the pins of
+// a net it shares with the part lined up across the way; against
 // nothing, ROOT_GAP right of all that stands), a block placed of a part
-// of another group centered on that part across the way; then the block
-// moves on the way said, a unit at a time, to the first place where it
-// is clear of all that stands, by the room of units from the block it
-// was placed of.  Nothing that stands is moved.  A block that finds no
-// such place within FAR is a fault that names the part in its way at
-// the last place tried, and stays where it began.
+// of another group that shares no net with it centered on that part
+// across the way; then the block moves on the way said, a unit at a
+// time, to the first place where it is clear of all that stands, by
+// the room of units from the block it was placed of.  Nothing that
+// stands is moved.  A block that finds no such place within FAR is a
+// fault that names the part in its way at the last place tried, and
+// stays where it began.
 static void place_block(struct reader *rd, size_t k)
 {
 	const struct place *pl = &rd->places[k];
