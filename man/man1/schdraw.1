@@ -34,6 +34,10 @@ box of its group's bodies (of all the page's, for a note outside any
 group), stepped out along the diagonal until clear of everything drawn
 (wires, dots, symbols, all text, flags, the frame and title block and
 the other notes' boxes); the notes of one group stand side by side.
+The notes of a group whose parts all stand in the row at the bottom
+have one place: above its parts at their left end, off the upper left
+corner of the first, or as far right of that as is clear; the row
+leaves room for it at its own left end.
 A note that finds no room is left out, with a warning:
 FILE:LINE: warning: no room for the note box of GROUP.
 The records of each part are bracketed by its name (the path of its
@@ -118,6 +122,8 @@ block.
 The row of the parts placed at the bottom takes no part in this: it
 moves whole, with its flags and wires, to the left end of the foot of
 the sheet template, in the middle of its height.
+If a group with a note stands in it, it starts a note box and a unit
+of the grid in from that end.
 .PP
 The pins of a part with a pin table, and of a shape with a numbers
 record, have their numbers by their leads, inside the end; the pins of

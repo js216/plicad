@@ -2236,7 +2236,9 @@ struct note_row {
 };
 
 // A corner of the box of a group, k, and the steps out along its
-// diagonal.
+// diagonal; or ABOVE, half a unit over the top of the box, from as far
+// left of its left end, and the steps to the right from there.
+enum { ABOVE = 4 };
 struct corner {
 	int k, step;
 };
@@ -2255,6 +2257,12 @@ static int row_at(struct draw *dr, const struct note_row *nr, struct corner co)
 	double y = up ? nr->e[3] + d : nr->e[1] - d - side;
 	int ok = 1;
 
+	if (k == ABOVE) {
+		x = nr->e[0] - side - (GRID / 2) + d;
+		y = nr->e[3] + (GRID / 2);
+		right = 1;
+	}
+
 	dr->nnote_box = nr->first;
 	for (size_t m = 0; ok && m < nr->n; m++) {
 		double bx = x + ((right ? 1 : -1) * (double)m * (side + 2));
@@ -2272,12 +2280,16 @@ static int row_at(struct draw *dr, const struct note_row *nr, struct corner co)
 
 // Places the row of note boxes: each corner in turn, a step further out
 // each round: the upper left, the upper right, the lower left, the
-// lower right, the row going out from the box.  Returns 0 if there is
-// no room.
+// lower right, the row going out from the box.  Of a group whose parts
+// all stand in the row at the foot, the one place is above its parts
+// at their left end: off the upper left corner, a step further right
+// each round, so the badges of such groups stand alike.
+// Returns 0 if there is no room.
 static int place_row(struct draw *dr, const struct note_row *nr)
 {
 	for (int step = 0; step < NOTE_STEPS; step++) {
-		for (int k = 0; k < 4; k++) {
+		for (int k = nr->foot ? ABOVE : 0; k < (nr->foot ? ABOVE + 1 : 4);
+		     k++) {
 			if (row_at(dr, nr, (struct corner){ k, step })) {
 				return 1;
 			}
@@ -3629,11 +3641,20 @@ static void find_row(struct draw *dr)
 // How far the row at the bottom moves on axis a, from where it stands,
 // from first to last: its left end to the left of the foot of the
 // sheet, its middle to the middle of the foot's height; in grid units.
+// If a group with a note stands in the row, the row leaves room at its
+// left end for the badge off the upper left corner of its first part.
 static int foot_shift(const struct draw *dr, size_t a, double first,
 		      double last)
 {
 	double unit = GRID * dr->sc;
 	double mid = (dr->foot[1] + dr->foot[3]) / 2;
+
+	for (size_t i = 0; !a && i < dr->sch.nnote; i++) {
+		if (all_in_row(dr, dr->sch.note[i].group)) {
+			first -= (NOTE_BOX / unit) + 1;
+			break;
+		}
+	}
 
 	if (a) {
 		return (int)round(((mid - dr->oy) / unit) -
