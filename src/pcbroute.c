@@ -77,8 +77,8 @@
 // makes it fit, so a jog, a cutout or a field of parts between the
 // ends is gone round as a whole; if that finds no way, points of the
 // straight line between the ends, each slid sideways off copper if
-// need be.  The nets are routed with the fewest and nearest pads first; a net that
-// finds no way is put first and all that was made anew is made again.
+// need be.  The nets are routed once, the fewest and nearest pads
+// first; a net that finds no way is a fault, and the rest are routed.
 // With -v each connection and via is told on stderr.
 //
 // A run routes every group of a block statement alone, the deepest
@@ -120,7 +120,6 @@ enum {
 	VIA_WAYS = 16, // The ways a via is looked for from its pad,
 	VIA_HALF = VIA_WAYS / 2, // of a half turn.
 	WHY_LEN = 1024, // Room for why a via is in a keep-out.
-	TRIES = 20, // The most times the nets are routed in a new order.
 	PATH_START = 16, // The first room for the corners of a section.
 	LAYS = 5, // The ways the window of the way round is laid,
 	WINDOWS = LAYS + 2, // and all its windows, the two wider too.
@@ -4121,10 +4120,7 @@ static void net_order(const struct router *rt, int *order)
 	}
 }
 
-// Routes the nets in order; a net that finds no way is put first and
-// all that was made anew is made again, TRIES times at most.
-// Takes what was made anew off the board, to be made again in a new
-// order.
+// Takes what was made anew off the board, to be made again.
 static void rip_made(struct router *rt)
 {
 	for (size_t l = 0; l < rt->b.nlink; l++) {
@@ -4136,75 +4132,44 @@ static void rip_made(struct router *rt)
 	}
 }
 
-// Routes the signal nets routed here in order; returns the first that
-// finds no way, and whom from in *who, or -1.
-static int route_order(struct router *rt, const int *order, const char **who)
+// Routes the signal nets routed here in order, each once; a net that
+// finds no way is a fault, naming its pads, where it got stuck and
+// each pass statement of the net, and the nets after it are routed
+// all the same.
+static void route_all(struct router *rt, const int *order)
 {
 	for (size_t o = 0; o < rt->b.nnet; o++) {
 		int k = order[o];
+		const char *who = "";
+		char cells[STUCK_LEN] = "";
 
 		if (rt->b.net[k].plane >= 0 || net_waits(rt, (size_t)k) ||
-		    !net_in_scope(rt, (size_t)k)) {
+		    !net_in_scope(rt, (size_t)k) || route_net(rt, k, &who)) {
 			continue;
 		}
-		if (!route_net(rt, k, who)) {
-			return k;
+		if (rt->stuck_cell > 0) {
+			(void)snprintf(cells, sizeof cells,
+				       "; its way was looked for in cells of "
+				       "%.2f mm, and a gap with less room to "
+				       "spare is found only by chance",
+				       rt->stuck_cell);
 		}
-	}
-	return -1;
-}
+		// The net of the connection stuck: the first net of a
+		// pair, routed for its second, is not failed.
+		k = rt->stuck_net;
+		pcb_error(&rt->b, 0, "net %s: no way from %s%s",
+			  rt->b.net[k].name, who, cells);
+		for (size_t i = 0; i < rt->b.nclosed; i++) {
+			const struct pcb_closed *c = &rt->b.closed[i];
 
-static void route_all(struct router *rt, int *order)
-{
-	for (int tries = 0; tries < TRIES; tries++) {
-		const char *who = "";
-		int failed = -1;
-
-		if (tries) {
-			rip_made(rt);
-		}
-		failed = route_order(rt, order, &who);
-		if (failed < 0) {
-			break;
-		}
-		if (tries == TRIES - 1) {
-			// The net of the connection stuck: the first net
-			// of a pair, routed for its second, is not failed.
-			int lost = rt->stuck_net;
-			char cells[STUCK_LEN] = "";
-
-			if (rt->stuck_cell > 0) {
-				(void)snprintf(
-					cells, sizeof cells,
-					"; its way was looked for in cells of "
-					"%.2f mm, and a gap with less room to "
-					"spare is found only by chance",
-					rt->stuck_cell);
-			}
-			pcb_error(&rt->b, 0, "net %s: no way from %s%s",
-				  rt->b.net[lost].name, who, cells);
-			for (size_t i = 0; i < rt->b.nclosed; i++) {
-				const struct pcb_closed *c = &rt->b.closed[i];
-
-				if (c->net == lost) {
-					pcb_error(&rt->b, c->line,
-						  "%s: the net finds no way "
-						  "with it",
-						  c->by);
-				}
-			}
-			break;
-		}
-		for (size_t o = 0; o < rt->b.nnet; o++) {
-			if (order[o] == failed) {
-				memmove(order + 1, order, o * sizeof *order);
-				order[0] = failed;
-				break;
+			if (c->net == k) {
+				pcb_error(&rt->b, c->line,
+					  "%s: the net finds no way with it",
+					  c->by);
 			}
 		}
 	}
 }
-
 // Joins each decoupling capacitor that stands at its supply pin, of a
 // plane's net (decap_at_pin), to the pin: its pad to the pin's pad by a
 // track of their own, as wide as the capacitor's neck, routed as any

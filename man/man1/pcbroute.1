@@ -187,7 +187,10 @@ A net two of whose tracks in the lock run side by side, the one doubling
 the other (as
 .IR pcbcheck (1)
 notes them), is made anew whole.
-A net that finds no way is put first and all are routed again.
+The nets are routed once, in one order (the fewest and nearest pads
+first), and nothing laid is moved for a later net: a net that finds no
+way is a fault at once, the nets after it are routed all the same, and
+the source is what changes (pcb-howto(7), FAULTS).
 The second net of a
 .B pair
 statement
