@@ -661,6 +661,8 @@ enum { ROOT, FROM, BESIDE, OF, BETWEEN, BOTTOM }; // How a part is placed.
 
 struct place {
 	int kind, dir, line;
+	char *by; // The pin of the part said to join by, or NULL,
+	size_t bypin; // and its index.
 	char *ref[2], *scope;
 	size_t pid[2], part; // The pins or the part it is placed against.
 	char *group; // Or the group, as its path and a dot ("ch1.").
@@ -1565,17 +1567,22 @@ static const char *facing_name(int dir)
 	}
 }
 
-// The pin of part q that faces back along dir: for two pins, the first,
-// with the part turned to suit.
-static size_t entry_pin(struct reader *rd, struct sch_part *q, int dir)
+// The pin of part q that faces back along dir: the pin its placement pl
+// says to join by, or of two pins the first, with the part turned to
+// suit; of more, the one that faces so as the part stands.
+static size_t entry_pin(struct reader *rd, struct sch_part *q, int dir,
+			const struct place *pl)
 {
 	const struct sch_shape *sh = q->dev->shape;
 	int back = (dir + 2) % 4;
 	int ed = 0;
 
-	if (sh->npin == 2) {
-		q->rot = (back - sh->pin[0].dir + 4) % 4;
-		return 0;
+	if (sh->npin == 2 || pl->by) {
+		size_t e = pl->by ? pl->bypin : 0;
+
+		for (q->rot = 0; sch_pin_at(q, e).dir != back; q->rot++) {
+		}
+		return e;
 	}
 	q->x = q->y = 0;
 	for (size_t p = 0; p < sh->npin; p++) {
@@ -1873,7 +1880,7 @@ static int place_from(struct reader *rd, size_t k)
 	int dir = pl->dir;
 	int start = 0;
 	int past = 0;
-	size_t entry = entry_pin(rd, q, dir);
+	size_t entry = entry_pin(rd, q, dir, pl);
 
 	if (entry == (size_t)-1) {
 		return 0;
@@ -2469,8 +2476,9 @@ static int place_between(struct reader *rd, size_t k)
 			break;
 		}
 	}
-	// Pin 1 joins the first pin; the part is turned to have it nearer.
-	if (first) {
+	// Pin 1, or the pin said by, joins the first pin; the part is
+	// turned to have it nearer.
+	if (first != (pl->by && pl->bypin == 1)) {
 		q->rot = (q->rot + 2) % 4;
 	}
 	return 1;
@@ -3260,7 +3268,7 @@ static void place_all(struct reader *rd)
 
 // Reads a part statement: KIND NAME [VALUE] [rating R] [mpn M]
 // [side WAY] [flip] [WAY from PIN | beside PART [WAY] | WAY of PART |
-// between PIN and PIN WAY | bottom].
+// between PIN and PIN WAY | bottom] [by PIN].
 // Whether a value is as sch(5) has it for the kind: a resistor's, a
 // capacitor's or an inductor's a number with its capital unit letter
 // right after it (100R, 10.0K, 120P, 1.5U); any other kind's anything.
@@ -3302,6 +3310,7 @@ static void free_draft(struct sch_part *q, struct place *pl)
 	free(q->rating);
 	free(q->mpn);
 	free(pl->scope);
+	free(pl->by);
 	free(pl->ref[0]);
 	free(pl->ref[1]);
 }
@@ -3311,6 +3320,7 @@ static int lacks_word(char **w, int n, int i)
 {
 	return i + 1 >= n &&
 	       (dir_word(w[i]) >= 0 || !strcmp(w[i], "rating") ||
+		!strcmp(w[i], "by") ||
 		!strcmp(w[i], "mpn") || !strcmp(w[i], "side") ||
 		!strcmp(w[i], "beside") || !strcmp(w[i], "between"));
 }
@@ -3399,6 +3409,9 @@ static int read_part_words(struct reader *rd, char **w, int n,
 		} else if (!strcmp(w[i], "mpn")) {
 			free(q->mpn);
 			q->mpn = sch_strdup(w[++i]);
+		} else if (!strcmp(w[i], "by")) {
+			free(pl->by);
+			pl->by = sch_strdup(w[++i]);
 		} else if (!strcmp(w[i], "side")) {
 			q->side = side_of(w[++i]);
 			if (q->side < 0) {
@@ -3448,6 +3461,28 @@ part_device(struct reader *rd, const struct sch_shape *sh, const char *value)
 	return dev;
 }
 
+// Looks up the pin a part statement says to join by, by PIN, a pin of
+// the part q itself by its name or number, into pl; returns 0 on a
+// fault.
+static int by_pin(struct reader *rd, const struct sch_part *q, struct place *pl)
+{
+	const struct sch_shape *sh = q->dev->shape;
+
+	if (pl->kind != FROM && pl->kind != BETWEEN) {
+		fault(rd->faults, "%s: by PIN goes with from or between",
+		      rd->where);
+		return 0;
+	}
+	for (pl->bypin = 0; pl->bypin < sh->npin; pl->bypin++) {
+		if (!strcmp(sh->pin[pl->bypin].name, pl->by) ||
+		    !strcmp(q->dev->pnum[pl->bypin], pl->by)) {
+			return 1;
+		}
+	}
+	fault(rd->faults, "%s: %s has no pin %s", rd->where, q->name, pl->by);
+	return 0;
+}
+
 static void read_part(struct reader *rd, struct sch_shape *sh, char **w, int n)
 {
 	struct sch_part q;
@@ -3494,6 +3529,10 @@ static void read_part(struct reader *rd, struct sch_shape *sh, char **w, int n)
 	if (q.flip && sh->flip[0] < 0) {
 		q.mirror = 1; // A shape without a flip pair is mirrored.
 		q.flip = 0;
+	}
+	if (pl.by && !by_pin(rd, &q, &pl)) {
+		free_draft(&q, &pl);
+		return;
 	}
 	add_part(rd, &q, &pl);
 }
@@ -3842,7 +3881,7 @@ static void resolve_anchor(struct reader *rd, size_t k)
 		return;
 	}
 	if (pl->kind == FROM) {
-		size_t e = entry_pin(rd, &rd->s->part[k], pl->dir);
+		size_t e = entry_pin(rd, &rd->s->part[k], pl->dir, pl);
 
 		pl->pid[0] = (size_t)a;
 		if (e == (size_t)-1) {
@@ -3878,8 +3917,11 @@ static void resolve_anchor(struct reader *rd, size_t k)
 			rd->dead[k] = 1;
 			return;
 		}
-		join_pins(rd, rd->base[k], pl->pid[0]);
-		join_pins(rd, rd->base[k] + 1, pl->pid[1]);
+		// Its first pin joins the first, or the one said by.
+		join_pins(rd, rd->base[k] + (pl->by ? pl->bypin : 0),
+			  pl->pid[0]);
+		join_pins(rd, rd->base[k] + (pl->by ? 1 - pl->bypin : 1),
+			  pl->pid[1]);
 		rd->pins[rd->base[k]].led = rd->pins[rd->base[k] + 1].led = 1;
 	}
 }
@@ -4248,6 +4290,7 @@ static void forget(struct reader *rd)
 	for (size_t k = 0; k < rd->s->npart; k++) {
 		free(rd->places[k].ref[0]);
 		free(rd->places[k].ref[1]);
+		free(rd->places[k].by);
 		free(rd->places[k].scope);
 		free(rd->places[k].group);
 	}
@@ -4298,7 +4341,8 @@ static const char *value_word(char **w, int n)
 {
 	for (int i = 2; i < n; i++) {
 		if (!strcmp(w[i], "rating") || !strcmp(w[i], "mpn") ||
-		    !strcmp(w[i], "side") || !strcmp(w[i], "beside")) {
+		    !strcmp(w[i], "side") || !strcmp(w[i], "beside") ||
+		    !strcmp(w[i], "by")) {
 			i++;
 		} else if (!strcmp(w[i], "between")) {
 			i += 4;

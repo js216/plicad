@@ -43,10 +43,11 @@ PLACE is one of
 .PP
 .RS
 .nf
-WAY from PIN            joined to the pin
+WAY from PIN [by PIN]   joined to the pin
 WAY of PART             next to the part, not joined
 beside PART [WAY]       in parallel with the part
-between PIN and PIN WAY joined to both pins, out the way past them
+between PIN and PIN WAY [by PIN]
+                        joined to both pins, out the way past them
 bottom                  in the row at the bottom of the sheet
 .fi
 .RE
@@ -143,7 +144,15 @@ A pin is PART.PIN, as amp.out or rf.2, by name or by number.
 .I WAY
 .B from
 .I PIN
-places the part against the pin, its own pin facing back.
+places the part against the pin, its own pin facing back: of a part of
+two pins its first, turned to suit; of any other the pin that faces
+back as its shape stands.
+.B by
+PIN after it names the pin of the new part that joins instead, by its
+name or number alone, and the part is turned so that this pin faces
+back: diode d 1N4148 down from u.out by 2 hangs the diode by its pin 2,
+its pin 1 below, so a polarized part stands either way without a
+mirrored twin of its symbol.
 If WAY is the way the pin points, the part continues the line, past
 the branches hung from the pin, with room for the junctions of the
 net; if WAY is across, the part hangs from the pin's lead as a branch,
@@ -189,7 +198,9 @@ Such a part is joined by its flags alone.
 .B between
 places a part of two pins along the line of the two pins, out the way
 said past everything that stands across that span; its pin 1 joins the
-first pin.
+first pin, or the pin said with
+.B by
+PIN.
 Each part takes the first place out along its way where it, its label
 and its ground flags are clear of what is placed; labels go on the
 first clear side.
