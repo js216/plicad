@@ -80,6 +80,9 @@ struct sch_part {
 	struct sch_device *dev;
 	int x, y, rot, mirror, flip, side, line, novalue, placed;
 	int bottom; // Whether it stands in the row at the bottom of the sheet.
+	// A part of the unit its unit was placed of, which the drawing
+	// keeps it with; -1 for none.
+	long tie;
 	char *text; // The text of a flag: the name of its net.
 	// Of each pin, whether an nc statement leaves it unconnected on
 	// purpose; NULL for none.

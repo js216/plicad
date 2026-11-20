@@ -3357,6 +3357,60 @@ static void place_flags(struct span *sp, size_t n, struct blocks *bl)
 	}
 }
 
+// Makes one block of the blocks from that of each part tied to another
+// (a unit placed of a part) to that of the other, and all between, so
+// the spread keeps the two at the room they were placed at.
+static void tie_blocks(const struct draw *dr, struct span *sp, size_t n,
+		       struct blocks *bl)
+{
+	int *of = sch_alloc((dr->sch.npart + 1) * sizeof *of);
+	int *to = sch_alloc((bl->n + 1) * sizeof *to);
+	size_t m = 0;
+
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		of[i] = -1;
+	}
+	for (size_t k = 0; k < n; k++) {
+		if (!sp[k].wire) {
+			of[sp[k].i] = sp[k].block;
+		}
+	}
+	for (size_t b = 0; b < bl->n; b++) {
+		to[b] = (int)b;
+	}
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		long t = dr->sch.part[i].tie;
+		int lo = 0;
+		int hi = 0;
+
+		if (t < 0 || of[i] < 0 || of[t] < 0) {
+			continue;
+		}
+		lo = of[i] < of[t] ? of[i] : of[t];
+		hi = of[i] < of[t] ? of[t] : of[i];
+		for (int b = lo + 1; b <= hi; b++) {
+			to[b] = to[lo];
+		}
+	}
+	// The blocks that stand, in order, each from its first to its last.
+	for (size_t b = 0; b < bl->n; b++) {
+		if (to[b] == (int)b) {
+			bl->lo[m] = bl->lo[b];
+			bl->end[m] = bl->end[b];
+			to[b] = (int)m++;
+		} else {
+			to[b] = to[to[b]];
+			bl->end[to[b]] = fmax(bl->end[to[b]], bl->end[b]);
+		}
+	}
+	bl->n = m;
+	for (size_t k = 0; k < n; k++) {
+		sp[k].block = to[sp[k].block];
+	}
+	free(of);
+	free(to);
+}
+
 // Moves the blocks of the spans so that the gaps between them are gap.
 static void move_blocks(struct draw *dr, size_t a, const struct span *sp,
 			size_t n, const struct blocks *bl, double gap)
@@ -3406,6 +3460,7 @@ static void spread(struct draw *dr, size_t a)
 	make_blocks(sp, n, &bl);
 	if (bl.n) {
 		place_flags(sp, n, &bl);
+		tie_blocks(dr, sp, n, &bl);
 	}
 	for (size_t m = 0; m < bl.n; m++) {
 		sum += bl.end[m] - bl.lo[m];
@@ -3537,6 +3592,14 @@ static void drop_unplaced(struct draw *dr)
 		}
 	}
 	dr->sch.npart = n;
+	for (size_t i = 0; i < n; i++) {
+		long t = dr->sch.part[i].tie;
+
+		dr->sch.part[i].tie = t >= 0 ? (long)to[t] : -1;
+		if (dr->sch.part[i].tie == (long)(size_t)-1) {
+			dr->sch.part[i].tie = -1;
+		}
+	}
 	for (size_t k = 0; k < dr->sch.nnet; k++) {
 		struct sch_net *t = &dr->sch.net[k];
 

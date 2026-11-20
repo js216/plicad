@@ -690,6 +690,7 @@ static const int way_dy[4] = { 0, 1, 0, -1 };
 #define FLAG_OUT 0.4 // and how far it stands out from the pin.
 #define LABEL_GAP_X 0.3 // From a body to its label beside it,
 #define LABEL_GAP_Y 0.4 // and above or below it.
+#define EXIT_ROOM 0.5 // Round the first step out of a pin, in grid units.
 #define CLEAR_PAD 0.5 // How far apart bodies keep,
 #define UNIT_ROOM 3.0 // and those of two units more, in grid units.
 #define SCALE_MIN 0.1 // The least scale of a page, past it,
@@ -981,6 +982,7 @@ static size_t add_part(struct reader *rd, const struct sch_part *q,
 
 	rd->s->part = grow(rd->s->part, k, sizeof *rd->s->part);
 	rd->s->part[rd->s->npart++] = *q;
+	rd->s->part[k].tie = -1;
 	rd->base = grow(rd->base, k, sizeof *rd->base);
 	rd->placed = grow(rd->placed, k, sizeof *rd->placed);
 	rd->dead = grow(rd->dead, k, sizeof *rd->dead);
@@ -2132,6 +2134,43 @@ static void shared_pins(struct reader *rd, size_t k, size_t o,
 	}
 }
 
+// Whether part k, placed the way dir of part o, keeps its body, its
+// flags and their text off the first step out of each pin of o that
+// points its way, and half a unit round it, where o's wire turns.
+static int exits_clear(struct reader *rd, size_t k, size_t o, int dir)
+{
+	const struct sch_part *a = &rd->s->part[o];
+	const struct sch_part *q = &rd->s->part[k];
+
+	for (size_t p = 0; p < a->dev->shape->npin; p++) {
+		struct sch_at at = sch_pin_at(a, p);
+		double ex = at.x + way_dx[dir];
+		double ey = at.y + way_dy[dir];
+		double e[4] = { fmin(at.x, ex) - EXIT_ROOM,
+				fmin(at.y, ey) - EXIT_ROOM,
+				fmax(at.x, ex) + EXIT_ROOM,
+				fmax(at.y, ey) + EXIT_ROOM };
+		double b[4];
+
+		if (at.dir != dir) {
+			continue;
+		}
+		padded_box(q, CLEAR_PAD, b);
+		if (overlap(e, b)) {
+			return 0;
+		}
+		for (size_t r = 0; r < q->dev->shape->npin; r++) {
+			long f = rd->pins[rd->base[k] + r].flagpart;
+
+			if (f >= 0 && label_box(rd->s, &rd->s->part[f], b) &&
+			    overlap(e, b)) {
+				return 0;
+			}
+		}
+	}
+	return 1;
+}
+
 static int place_of(struct reader *rd, size_t k)
 {
 	struct sch_part *q = &rd->s->part[k];
@@ -2164,7 +2203,8 @@ static int place_of(struct reader *rd, size_t k)
 		}
 		// Past the box, by how far the group reaches beyond its part.
 		place_past(q, &op, b, off);
-		if (clear_unit(rd, k) && branches_fit(rd, k)) {
+		if (clear_unit(rd, k) && branches_fit(rd, k) &&
+		    (pl->group || exits_clear(rd, k, pl->part, pl->dir))) {
 			return 1;
 		}
 	}
@@ -2975,7 +3015,51 @@ static void mark_set(const struct reader *rd, size_t k, unsigned char *set)
 // was placed of its neighbor until they keep the room of units from it
 // and stand clear of all others, at most FAR; if they find none they stay.  Returns
 // whether they moved.
-static int stand_apart(struct reader *rd, size_t k, unsigned char *set)
+// The box of the bodies of the parts of unit u, into b.
+static void unit_box(const struct reader *rd, size_t u, double b[4])
+{
+	b[0] = b[1] = EMPTY_BOX;
+	b[2] = b[3] = -EMPTY_BOX;
+	for (size_t i = 0; i < rd->s->npart; i++) {
+		double c[4];
+
+		if (!in_units(rd, i) || rd->s->part[i].dev->shape->flag ||
+		    unit_of(rd, i) != u) {
+			continue;
+		}
+		sch_box(&rd->s->part[i], c);
+		grow_box(b, c);
+	}
+}
+
+// Moves the units of set, the unit of part k first, placed of a part
+// the way d, so the box of the bodies of k's unit stands centered on
+// the part across the way; and ties the parts of k's unit to the part
+// for the drawing, which keeps them together.
+static void center_on(struct reader *rd, size_t k, const unsigned char *set)
+{
+	const struct place *pl = &rd->places[k];
+	int a = pl->dir % 2 ? 0 : 1; // The axis across: x for up or down.
+	double b[4];
+	double o[4];
+	int sh = 0;
+
+	unit_box(rd, unit_of(rd, k), b);
+	sch_box(&rd->s->part[pl->part], o);
+	if (b[2] < b[0]) {
+		return;
+	}
+	sh = (int)lround(((o[a] + o[a + 2]) - (b[a] + b[a + 2])) / 2);
+	shift_set(rd, set, a ? 0 : sh, a ? sh : 0);
+	for (size_t i = 0; i < rd->s->npart; i++) {
+		if (in_units(rd, i) && unit_of(rd, i) == unit_of(rd, k)) {
+			rd->s->part[i].tie = (long)pl->part;
+		}
+	}
+}
+
+static int stand_apart(struct reader *rd, size_t k, unsigned char *set,
+		       int first)
 {
 	int d = rd->places[k].dir;
 	int steps = 0;
@@ -2984,6 +3068,9 @@ static int stand_apart(struct reader *rd, size_t k, unsigned char *set)
 	mark_set(rd, k, set);
 	if (set[t]) {
 		return 0;
+	}
+	if (first && !rd->places[k].group) {
+		center_on(rd, k, set);
 	}
 	while (!set_clear(rd, set, t)) {
 		if (steps == FAR) {
@@ -3009,7 +3096,7 @@ static void units_apart(struct reader *rd)
 		moved = 0;
 		for (size_t k = 0; k < rd->s->npart; k++) {
 			if (placed_apart(rd, k)) {
-				moved |= stand_apart(rd, k, set);
+				moved |= stand_apart(rd, k, set, !pass);
 			}
 		}
 	}

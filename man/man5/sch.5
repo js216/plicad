@@ -155,13 +155,17 @@ places a part next to another without joining them, at the first place
 out the way said where it, its flags and their text are clear; if the
 two share a net, the first pin of the part on one stands in line with
 the other's across the way, so the wire between them runs straight.
+It keeps off the first step out of each pin of the other that points
+its way, where that pin's wire turns.
 A part placed of a group, or of a part of another group, starts a
 block of its own: its group, the parts placed from, beside or between
 its pins and their flags.
 Once all is placed, each such block, and the blocks placed of it,
 moves on out the way said until it stands three units of the grid
 farther from the block it was placed of than bodies keep, and clear of
-the rest, so the blocks of the sheet stand visibly apart.
+the rest, so the blocks of the sheet stand visibly apart; a block
+placed of a part first stands with the box of its bodies centered on
+that part across the way, and the drawing keeps it at that room.
 .B bottom
 places the part in one row along the bottom of the sheet, in the order
 of the source from left to right, level with the title block and left
