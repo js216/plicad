@@ -14,7 +14,7 @@ One statement per line, words separated by blanks; # starts a comment.
 The first word says what the statement is.
 Within a page the statements may come in any order: names are looked
 up once all are read, and the parts are placed in the order their
-anchors allow.
+anchors allow (see Blocks).
 .PP
 .RS
 .nf
@@ -205,12 +205,11 @@ its way, where that pin's wire turns.
 A part placed of a group, or of a part of another group, starts a
 block of its own: its group, the parts placed from, beside or between
 its pins and their flags.
-Once all is placed, each such block, and the blocks placed of it,
-moves on out the way said until it stands three units of the grid
-farther from the block it was placed of than bodies keep, and clear of
-the rest, so the blocks of the sheet stand visibly apart; a block
-placed of a part first stands with the box of its bodies centered on
-that part across the way, and the drawing keeps it at that room.
+The block is laid out alone and then placed whole, three units of the
+grid farther from the block it was placed of than bodies keep, so the
+blocks of the sheet stand visibly apart; a block placed of a part
+stands with the box of its bodies centered on that part across the
+way, and the drawing keeps it at that room (see Blocks).
 A part placed of a part of a group round its own starts no block: its
 group is of that part's block, and it stands at the room bodies keep.
 A part joined by its flags alone (a capacitor between a supply and
@@ -302,6 +301,62 @@ resistor rbias 33.2R flat left of t
 wire rbias.2 to t.5
 .fi
 .RE
+.SS Blocks
+The parts of a page stand in blocks, and all is placed in this order,
+whatever the order of the statements, but where it is said to count.
+.PP
+A block is the parts of one group (those of the groups within it are
+blocks of their own), with every part placed from, beside or between
+pins of a part of the block, in whatever group its statement stands,
+every part placed of a part of a group round its own, and the flags of
+all their pins.
+So groups whose parts hang from one another's pins are one block.
+A part outside any group is a block with what is placed from, beside
+or between its pins.
+.PP
+First each block is laid out alone, complete, as if nothing else were
+on the page.
+Its first part is the first in the source that is placed of a part or
+a group outside the block; a block without one starts with its first
+part placed against nothing.
+Then, each time, of the parts whose anchor stands: a branch hung
+across a pin or a part beside another; if there is none, a part that
+continues the line of a pin; if none, a part placed of another, which
+keeps off the flags of the parts that stand; if none, a part placed
+against nothing, which stands right of all its block has; of several
+of a kind the first in the source.
+Last come the parts placed between pins and the rows of parts in
+parallel.
+So a part placed from, beside, between or of parts of its own block
+stands where its statement says against them, whatever the other
+blocks hold and wherever they stand.
+A second part of a block placed of something outside it is a fault
+that names the first: the block is placed once.
+.PP
+Then the blocks are placed against each other, each whole, one at a
+time: each time the first block in the source, by its first part,
+whose first part is placed of a part that stands, or of a group all
+of whose parts stand; if there is none, the first that is placed
+against nothing, which goes six units right of all that stands.
+The block is put with its first part where its statement says: two
+units out past the part, lined up or centered on it as said above, or
+past all of the group, as the part of the same name stands in that
+group.
+It then moves on the way said, a unit at a time, to the first place
+where it is clear of every block placed before it, and three units
+farther than bodies keep from the block it was placed of, if its
+first part is placed of a group or of a part of another group.
+No block placed before is moved.
+A block that finds no such place within eighty units is a fault that
+names the part in its way at the last place tried, and the block stays
+where its first part's statement put it.
+.PP
+So a change to a statement changes the layout of its own block, and
+may move that block and the blocks placed after it, each whole;
+nothing else changes in the placement.
+Last the row at the bottom is placed, and
+.IR schdraw (1)
+spreads the blocks that stand side by side over the sheet.
 .SS Wires and flags
 .B wire
 joins two pins without placing anything; the router finds the path,
