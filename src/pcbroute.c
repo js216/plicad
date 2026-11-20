@@ -10,7 +10,8 @@
 // to the copper of its net (a tee): a connection keeps its copper if the
 // statements about its net, its pads and its width are as the lock says
 // they were made from, and its copper is clear of the pads as they now
-// stand and keeps the edge rule, a tee only with the copper it ends on;
+// stand and keeps the edge rule, its via the via gap from the pads of
+// its net and the mask web, a tee only with the copper it ends on;
 // any other is made anew, among the copper kept, which nothing moves.  A
 // net whose tracks in the lock run side by side, doubled, is made anew.
 // So an edit makes anew only the connections it touches.  Routing is
@@ -71,7 +72,8 @@
 // layout round it), and the vias of its pads, with no outline.  The
 // copper of a block (block GROUP) is its section's, moved with its
 // parts, and kept as it is, but for a connection that breaks the edge
-// rule on the board (a group alone has no outline): that is made anew.
+// rule on the board (a group alone has no outline) or whose via has no
+// room among the parts round the block: that is made anew.
 // A copy (block GROUP as SRC) is not routed: its sections are SRC's,
 // renamed part for part and net for net (pcb_passes).
 
@@ -2692,6 +2694,25 @@ static int link_off_edge(struct router *rt, long l)
 	return 1;
 }
 
+// Whether the vias of connection l still have their room (via_room)
+// among the parts as they now stand: a part placed since, a pad of the
+// via's own net too, may stand by a via made before it.
+static int link_via_room(const struct router *rt, long l)
+{
+	const char *who = NULL;
+
+	for (size_t i = 0; i < rt->b.nvia; i++) {
+		const struct pcb_via *v = &rt->b.via[i];
+		struct disk_on d = { v->x, v->y, (v->dia / 2) - SAME, -1,
+				     v->net };
+
+		if (v->link == l && !via_room(rt, &d, &who)) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 // Whether connection l of net n may be kept: its pads where they stood
 // (now, as the lock tells them), its width what the statements give now,
 // and its copper clear of the pads as they stand.
@@ -2899,7 +2920,8 @@ static size_t block_copper(struct router *rt)
 // Which connections keep their copper, into kept: of a net made by the
 // same statements (not fresh), their pads where they were, their widths
 // as they were and their copper clear of the pads; the connections from
-// ours on, a block's, kept as its lock has them.
+// ours on, a block's, kept as its lock has them; none with a via that
+// has lost its room.
 static void keep_links(struct router *rt, const int *fresh, size_t ours)
 {
 	for (size_t l = 0; l < rt->b.nlink; l++) {
@@ -2912,13 +2934,15 @@ static void keep_links(struct router *rt, const int *fresh, size_t ours)
 		}
 		now = pcb_net_pads(&rt->b, (size_t)k, &np);
 		// A block's copper is kept as its lock has it, but for what
-		// breaks the edge rule, which a group alone does not know; a
+		// breaks the edge rule, which a group alone does not know,
+		// and a via with no room among the parts round its block; a
 		// net that waits keeps none.
 		rt->kept[l] =
 			!net_waits(rt, (size_t)k) &&
 			(l >= ours || (!fresh[k] && now &&
 				       keep_link(rt, (long)l, now, np))) &&
-			link_off_edge(rt, (long)l);
+			link_off_edge(rt, (long)l) &&
+			link_via_room(rt, (long)l);
 		for (size_t j = 0; now && j < np; j++) {
 			free(now[j]);
 		}

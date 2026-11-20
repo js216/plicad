@@ -112,7 +112,9 @@ else
 it keeps its width into a pad narrower than it.
 The copper is kept by connection: one keeps its copper if its net's
 statements, its pads and its width are as they were and its copper is
-clear of the pads as they stand now and keeps the edge rule, so an edit
+clear of the pads as they stand now and keeps the edge rule, and its
+via still stands the via gap from every pad of its net and the mask web
+from every opening (a part placed since may stand by it), so an edit
 makes anew only the connections it touches; a tee keeps its copper
 only with the copper it ends on.
 A net two of whose tracks in the lock run side by side, the one doubling
@@ -132,7 +134,8 @@ A run routes each group of a
 statement alone, the deepest first, each in its section of the lock,
 then the board, the blocks' copper taken from their sections, but for a
 connection that breaks the edge rule on the board (a group alone has no
-outline), which is made anew.
+outline) or whose via has no room among the parts round its block, which
+is made anew.
 A copy
 .RB ( block
 .I COPY
