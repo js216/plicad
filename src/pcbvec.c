@@ -371,14 +371,18 @@ static void holes(struct vec_out *v)
 int main(int argc, char **argv)
 {
 	static const char usage[] =
-		"usage: pcbvec [-L LIB]... -o DIR board.pcb < board.lock";
+		"usage: pcbvec [-g GROUP] [-L LIB]... -o DIR board.pcb "
+		"< board.lock";
 	struct pcb b;
 	struct vec_out v = { &b, NULL, NULL, 1, 0, NULL, NULL, 0, 0, NULL };
 	struct pcb_lib lib = { NULL, 0, NULL, 0, 0 };
+	const char *group = NULL;
 	int i = 1;
 
 	for (; i < argc && argv[i][0] == '-'; i++) {
-		if (!strcmp(argv[i], "-L") && i + 1 < argc) {
+		if (!strcmp(argv[i], "-g") && i + 1 < argc) {
+			group = argv[++i];
+		} else if (!strcmp(argv[i], "-L") && i + 1 < argc) {
 			pcb_add_lib(&lib, argv[++i]);
 		} else if (!strcmp(argv[i], "-o") && i + 1 < argc) {
 			v.dir = argv[++i];
@@ -390,7 +394,8 @@ int main(int argc, char **argv)
 		pcb_die("%s", usage);
 	}
 	memset(&b, 0, sizeof b);
-	pcb_read(&b, argv[i], &lib, stdin, NULL);
+	// A block alone: its section of the lock, as its round left it.
+	pcb_read(&b, argv[i], &lib, stdin, group);
 	pcb_plot(&b, &vec, &v);
 	holes(&v);
 	return b.failed;

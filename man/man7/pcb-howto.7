@@ -66,14 +66,19 @@ Where a part of the round round it needs that place, say it: the rot of
 the part, the place of a part by another (up of ... by PIN), via PIN
 WAY.
 .IP 5. 3
-When a block, or the board, checks clean (pcbcheck prints nothing and
-exits 0), render it from the directory of the board's vec files:
+When a block's round runs with no fault, render the block alone, from
+its section of the lock (the board's round, and its check, come at
+step 3):
 .RS
 .nf
-vecps -p GROUP edge.vec=.5,.5,.5,line top.vec=.8,.2,.2 \e
-	topsilk.vec drill.vec=.2,.2,.2 | ps2pdf - GROUP.pdf
+mkdir -p GROUP.vec && pcbvec -g GROUP -o GROUP.vec board.pcb < board.lock
+cd GROUP.vec && vecps -p GROUP edge.vec=.5,.5,.5,line \e
+	top.vec=.8,.2,.2 topsilk.vec drill.vec=.2,.2,.2 |
+	ps2pdf - ../GROUP.pdf
 .fi
 .RE
+or, after the board's round, the same from the board's vec files
+without -g.
 and read it against the block's notes junction by junction: the chain in signal
 order, every connection short and direct, no part far from what it
 connects to, no detours, vias straight out of their pads, no doubled
