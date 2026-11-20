@@ -24,6 +24,7 @@ swap NAME...
 flip NAME NAME
 flag ground|chassis|supply|port|global
 numbers
+names
 width W                 the weight of the lines after it (0.5)
 line X Y X Y ...        a line
 loop X Y X Y ...        a closed line
@@ -51,6 +52,23 @@ A flag names a net instead of being a part.
 .B numbers
 draws the number of each pin by its lead, as a part with a pin table
 has them, for a shape whose pin names are its numbers: a connector.
+.B names
+draws the name of each pin, as its pin record has it, inside the box of
+the body where the lead of the pin meets it, in the size of the pin
+numbers: an integrated circuit drawn as a box.
+The name of a pin that points left starts 2 points in from the left
+edge of the box, that of one that points right ends 2 points before the
+right edge, both flat, the middle of their height on the line of the
+lead; that of a pin that points up or down is turned to read upward,
+its end or its start as far in from the top or the bottom edge.
+So the box must be drawn where the box record has it, and wide enough
+for the names of two sides to keep the room of text (1.5 points) apart;
+pins 0.1 in apart leave room for their names.
+A name that comes too near another text is a fault of
+.IR schdraw (1),
+as of any text.
+The numbers of a pin table are drawn besides, so a part of such a shape
+shows both.
 .PP
 .nf
 # resistor.sym -- a resistor, IEEE 315 zigzag

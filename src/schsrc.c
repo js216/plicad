@@ -375,6 +375,8 @@ static void sym_record(struct sym_read *sr, char **w, int n)
 		s->flag = sch_strdup(w[1]);
 	} else if (strcmp(w[0], "numbers") == 0 && n == 1) {
 		s->numbers = 1;
+	} else if (strcmp(w[0], "names") == 0 && n == 1) {
+		s->names = 1;
 	} else if (strcmp(w[0], "width") == 0 && n == 2) {
 		sr->width = strtod(w[1], NULL);
 	} else {

@@ -73,6 +73,7 @@
 	0.45 // A pin number in from the end of its pin, in grid units,
 #define PINNUM_UP 1.2 // above a pin across, in points,
 #define PINNUM_RIGHT 1.5 // and right of one up or down.
+#define PINNAME_IN 2.0 // A pin name in from the edge of the box, in points.
 #define COVER_ANY 10.0 // What any overlap costs, beyond its area.
 #define BEST_NONE 1e300 // Worse than any place.
 #define LABEL_OUT 3.0 // The steps a label moves out from its side,
@@ -96,6 +97,7 @@ enum {
 	LINE = 4096, // The longest line of a sheet.
 	TEXT_NUMBERS = 4, // The numbers of a text record but its alignment.
 	DECIMAL = 10,
+	TURN = 90, // A text that reads upward is turned so, in degrees.
 	CIRCLE_STEPS = 128, // The pieces of a circle.
 	PAGE_LEN = 16, // Room for a page number.
 	NOTE_STEPS = 400, // The most steps a note box goes out.
@@ -1410,6 +1412,36 @@ static int pin_number_box(const struct sch_part *q, size_t p, double b[4])
 	return 1;
 }
 
+// The box of the name of pin p of part q, in points, into b, for a
+// shape that names its pins: inside the box of the body where the lead
+// of the pin meets it, in from the edge, the middle of its height on
+// the line of the lead; of a pin that points left or right flat, from
+// the edge on; of one that points up or down turned to read upward.
+// Returns 0 for a part whose pins have no names drawn.
+static int pin_name_box(const struct sch_part *q, size_t p, double b[4])
+{
+	struct sch_at at = sch_pin_at(q, p);
+	double w = sch_text_width(q->dev->shape->pin[p].name, PINNUM);
+	int up = at.dir == SCH_U || at.dir == SCH_D;
+	double e[4];
+
+	if (!q->dev->shape->names) {
+		return 0;
+	}
+	sch_box(q, e);
+	// Along the lead from the edge the pin stands at, then across.
+	if (at.dir == SCH_L || at.dir == SCH_D) {
+		b[up] = e[up] * GRID + PINNAME_IN;
+		b[up + 2] = b[up] + w;
+	} else {
+		b[up + 2] = e[up + 2] * GRID - PINNAME_IN;
+		b[up] = b[up + 2] - w;
+	}
+	b[!up] = (up ? at.x : at.y) * GRID - PINNUM / 2;
+	b[!up + 2] = b[!up] + PINNUM;
+	return 1;
+}
+
 // Grows the box b by m on every side.
 static void grow(double b[4], double m)
 {
@@ -1419,8 +1451,8 @@ static void grow(double b[4], double m)
 	b[3] += m;
 }
 
-// The clash c and how much of the box a the pin numbers of part q, and
-// the room round them, take.
+// The clash c and how much of the box a the pin numbers and the pin
+// names of part q, and the room round them, take.
 static double numbers_clash(const struct draw *dr, const struct sch_part *q,
 			    const double a[4], double c)
 {
@@ -1428,6 +1460,10 @@ static double numbers_clash(const struct draw *dr, const struct sch_part *q,
 
 	for (size_t p = 0; p < q->dev->shape->npin; p++) {
 		if (pin_number_box(q, p, b)) {
+			grow(b, dr->sch.clear_text);
+			c += cover(a, b);
+		}
+		if (pin_name_box(q, p, b)) {
 			grow(b, dr->sch.clear_text);
 			c += cover(a, b);
 		}
@@ -1978,6 +2014,24 @@ static void pin_numbers(struct draw *dr, const struct sch_part *q)
 	}
 }
 
+// The pin names of a shape that names its pins, in its box: flat, or
+// turned to read upward, from the lower left corner of each one's box.
+static void pin_names(struct draw *dr, const struct sch_part *q)
+{
+	for (size_t p = 0; p < q->dev->shape->npin; p++) {
+		int d = sch_pin_at(q, p).dir;
+		int up = d == SCH_U || d == SCH_D;
+		double b[4];
+
+		if (pin_name_box(q, p, b)) {
+			printf("text %.3f %d 0 %.3f %.3f %s\n", PINNUM * dr->sc,
+			       up ? TURN : 0, dr->ox + (b[up ? 2 : 0] * dr->sc),
+			       dr->oy + (b[1] * dr->sc),
+			       q->dev->shape->pin[p].name);
+		}
+	}
+}
+
 // Where each pin of a part meets its wire, by its designator and number
 // (pin R401.2 X Y), or a flag's, by its net and whether it is a port of
 // the sheet or a global (a ground, a supply, a global): flag GND X Y
@@ -2042,8 +2096,8 @@ static int meets_wires(const struct draw *dr, const double b[4])
 	return 0;
 }
 
-// Whether the box b meets part i: its body, its flag's text, its label
-// or its pin numbers.
+// Whether the box b meets part i: its body, its flag's text, its label,
+// its pin numbers or its pin names.
 static int meets_part(struct draw *dr, size_t i, const double b[4])
 {
 	const struct sch_part *q = &dr->sch.part[i];
@@ -2066,7 +2120,8 @@ static int meets_part(struct draw *dr, size_t i, const double b[4])
 		}
 	}
 	for (size_t p = 0; p < q->dev->shape->npin; p++) {
-		if (pin_number_box(q, p, c) && boxes_meet(b, c)) {
+		if ((pin_number_box(q, p, c) && boxes_meet(b, c)) ||
+		    (pin_name_box(q, p, c) && boxes_meet(b, c))) {
 			return 1;
 		}
 	}
@@ -2492,6 +2547,7 @@ static void write_part(struct draw *dr, const struct sch_part *q,
 	       dr->oy + ((bx[3] * GRID + 2) * dr->sc));
 	symbol(dr, q);
 	pin_numbers(dr, q);
+	pin_names(dr, q);
 	pin_ends(dr, q);
 	nc_crosses(dr, q);
 	label_lines(dr, b);
@@ -2800,9 +2856,9 @@ static void text_edges(struct draw *dr)
 
 // The things of the drawing that keep room from one another, each a
 // box in points of the drawing: the body of a part or a flag, the label
-// of a part, the text of a flag, the number of a pin and the badge of a
-// note.  Of each, the part (or the note) and the pin.
-enum { MARK_BODY, MARK_LABEL, MARK_FLAG, MARK_PINNUM, MARK_NOTE };
+// of a part, the text of a flag, the number of a pin, the name of a pin
+// and the badge of a note.  Of each, the part (or the note) and the pin.
+enum { MARK_BODY, MARK_LABEL, MARK_FLAG, MARK_PINNUM, MARK_PINNAME, MARK_NOTE };
 struct mark {
 	double b[4];
 	int kind;
@@ -2825,7 +2881,7 @@ static void add_mark(struct marks *ms, struct mark mk)
 }
 
 // Adds the marks of part i: its body, its label or the text of its flag,
-// and its pin numbers.
+// its pin numbers and its pin names.
 static void part_marks(struct draw *dr, size_t i, struct marks *ms)
 {
 	const struct sch_part *q = &dr->sch.part[i];
@@ -2845,6 +2901,12 @@ static void part_marks(struct draw *dr, size_t i, struct marks *ms)
 	mk.kind = MARK_PINNUM;
 	for (mk.pin = 0; mk.pin < q->dev->shape->npin; mk.pin++) {
 		if (pin_number_box(q, mk.pin, mk.b)) {
+			add_mark(ms, mk);
+		}
+	}
+	mk.kind = MARK_PINNAME;
+	for (mk.pin = 0; mk.pin < q->dev->shape->npin; mk.pin++) {
+		if (pin_name_box(q, mk.pin, mk.b)) {
 			add_mark(ms, mk);
 		}
 	}
@@ -2917,8 +2979,10 @@ static void mark_name(const struct draw *dr, const struct mark *m, char *s,
 			       q->dev->shape->flag, q->name);
 		break;
 	case MARK_PINNUM:
-		(void)snprintf(s, n, "the number of pin %s.%s (%s.%s)", q->name,
-			       q->dev->shape->pin[m->pin].name, q->ref,
+	case MARK_PINNAME:
+		(void)snprintf(s, n, "the %s of pin %s.%s (%s.%s)",
+			       m->kind == MARK_PINNUM ? "number" : "name",
+			       q->name, q->dev->shape->pin[m->pin].name, q->ref,
 			       sch_pnum(q->dev, m->pin));
 		break;
 	default:
@@ -3172,7 +3236,7 @@ static void check_texts(struct draw *dr, const struct marks *ms,
 		int kind = ms->m[k].kind;
 
 		if (kind == MARK_LABEL || kind == MARK_FLAG ||
-		    kind == MARK_PINNUM) {
+		    kind == MARK_PINNUM || kind == MARK_PINNAME) {
 			check_poly_text(dr, p, &ms->m[k]);
 		}
 	}

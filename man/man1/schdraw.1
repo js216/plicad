@@ -115,7 +115,9 @@ moves whole, with its flags and wires, to the left end of the foot of
 the sheet template, in the middle of its height.
 .PP
 The pins of a part with a pin table, and of a shape with a numbers
-record, have their numbers by their leads, inside the end.
+record, have their numbers by their leads, inside the end; the pins of
+a shape with a names record have their names inside its box, by their
+leads.
 A pin an nc statement leaves unconnected is drawn with a small cross at
 its end.
 Where each pin meets its wire is written as a pin record, by its
@@ -142,8 +144,9 @@ that keeps its room, if there is one.
 Then schdraw measures every pair, and each that is too close is a
 fault: FILE:LINE: and the two names.
 Every text keeps the room of text from every other: the labels, the
-text of the flags and the pin numbers; and from every symbol as it is
-drawn, its strokes, but its own pins' numbers and its own flag's text,
+text of the flags, the pin numbers and the pin names; and from every
+symbol as it is drawn, its strokes, but its own pins' numbers and names
+and its own flag's text,
 and a pin's number from the flag on the pin; a label from the body of
 another part too, as placed.
 The badge of a note keeps the room it is placed with, a point, from
