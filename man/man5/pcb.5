@@ -114,8 +114,14 @@ else rule track.
 A class will carry the other requirements of its nets later, as an
 impedance.
 A track keeps its width end to end, into a pad narrower than it too;
-the one copper narrower is the neck of a plane net's pad of a part of
-two pins, to its via or its plane: no wider than rule track, nor than
+the one copper narrower is the neck of a plane net's pad, to its via or
+its plane.
+Of a part of more than two pins the neck is as wide as its net but no
+wider than the pad it leaves (the pad's narrow side), so it keeps clear
+of the pads beside it, a fine lead's too: a lead 0.23 wide of a net 0.4
+wide has a neck 0.23 wide; a neck is narrower than rule track only
+where its pad or its net is.
+Of a part of two pins it is no wider than rule track, nor than
 the copper that joins its other pad (the widest of its tracks, or its
 own neck if it is on a plane too), so the part heats alike at its pads.
 A decoupling capacitor that stands at its supply pin is joined to it by

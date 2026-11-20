@@ -1115,8 +1115,12 @@ double pcb_neck_width(const struct pcb *b, size_t q, size_t k, int n)
 	double w = b->net[n].width;
 	int o = -1;
 
-	if (!p->fp || p->fp->npad != 2) {
+	if (!p->fp) {
 		return w;
+	}
+	if (p->fp->npad != 2) {
+		// No wider than the pad it leaves, so it clears the next.
+		return fmin(w, fmin(p->fp->pad[k].w, p->fp->pad[k].h));
 	}
 	w = fmin(w, b->track);
 	o = pcb_net_of(b, q, 1 - k);

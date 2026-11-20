@@ -3110,12 +3110,18 @@ static int route_net(struct router *rt, int n)
 	return !ne.lost;
 }
 
-static int way_word(const char *s)
+// The word of way i of the four.
+static const char *way_name(int i)
 {
 	static const char *const w[] = { "right", "up", "left", "down" };
 
+	return w[i];
+}
+
+static int way_word(const char *s)
+{
 	for (int i = 0; i < 4; i++) {
-		if (!strcmp(s, w[i])) {
+		if (!strcmp(s, way_name(i))) {
 			return i;
 		}
 	}
@@ -3375,9 +3381,11 @@ static int neck_clear(const struct router *rt, const struct via_pad *vp,
 
 // The score of the first place clear along the way d of the 16 from the
 // pad of vp (out from the part rather than over it), its place into at;
-// FAR if none is.
+// FAR if none is, and what is in the way at the first of them the via
+// gap off the pad, where a designer looks first, copied into who (of
+// PAD_LABEL_LEN, if not NULL: a label is a buffer the next overwrites).
 static double via_along(const struct router *rt, const struct via_pad *vp,
-			int d, double at[2], const char **who)
+			int d, double at[2], char *who)
 {
 	const struct pcb_spot *s = &vp->s;
 	double a = d * PI / VIA_HALF;
@@ -3391,17 +3399,24 @@ static double via_along(const struct router *rt, const struct via_pad *vp,
 		out = ((ux * ox) + (uy * oy)) / hypot(ox, oy);
 	}
 	int n = steps_below(VIA_TO - VIA_FROM, CELL);
+	int told = 0;
 
 	for (int k = 0; k < n; k++) {
 		double t = VIA_FROM + (k * CELL);
 		struct disk_on v = { s->x + (ux * t), s->y + (uy * t),
 				     rt->b.via_dia / 2, -1, vp->net };
+		const char *by = "";
 
 		at[0] = v.x;
 		at[1] = v.y;
-		if (via_room(rt, &v, who) && free_at(rt, &v, who) &&
-		    neck_clear(rt, vp, at, who)) {
+		if (via_room(rt, &v, &by) && free_at(rt, &v, &by) &&
+		    neck_clear(rt, vp, at, &by)) {
 			return t - (out * OUT_SHARE);
+		}
+		if (who && !told &&
+		    pcb_spot_dist(s, v.x, v.y) > v.r + rt->b.viagap - TOUCH) {
+			(void)snprintf(who, PAD_LABEL_LEN, "%s", by);
+			told = 1;
 		}
 	}
 	return FAR;
@@ -3428,9 +3443,10 @@ static int pad_way(const struct via_pad *vp)
 // The place for the via of the pad of vp, into at: the nearest clear
 // straight out of the pad (pad_way), or the way the source says; with
 // none clear there, the best of the ways along x and y, then of all 16
-// (via_along).  Returns 0 if none is, what is in the way to *who.
+// (via_along).  Returns 0 if none is, what is in the way straight out
+// (or the way the source says) into who, of PAD_LABEL_LEN.
 static int via_spot(const struct router *rt, const struct via_pad *vp,
-		    double at[2], const char **who)
+		    double at[2], char *who)
 {
 	int quarter = VIA_WAYS / 4;
 	int out = vp->want >= 0 ? vp->want : pad_way(vp);
@@ -3440,7 +3456,7 @@ static int via_spot(const struct router *rt, const struct via_pad *vp,
 	     step /= quarter) {
 		for (int d = 0; d < VIA_WAYS; d += step) {
 			double here[2];
-			double score = via_along(rt, vp, d, here, who);
+			double score = via_along(rt, vp, d, here, NULL);
 
 			if (score < best) {
 				best = score;
@@ -3532,7 +3548,7 @@ static int join_plane(struct router *rt, const struct via_pad *vp,
 static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 {
 	struct via_pad vp;
-	const char *who = "";
+	char who[PAD_LABEL_LEN] = "";
 	char *key = NULL;
 	double at[2] = { 0, 0 };
 	int ok = 1;
@@ -3564,7 +3580,7 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 		}
 	} else if (!holed(&vp)) {
 		vp.want = via_way(rt, &vp);
-		if (via_spot(rt, &vp, at, &who)) {
+		if (via_spot(rt, &vp, at, who)) {
 			add_via(rt, &vp, key, at);
 		} else if (has_link(rt, n, key, 1) ||
 			   (join && decap_way(rt, n, key))) {
@@ -3579,9 +3595,12 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 		if (!ok && join) {
 			pcb_error(&rt->b, 0,
 				  "net %s: no room for the via of %s.%s (%s); "
-				  "in the way: %s; try: via %s.%s WAY",
+				  "in the way %s of the pad: %s; try: via "
+				  "%s.%s WAY",
 				  rt->b.net[n].name, vp.q->name,
 				  vp.q->fp->pad[e->pad].name, pcb_ref(vp.q),
+				  way_name(vp.want >= 0 ? vp.want :
+							  pad_way(&vp)),
 				  who, vp.q->name, vp.q->fp->pad[e->pad].name);
 		}
 	}
