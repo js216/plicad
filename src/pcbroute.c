@@ -40,9 +40,8 @@
 // the plane.  A pad on the top with no room for one (its capacitor
 // right at it) joins, by a track as wide as its neck, routed as any
 // connection to the copper of its net, the nearest copper of its net
-// that has a via: a pad with one, its neck, or the via.  A pad the
-// tracks made anew leave neither room nor way has its via or track
-// made before them, and they are routed again (pass).  Holes join
+// that has a via: a pad with one, its neck, or the via; one with
+// neither room nor way is a fault naming what is in the way.  Holes join
 // every layer.  A decoupling capacitor that stands at its supply pin,
 // of a plane's net, is joined to the pin first of all, pad to pad, by
 // a track of their own as wide as its neck (decap_tracks); each has
@@ -126,9 +125,7 @@ enum {
 	PAIR_LEAST = 20, // The least run of a pair, in cells.
 	PAIR_DEEP = 8, // The most pairs one beside the next.
 	PAIR_BACK = 5, // The most mm an end of a pair's run moves in.
-	PAIR_TRIES = 4, // The most times a pair's first net makes room.
-	JOIN = 1, // A pad with no room for its via joins its net's copper,
-	TELL = 2 // and one that finds no way is a fault.
+	PAIR_TRIES = 4 // The most times a pair's first net makes room.
 };
 #define NS (WIN * WIN * WAYS) // The states: a cell and the way it is entered.
 #define SAME 1e-6 // Points this near are one, in mm.
@@ -3481,7 +3478,7 @@ static int join_plane(struct router *rt, const struct via_pad *vp,
 // Gives pad e of plane net n its via, or on the plane's own layer its
 // neck if it needs one; with no room for the via, if join, joins it to
 // its net's copper that has one (join_plane).  Returns 0 if it finds
-// neither, which it tells as a fault if join is TELL.
+// neither, which with join is a fault naming what is in the way.
 static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 {
 	struct via_pad vp;
@@ -3529,13 +3526,13 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 		} else if (!join_plane(rt, &vp, key)) {
 			ok = 0;
 		}
-		if (!ok && join == TELL) {
+		if (!ok && join) {
 			pcb_error(&rt->b, 0,
 				  "net %s: no room for the via of %s.%s (%s); "
-				  "in the way: %s",
+				  "in the way: %s; try: via %s.%s WAY",
 				  rt->b.net[n].name, vp.q->name,
 				  vp.q->fp->pad[e->pad].name, pcb_ref(vp.q),
-				  who);
+				  who, vp.q->name, vp.q->fp->pad[e->pad].name);
 		}
 	}
 	free(key);
@@ -3550,14 +3547,11 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 // one joins its net's copper that has one.  A pad on its plane's own
 // layer needs none: it is in the pour, or, a pad of a small part of two
 // pins, joined to it by a neck.
-static int vias(struct router *rt, int n, int join)
+static void vias(struct router *rt, int n, int join)
 {
-	int ok = 1;
-
 	for (size_t j = 0; j < rt->b.net[n].nend; j++) {
-		ok = pad_via(rt, n, &rt->b.net[n].end[j], join) && ok;
+		pad_via(rt, n, &rt->b.net[n].end[j], join);
 	}
-	return ok;
 }
 
 // Takes the copper of connection l off the board, or, l -1, the copper
@@ -4120,18 +4114,6 @@ static void net_order(const struct router *rt, int *order)
 	}
 }
 
-// Takes what was made anew off the board, to be made again.
-static void rip_made(struct router *rt)
-{
-	for (size_t l = 0; l < rt->b.nlink; l++) {
-		if ((l >= rt->nkept || !rt->kept[l]) &&
-		    rt->b.link[l].net >= 0 &&
-		    rt->b.net[rt->b.link[l].net].plane < 0) {
-			rip(rt, rt->b.link[l].net, (long)l);
-		}
-	}
-}
-
 // Routes the signal nets routed here in order, each once; a net that
 // finds no way is a fault, naming its pads, where it got stuck and
 // each pass statement of the net, and the nets after it are routed
@@ -4199,23 +4181,17 @@ static void decap_tracks(struct router *rt)
 }
 
 // The vias of the plane nets, in order; then each pad with no room for
-// its own joins its net's copper that has one, a pad that finds no way
-// told as a fault if last is TELL.  Returns 0 if a pad found no way.
-static int plane_vias(struct router *rt, const int *order, int last)
+// its own joins its net's copper that has one, and a pad that finds no
+// way is a fault.
+static void plane_vias(struct router *rt, const int *order)
 {
-	int ok = 1;
-
 	for (int join = 0; join < 2; join++) {
 		for (size_t o = 0; o < rt->b.nnet; o++) {
-			int k = order[o];
-
-			if (rt->b.net[k].plane >= 0 &&
-			    !vias(rt, k, join ? last : 0) && join) {
-				ok = 0;
+			if (rt->b.net[order[o]].plane >= 0) {
+				vias(rt, order[o], join);
 			}
 		}
 	}
-	return ok;
 }
 
 // Tells in the lock what the copper of each net is made from now, words,
@@ -4295,15 +4271,7 @@ static int pass(const struct pcb_run *r)
 	net_order(rt, order);
 	decap_tracks(rt);
 	route_all(rt, order);
-	if (rt->b.failed) {
-		plane_vias(rt, order, TELL);
-	} else if (!plane_vias(rt, order, JOIN)) {
-		// A pad the tracks made anew wall in: its way to the plane
-		// first, among the copper kept, then the tracks again.
-		rip_made(rt);
-		plane_vias(rt, order, TELL);
-		route_all(rt, order);
-	}
+	plane_vias(rt, order);
 	for (size_t l = rt->nkept; l < rt->b.nlink; l++) {
 		nfresh += rt->b.link[l].net >= 0;
 	}

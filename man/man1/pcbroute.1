@@ -47,10 +47,10 @@ right at it, its neighbors beside it) joins the plane through the
 nearest copper of its net that has one: a track as wide as its neck,
 routed as a connection to the copper of a net, to a pad with a via or a
 hole, that pad's neck, or the via.
-The vias are made after the tracks; a pad the tracks made anew leave
-neither room nor way (the tracks of its neighbors round it) has its via
-or its track made before them, and they are routed again, round it;
-there is no room only if that finds none either.
+The vias are made after the tracks, and no track is moved for one: a
+pad the tracks leave neither room nor way is the fault no room for the
+via, naming what is in the way and the statement to write, via PIN WAY
+(or move a part).
 A decoupling capacitor that stands at its supply pin, of a plane's net
 .RI ( pcb (5):
 no farther from the pin than its own length), is joined to the pin
@@ -252,4 +252,5 @@ FILE: net NAME: and what failed: no way from PAD to PAD, stuck at X Y
 or the joint on the straight line that found no clear place), of a
 connection routed in sections also: its way was looked for in cells of
 C mm, and a gap with less room to spare is found only by chance; or no
-room for the via of PAD, with what is in the way; exit status 1.
+room for the via of PAD; in the way: WHAT; try: via PIN WAY; exit
+status 1.
