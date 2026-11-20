@@ -48,6 +48,8 @@ class CLASS width W                  the tracks of the nets of the class
 path NET PIN PIN...                  its pins wired in this order
 fork NET PIN to PIN PIN              the pin fed to the middle of the
                                      copper between the two
+pair NET NET [GAP]                   the second net laid beside the
+                                     first, their copper GAP apart
 via PIN WAY                          the way its plane via goes
 unplaced GROUP			   its parts not on the board yet
 block GROUP                          the group laid out alone
@@ -147,6 +149,48 @@ already, a pad or track
 .RI ( pcbroute (1)).
 The track to the middle is as wide as the copper between the first pin
 and the second.
+.PP
+A pair statement makes two nets travel together, side by side: a signal
+and its reference or return over a long way.
+It is no differential pair: no length is matched and no impedance kept.
+The first net is routed as any net, before the second.
+The second net's two pads farthest apart (its pads on the top) are then
+joined by one connection, one track: a run beside the first net's
+longest track, following it corner for corner, the edges of the two
+tracks GAP mm apart (rule clearance if GAP is not said; never less),
+and a piece routed as any connection from each end of the run to its
+pad.
+The run lies on the side of the first net's track that the second
+net's two pads lie on (its left, if one lies on each side), or, with
+no run or no way to a pad there, on the other; the second never
+crosses the first, so a pad on the far side is reached only round the
+first net's end, if there is a way.
+The run is the longest stretch with room for it (clear of all other
+copper and of the edge) between the two points of the first net's
+track nearest the second net's two pads; each piece leaves the run
+onward or sideways, never back along it, from a point up to 4 mm
+further in if its end has no way out.
+It is a fault, and the second net is then routed as any other, when
+that stretch is shorter than half the way between the two points (the
+fault names the place the run is cut and what is in the way there, on
+each side), or when a piece finds no way to its pad:
+.PP
+.nf
+pair ref10m.ocxo.ref ref10m.fctl.sel.s2 0.5
+outputs.pcb:167: pair: ref10m.fctl.sel.s2 beside ref10m.ocxo.ref:
+    no room at 58.987 -40.960, in the way: ref10m.ocxo.screws.h2 (H102);
+    on its other side: no room at 60.387 -89.030, in the way: the edge
+.fi
+.PP
+Make room where it says, or pair the nets the other way round: the
+first named is the one routed freely.
+A pair statement makes the second net's copper, not the first's: the
+lock keeps the second net's copper only while it keeps all of the
+first's, and makes it anew with it.
+The other pads of the second net are joined as before; both nets must
+be routed in the same layout round (of the board, or of one block).
+.RI ( pcbcheck (1)
+notes a pair that runs apart.)
 .PP
 A ref statement puts a part's designator on a SIDE of its courtyard
 (above, below, left or right, at the gap the placer leaves), at the
@@ -254,7 +298,7 @@ Nothing of the copy is placed or routed: its sections are copied anew
 from SOURCE's in each run, after SOURCE is laid out.
 The statements of SOURCE about its parts and nets (its blocks, the
 place statements against its own parts, and its ref (of a part, of a
-group in it or of itself), width, path, fork
+group in it or of itself), width, path, fork, pair
 and via statements naming none outside it) hold for the copy, renamed;
 so the copy's parts need no statements of their own, and a statement
 of the copy placing what one of SOURCE's places is a fault, naming the
@@ -298,7 +342,7 @@ via NET X Y DIA DRILL
 All a program needs to tell what is stale is there in plain words.
 A part is listed with its designator, where it stands, the net of each
 of its pads (its turn depends on them) and the statement it was placed
-by; a net with the statements its copper was made from (path, fork, via,
+by; a net with the statements its copper was made from (path, fork, pair, via,
 joined by ;) and, a pad a line, each of its pads as it stood then:
 its part and name, the part's designator, its center, its size along x
 and y, and its side.

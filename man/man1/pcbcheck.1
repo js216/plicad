@@ -137,6 +137,30 @@ lesser x (of x alike, the lesser y) to the other:
 outputs.pcb: note: net BUF: two tracks run side by side from 128.387 -71.135 to 129.614 -71.135
 .RE
 .PP
+It notes the two nets of a
+.B pair
+statement
+.RI ( pcb (5))
+that run apart.
+Each track of the second net on the top is walked in steps of 0.1 mm;
+a step is beside the first net while the copper of the two is no
+farther apart than twice the statement's gap (rule clearance by
+default).
+Of each track, the way from its first step beside to its last is the
+common way, and the steps in it not beside are apart; the pieces from
+the run's ends to the pads are neither.
+A pair apart for more than a tenth of its common way is noted, with
+where it first parts, and so is a pair nowhere beside:
+.PP
+.RS
+.nf
+outputs.pcb:167: note: the pair ref10m.ocxo.ref and ref10m.fctl.sel.s2
+    run apart for 31.2 mm of 148.0, first from 113.644 -77.613
+outputs.pcb:167: note: the pair ref10m.ocxo.ref and ref10m.fctl.sel.s2
+    run nowhere side by side
+.fi
+.RE
+.PP
 It notes each decoupling capacitor out of place: a capacitor (its symbol capacitor) of
 two pins, one on a ground (a net whose name holds GND) and the other on a
 net of class power that reaches a supply pin (a pad of a part of three

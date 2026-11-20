@@ -26,6 +26,9 @@
 //   path NET PIN PIN...    its pins wired in this order, one to the next
 //   fork NET PIN to PIN PIN  the two last joined, the first to the
 //                          middle of their copper
+//   pair NET NET [GAP]     the second net's two pads farthest apart
+//                          joined by one track beside the first net's
+//                          longest, GAP (rule clearance) apart
 //   via PIN WAY            the via of a pin of a plane net goes that way
 // A net of a plane layer gets a via by each of its pads, on a neck
 // track, the nearest place clear of all else straight out of the pad,
@@ -47,7 +50,8 @@
 // the pins of its forks first (the two last pins joined, then the first
 // pin to the middle of that copper, a point met any way), then those of
 // its paths, each next pin to the pad of the one before, then the
-// pins of its widths, pad to pad, then the nearest pad not yet joined
+// pins of its widths, pad to pad, then the connection of a pair it is
+// the second net of (pair_net), then the nearest pad not yet joined
 // to the copper of the nearest joined, ending on whichever of its pads,
 // points of its tracks or vias makes the cheapest path (a track a cell
 // dearer than a pad); each by the cheapest path over a grid of 0.05 mm
@@ -114,6 +118,9 @@ enum {
 	WHY_LEN = 1024, // Room for why a via is in a keep-out.
 	TRIES = 20, // The most times the nets are routed in a new order.
 	PATH_START = 16, // The first room for the corners of a section.
+	PAIR_LEAST = 20, // The least run of a pair, in cells.
+	PAIR_DEEP = 8, // The most pairs one beside the next.
+	PAIR_BACK = 5, // The most mm an end of a pair's run moves in.
 	JOIN = 1, // A pad with no room for its via joins its net's copper,
 	TELL = 2 // and one that finds no way is a fault.
 };
@@ -219,6 +226,11 @@ struct router {
 	char stuck[STUCK_LEN]; // Where the last connection found no way.
 	int *kept; // Of each connection: read from the lock and kept.
 	size_t nkept;
+	// The way the search must leave its start by, plus 1, turning no
+	// more than a quarter from it; 0 for any way.
+	int lead;
+	int *told; // Of each statement: its fault told already.
+	int pairs; // The pairs being routed, one for the next.
 };
 
 static int of_group(const char *name, const char *group)
@@ -1099,8 +1111,10 @@ static void aim_pads(struct router *rt)
 }
 
 // The ends of a section: points a and b, each in its pad (sa, sb), or
-// NULL for a point between; or b on the copper of aims (NULL: none).
+// NULL for a point between; or b on the copper of aims (NULL: none);
+// and the way it leaves a by, plus 1, or 0 for any (lead of the router).
 struct sect {
+	int lead;
 	const double *a;
 	const struct pcb_spot *sa;
 	const double *b;
@@ -1124,6 +1138,7 @@ static void new_search(struct router *rt)
 	rt->tb[0] = rt->tb[1] = WIN;
 	rt->tb[2] = rt->tb[3] = -1;
 	rt->aims = NULL;
+	rt->lead = 0;
 	if (++rt->search == 0) {
 		memset(rt->stamp, 0, sizeof rt->stamp);
 		rt->search = 1;
@@ -1189,7 +1204,9 @@ static int straight(struct router *rt, const struct sect *sc, const int ce[2],
 	while (d < WAYS && (way_di[d] != di || way_dj[d] != dj)) {
 		d++;
 	}
-	if (!clear || d == WAYS) {
+	if (!clear || d == WAYS ||
+	    (rt->lead && abs(d - rt->lead + 1) > 2 &&
+	     abs(d - rt->lead + 1) < WAYS - 2)) {
 		return 0;
 	}
 	out->xy = pcb_alloc(4 * sizeof *out->xy);
@@ -1262,6 +1279,11 @@ static int search_to(struct router *rt, int *best)
 	for (int c = 0; c < WIN * WIN; c++) {
 		for (int d = 0; rt->ga[c] && d < WAYS; d++) {
 			struct step to = { (c * WAYS) + d, 0, WAYS };
+
+			if (rt->lead && abs(d - rt->lead + 1) > 2 &&
+			    abs(d - rt->lead + 1) < WAYS - 2) {
+				continue;
+			}
 
 			rt->inp[c] = 1;
 			reach(rt, to);
@@ -1374,6 +1396,7 @@ static int section(struct router *rt, const struct conn *cn,
 	if (!section_window(rt, cn, sc, ce)) {
 		return 0;
 	}
+	rt->lead = sc->lead;
 	best = ce[0];
 	// Straight to b only where b is the point of the aim marked there.
 	if ((!sc->aims || rt->aim_of[ce[1]] == (int)sc->aims->near) &&
@@ -1431,8 +1454,9 @@ static int midpoint(const struct router *rt, const struct conn *cn,
 // A connection being routed in sections: from pa to pb, in its pads s0
 // and s1 (NULL for a point), or pb on the copper of aims (NULL: none),
 // in k sections, their joints the points of joint; the corners so far,
-// and where it got stuck.
+// and where it got stuck; lead, the way it leaves pa by, plus 1, or 0.
 struct sections {
+	int lead;
 	double pa[2];
 	double pb[2];
 	const struct pcb_spot *s0;
@@ -1479,6 +1503,7 @@ static int add_section(struct router *rt, const struct conn *cn,
 	sc.b = to;
 	sc.sb = i == sn->k - 1 ? sn->s1 : NULL;
 	sc.aims = i == sn->k - 1 ? sn->aims : NULL;
+	sc.lead = i ? 0 : sn->lead;
 	ok = section(rt, cn, &sc, &out, sn->near);
 	// The sections end to end, each joint once, and none a corner of
 	// a track that runs straight on through it.
@@ -2297,9 +2322,541 @@ static int nearest_pair(const struct router *rt, const struct net_ends *ne,
 	return ij[0] != m;
 }
 
+// Whether statement st is a pair with net n its second: pair NET NET
+// [GAP].
+static int is_pair(const struct router *rt, const struct pcb_stmt *st, int n)
+{
+	return !strcmp(st->w[0], "pair") && (st->n == 3 || st->n == 4) &&
+	       !strcmp(st->w[2], rt->b.net[n].name);
+}
+
+// The net of a name, or -1.
+static int net_of_name(const struct router *rt, const char *name)
+{
+	for (size_t k = 0; k < rt->b.nnet; k++) {
+		if (!strcmp(rt->b.net[k].name, name)) {
+			return (int)k;
+		}
+	}
+	return -1;
+}
+
+// The longest track of net n on the top, or NULL.
+static const struct pcb_track *long_track(const struct router *rt, int n)
+{
+	const struct pcb_track *best = NULL;
+	double most = 0;
+
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		const struct pcb_track *t = &rt->b.track_[i];
+		double len = 0;
+
+		for (size_t j = 1; t->net == n && t->layer == 0 && j < t->n;
+		     j++) {
+			len += hypot(t->xy[2 * j] - t->xy[(2 * j) - 2],
+				     t->xy[(2 * j) + 1] - t->xy[(2 * j) - 1]);
+		}
+		if (len > most) {
+			most = len;
+			best = t;
+		}
+	}
+	return best;
+}
+
+// A straight line: a point of it and its way, of length 1.
+struct line {
+	double o[2];
+	double u[2];
+};
+
+// Where lines a and b cross; of two in line, the point of b.
+static void cross_at(const struct line *a, const struct line *b, double p[2])
+{
+	double c = (a->u[0] * b->u[1]) - (a->u[1] * b->u[0]);
+	double t = 0;
+
+	if (fabs(c) < SAME) {
+		memcpy(p, b->o, 2 * sizeof *p);
+		return;
+	}
+	t = (((b->o[0] - a->o[0]) * b->u[1]) - ((b->o[1] - a->o[1]) * b->u[0])) /
+	    c;
+	p[0] = a->o[0] + (t * a->u[0]);
+	p[1] = a->o[1] + (t * a->u[1]);
+}
+
+// The run beside track t, d to its left (d under 0: to its right), into
+// q: each of its segments moved over by d, met corner for corner; a
+// segment too short to be left on the inside of two turns is left out,
+// the two round it met instead.
+static void beside(const struct pcb_track *t, double d, struct path *q)
+{
+	struct line *ln = pcb_alloc((t->n + 1) * sizeof *ln);
+	double end[2] = { 0, 0 };
+	size_t m = 0;
+
+	for (size_t j = 1; j < t->n; j++) {
+		const double *e = &t->xy[(2 * j) - 2];
+		double len = hypot(e[2] - e[0], e[3] - e[1]);
+
+		if (len < SAME) {
+			continue;
+		}
+		ln[m].u[0] = (e[2] - e[0]) / len;
+		ln[m].u[1] = (e[3] - e[1]) / len;
+		ln[m].o[0] = e[0] - (d * ln[m].u[1]);
+		ln[m].o[1] = e[1] + (d * ln[m].u[0]);
+		end[0] = e[2] - (d * ln[m].u[1]);
+		end[1] = e[3] + (d * ln[m].u[0]);
+		m++;
+	}
+	q->xy = pcb_alloc((2 * (m + 2)) * sizeof *q->xy);
+	q->n = 0;
+	for (size_t k = 0; k < m;) {
+		double *v = q->xy;
+
+		// The corners of the lines left: the first one's point,
+		// each crossing, and the end.
+		memcpy(v, ln[0].o, 2 * sizeof *v);
+		for (size_t i = 1; i < m; i++) {
+			cross_at(&ln[i - 1], &ln[i], v + (2 * i));
+		}
+		memcpy(v + (2 * m), end, sizeof end);
+		q->n = m + 1;
+		// The first segment that runs backward is left out.
+		for (k = 0; k < m; k++) {
+			if (((v[(2 * k) + 2] - v[2 * k]) * ln[k].u[0]) +
+				    ((v[(2 * k) + 3] - v[(2 * k) + 1]) *
+				     ln[k].u[1]) <
+			    -TOUCH) {
+				break;
+			}
+		}
+		if (k < m) {
+			if (k == m - 1) {
+				// The end, on the line now last.
+				memcpy(end, v + (2 * k), sizeof end);
+			}
+			memmove(ln + k, ln + k + 1, (m - k - 1) * sizeof *ln);
+			m--;
+			k = 0;
+			q->n = 0;
+		}
+	}
+	free(ln);
+}
+
+// The point of the run q at length s along it.
+static void run_at(const struct path *q, double s, double p[2])
+{
+	for (size_t k = 1; k < q->n; k++) {
+		const double *e = &q->xy[(2 * k) - 2];
+		double len = hypot(e[2] - e[0], e[3] - e[1]);
+
+		if (s <= len || k == q->n - 1) {
+			double f = len > 0 ? fmin(s / len, 1) : 0;
+
+			p[0] = e[0] + ((e[2] - e[0]) * f);
+			p[1] = e[1] + ((e[3] - e[1]) * f);
+			return;
+		}
+		s -= len;
+	}
+}
+
+// A pair under way: the second net's connection cn between its ends e
+// (of ne), beside the first net's track, a copy of its corners at p,
+// their centers d apart; and why the side tried last failed.
+struct pair {
+	struct conn cn;
+	size_t e[2];
+	struct path p;
+	double d;
+	char why[STUCK_LEN];
+};
+
+// How far along the run q its point nearest pad end e is.
+static double run_near(const struct router *rt, const struct path *q,
+		       const struct pcb_end *e)
+{
+	struct pcb_spot s;
+	double best = 0;
+	double bd = FAR;
+	double len = 0;
+
+	pcb_spot(&rt->b, &rt->b.part[e->part], e->pad, &s);
+	for (size_t k = 1; k < q->n; k++) {
+		const double *c = &q->xy[(2 * k) - 2];
+		struct pcb_seg g = { { c[0], c[1] }, { c[2], c[3] } };
+		const double to[2] = { s.x, s.y };
+		double p[2];
+
+		seg_point(g, to, p);
+		if (hypot(p[0] - s.x, p[1] - s.y) < bd) {
+			bd = hypot(p[0] - s.x, p[1] - s.y);
+			best = len + hypot(p[0] - c[0], p[1] - c[1]);
+		}
+		len += hypot(c[2] - c[0], c[3] - c[1]);
+	}
+	return best;
+}
+
+// The way of the eight nearest the run q's own at s mm along it, plus
+// 1; turned about if back.
+static int run_way(const struct path *q, double s, int back)
+{
+	double a[2];
+	double b[2];
+	double turn = NAN;
+
+	run_at(q, s > SNAP ? s - SNAP : 0, a);
+	run_at(q, s > SNAP ? s : SNAP, b);
+	turn = atan2(b[1] - a[1], b[0] - a[0]) / (PI / 4);
+	return 1 + ((((int)lround(turn) + (back ? WAYS / 2 : 0)) + WAYS) % WAYS);
+}
+
+// Whether the track of pr is clear s mm along the run q; if not, where
+// and of what into pr.
+static int run_clear(const struct router *rt, struct pair *pr,
+		     const struct path *q, double s)
+{
+	struct disk_on d = { 0, 0, pr->cn.w / 2, 0, pr->cn.net };
+	const char *who = "";
+	double at[2];
+
+	run_at(q, s, at);
+	d.x = at[0];
+	d.y = at[1];
+	if (free_at(rt, &d, &who)) {
+		return 1;
+	}
+	(void)snprintf(pr->why, sizeof pr->why,
+		       "no room at %.3f %.3f, in the way: %s", at[0], at[1],
+		       who);
+	return 0;
+}
+
+// The longest clear stretch of the run q of pr between its steps i[0]
+// and i[1], into i; returns 0 if it is shorter than PAIR_LEAST or than
+// half the way between the two, why (the place it ends at, on its
+// longer side, and what is in the way there) in pr.
+static int run_stretch(const struct router *rt, struct pair *pr,
+		       const struct path *q, long i[2])
+{
+	long best[2] = { i[0], i[0] - 1 };
+	long from = i[0];
+	long at = 0;
+
+	for (long k = i[0]; k <= i[1] + 1; k++) {
+		if (k <= i[1] && run_clear(rt, pr, q, (double)k * CELL)) {
+			continue;
+		}
+		if (k - 1 - from > best[1] - best[0]) {
+			best[0] = from;
+			best[1] = k - 1;
+		}
+		from = k + 1;
+	}
+	if (best[1] - best[0] >= PAIR_LEAST &&
+	    2 * (best[1] - best[0]) >= i[1] - i[0]) {
+		i[0] = best[0];
+		i[1] = best[1];
+		return 1;
+	}
+	at = best[0] - i[0] > i[1] - best[1] ? best[0] - 1 : best[1] + 1;
+	at = at < i[0] ? i[0] : at;
+	at = at > i[1] ? i[1] : at;
+	if (run_clear(rt, pr, q, (double)at * CELL)) {
+		double p[2];
+
+		run_at(q, (double)at * CELL, p);
+		(void)snprintf(pr->why, sizeof pr->why,
+			       "its ends too near, at %.3f %.3f", p[0], p[1]);
+	}
+	return 0;
+}
+
+// The piece from an end of the run q of pr, s mm along it, to pad end e
+// of its connection, routed as any connection from a point of its
+// net's copper to a pad, but that it leaves the run onward or sideways,
+// never back along it (back: the run's first end); if there is no way,
+// from the point 1 mm further in, and so on, PAIR_BACK times at most
+// and never past stop.  Its corners go to out, from the run to the pad,
+// and where it leaves the run to *s.  Returns 0 if there is no way, why
+// in pr.
+static int run_stub(struct router *rt, struct pair *pr, const struct path *q,
+		    double *s, double stop, const struct pcb_end *e,
+		    struct path *out)
+{
+	int back = stop > *s;
+	struct pcb_spot sp;
+
+	pcb_spot(&rt->b, &rt->b.part[e->part], e->pad, &sp);
+	for (int k = 0; k < PAIR_BACK; k++) {
+		struct sections sn;
+		double at = *s + (back ? k : -k);
+
+		if (k && (fabs(stop - at) < PAIR_LEAST * CELL ||
+			  (stop > at) != back ||
+			  !run_clear(rt, pr, q, at))) {
+			break;
+		}
+		memset(&sn, 0, sizeof sn);
+		run_at(q, at, sn.pa);
+		pad_point(rt, &sp, sn.pa, pr->cn.w, sn.pb);
+		sn.s1 = &sp;
+		sn.lead = run_way(q, at, back);
+		if (run_sections(rt, &pr->cn, &sn)) {
+			*out = sn.all;
+			*s = at;
+			return 1;
+		}
+		if (!k) {
+			(void)snprintf(pr->why, sizeof pr->why,
+				       "no way from its run at %.3f %.3f to "
+				       "%s, stuck at %.3f %.3f",
+				       sn.pa[0], sn.pa[1], pad_label(rt, e),
+				       sn.near[0], sn.near[1]);
+		}
+		free(sn.all.xy);
+	}
+	return 0;
+}
+
+// Adds point p to the corners of all, unless it is its last.
+static void add_corner(struct path *all, const double p[2])
+{
+	if (all->n && hypot(p[0] - all->xy[(2 * all->n) - 2],
+			    p[1] - all->xy[(2 * all->n) - 1]) < SAME) {
+		return;
+	}
+	all->xy = pcb_grow(all->xy, (2 * all->n) + 1, sizeof *all->xy);
+	all->xy[2 * all->n] = p[0];
+	all->xy[(2 * all->n) + 1] = p[1];
+	all->n++;
+}
+
+// Lays the connection of pr on one side of the first net's track (side
+// 1 its left, -1 its right): the run beside it, the longest clear
+// stretch between its steps nearest the two ends of the second net
+// (run_stretch); then a piece from each end of the run to its pad.
+// Returns 0 if there is no such run, or a piece finds no way: why in
+// pr.
+static int pair_side(struct router *rt, const struct net_ends *ne,
+		     struct pair *pr, int side)
+{
+	struct pcb_track t = { 0 };
+	struct path q = { NULL, 0 };
+	struct path stub[2] = { { NULL, 0 }, { NULL, 0 } };
+	struct path all = { NULL, 0 };
+	size_t e[2] = { pr->e[0], pr->e[1] };
+	double near[2] = { 0, 0 };
+	double s[2] = { 0, 0 };
+	long i[2] = { 0, 0 };
+	int ok = 0;
+
+	t.n = pr->p.n;
+	t.xy = pr->p.xy;
+	beside(&t, side * pr->d, &q);
+	if (q.n < 2) {
+		(void)snprintf(pr->why, sizeof pr->why, "no run beside it");
+		free(q.xy);
+		return 0;
+	}
+	near[0] = run_near(rt, &q, &ne->e[e[0]]);
+	near[1] = run_near(rt, &q, &ne->e[e[1]]);
+	if (near[0] > near[1]) {
+		double far = near[0];
+
+		near[0] = near[1];
+		near[1] = far;
+		e[0] = pr->e[1];
+		e[1] = pr->e[0];
+	}
+	i[0] = (long)ceil(near[0] / CELL);
+	i[1] = (long)floor(near[1] / CELL);
+	if (run_stretch(rt, pr, &q, i)) {
+		// An end not moved in: at the very point nearest its pad.
+		s[0] = (double)i[0] * CELL;
+		s[1] = (double)i[1] * CELL;
+		if (s[0] - near[0] < CELL && run_clear(rt, pr, &q, near[0])) {
+			s[0] = near[0];
+		}
+		if (near[1] - s[1] < CELL && run_clear(rt, pr, &q, near[1])) {
+			s[1] = near[1];
+		}
+		ok = run_stub(rt, pr, &q, &s[0], s[1], &ne->e[e[0]],
+			      &stub[0]) &&
+		     run_stub(rt, pr, &q, &s[1], s[0], &ne->e[e[1]], &stub[1]);
+	}
+	if (ok) {
+		char *ka = pcb_pad_key(&rt->b, ne->e[e[0]].part,
+				       ne->e[e[0]].pad);
+		char *kb = pcb_pad_key(&rt->b, ne->e[e[1]].part,
+				       ne->e[e[1]].pad);
+		double len = 0;
+
+		// The piece of the first end backward, the run corner for
+		// corner, and the piece of the second end.
+		for (size_t k = stub[0].n; k > 0; k--) {
+			add_corner(&all, stub[0].xy + (2 * k) - 2);
+		}
+		for (size_t k = 1; k + 1 < q.n; k++) {
+			len += hypot(q.xy[2 * k] - q.xy[(2 * k) - 2],
+				     q.xy[(2 * k) + 1] - q.xy[(2 * k) - 1]);
+			if (len > s[0] && len < s[1]) {
+				add_corner(&all, q.xy + (2 * k));
+			}
+		}
+		for (size_t k = 0; k < stub[1].n; k++) {
+			add_corner(&all, stub[1].xy + (2 * k));
+		}
+		add_link_track(rt, &pr->cn, ka, kb, all);
+		if (rt->all->verbose) {
+			(void)fprintf(stderr,
+				      "%s: %s to %s, %.3f wide, beside its "
+				      "pair for %.3f mm\n",
+				      rt->b.net[pr->cn.net].name, ka, kb,
+				      pr->cn.w, s[1] - s[0]);
+		}
+		free(ka);
+		free(kb);
+	}
+	free(stub[0].xy);
+	free(stub[1].xy);
+	free(q.xy);
+	return ok;
+}
+
+// The side of the track of pr that end e of ne lies on: 1 its left, -1
+// its right, by the segment nearest it.
+static int pair_way(const struct router *rt, const struct net_ends *ne,
+		    const struct pair *pr, size_t e)
+{
+	struct pcb_spot s;
+	double bd = FAR;
+	int side = 1;
+
+	pcb_spot(&rt->b, &rt->b.part[ne->e[e].part], ne->e[e].pad, &s);
+	for (size_t k = 1; k < pr->p.n; k++) {
+		const double *c = &pr->p.xy[(2 * k) - 2];
+		struct pcb_seg g = { { c[0], c[1] }, { c[2], c[3] } };
+		double d = pcb_seg_dist((struct pcb_pt){ s.x, s.y }, g);
+
+		if (d < bd) {
+			bd = d;
+			side = ((c[2] - c[0]) * (s.y - c[1])) -
+					       ((c[3] - c[1]) * (s.x - c[0])) <
+				       0 ?
+				       -1 :
+				       1;
+		}
+	}
+	return side;
+}
+
+static int route_net(struct router *rt, int n, const char **who);
+
+// Carries out statement st (number si of the source), a pair with the
+// net of ne its second: the first net is routed (if not yet), then the
+// second net's two pads farthest apart are joined by one connection
+// that runs beside the first net's longest track, their copper GAP
+// apart (rule clearance by default), on the side its ends lie on, or
+// else the other (pair_side).  With no run on either side it is a
+// fault, told once, and the net is routed as any other.  Returns 0 if
+// the first net finds no way.
+static int pair_net(struct router *rt, struct net_ends *ne,
+		    const struct pcb_stmt *st, size_t si)
+{
+	int a = net_of_name(rt, st->w[1]);
+	const struct pcb_track *t = NULL;
+	struct pair pr;
+	struct pair one;
+	double gap = st->n == 4 ? strtod(st->w[3], NULL) : rt->b.clearance;
+	double far = -1;
+	const char *who = "";
+	char *ka = NULL;
+	char *kb = NULL;
+	int way = 0;
+	int ok = 0;
+
+	if (a < 0 || a == ne->net || rt->b.net[a].plane >= 0 ||
+	    gap < rt->b.clearance || rt->pairs > PAIR_DEEP) {
+		if (!rt->told[si]) {
+			pcb_error(&rt->b, st->line,
+				  "pair NET NET [GAP], two nets routed on "
+				  "the top, GAP no less than the clearance");
+		}
+		rt->told[si] = 1;
+		return 1;
+	}
+	memset(&pr, 0, sizeof pr);
+	for (size_t i = 0; i < ne->m; i++) {
+		for (size_t j = i + 1; j < ne->m; j++) {
+			struct pcb_spot x;
+			struct pcb_spot y;
+
+			pcb_spot(&rt->b, &rt->b.part[ne->e[i].part],
+				 ne->e[i].pad, &x);
+			pcb_spot(&rt->b, &rt->b.part[ne->e[j].part],
+				 ne->e[j].pad, &y);
+			if (hypot(x.x - y.x, x.y - y.y) > far) {
+				far = hypot(x.x - y.x, x.y - y.y);
+				pr.e[0] = i;
+				pr.e[1] = j;
+			}
+		}
+	}
+	if (far < 0 || ne->g[pr.e[0]] == ne->g[pr.e[1]]) {
+		return 1;
+	}
+	if (!net_waits(rt, (size_t)a) && net_in_scope(rt, (size_t)a)) {
+		rt->pairs++;
+		ok = route_net(rt, a, &who);
+		rt->pairs--;
+		if (!ok) {
+			return 0;
+		}
+	}
+	t = long_track(rt, a);
+	if (!t) {
+		return 1; // Nothing to run beside yet.
+	}
+	ka = pcb_pad_key(&rt->b, ne->e[pr.e[0]].part, ne->e[pr.e[0]].pad);
+	kb = pcb_pad_key(&rt->b, ne->e[pr.e[1]].part, ne->e[pr.e[1]].pad);
+	pr.cn.net = ne->net;
+	pr.cn.w = pcb_link_width(&rt->b, ne->net, ka, kb);
+	free(ka);
+	free(kb);
+	pr.d = (t->w / 2) + gap + (pr.cn.w / 2) + SNAP;
+	pr.p.n = t->n;
+	pr.p.xy = pcb_alloc((2 * t->n) * sizeof *pr.p.xy);
+	memcpy(pr.p.xy, t->xy, (2 * t->n) * sizeof *pr.p.xy);
+	way = pair_way(rt, ne, &pr, pr.e[0]) + pair_way(rt, ne, &pr, pr.e[1]) <
+			      0 ?
+		      -1 :
+		      1;
+	ok = pair_side(rt, ne, &pr, way);
+	one = pr;
+	ok = ok || pair_side(rt, ne, &pr, -way);
+	free(pr.p.xy);
+	if (ok) {
+		groups(rt, ne);
+	} else if (!rt->told[si]) {
+		pcb_error(&rt->b, st->line,
+			  "pair: %s beside %s: %s; on its other side: %s",
+			  rt->b.net[ne->net].name, rt->b.net[a].name, one.why,
+			  pr.why);
+		rt->told[si] = 1;
+	}
+	return 1;
+}
+
 // Routes signal net n: joins its groups of pads by connections, those
-// its forks name first, then those of its paths and widths, then the
-// nearest pad not joined to the nearest joined.  Returns 0 if a pad
+// its forks name first, then those of its paths and widths, then that
+// of a pair it is the second of, then the nearest pad not joined to the
+// nearest joined.  Returns 0 if a pad
 // finds no way, and *who says which, from which, and where it got stuck.
 static int route_net(struct router *rt, int n, const char **who)
 {
@@ -2317,6 +2874,11 @@ static int route_net(struct router *rt, int n, const char **who)
 	}
 	for (size_t i = 0; ok && i < rt->b.nstmt; i++) {
 		ok = path_net(rt, &ne, &rt->b.stmt[i]);
+	}
+	for (size_t i = 0; ok && i < rt->b.nstmt; i++) {
+		if (is_pair(rt, &rt->b.stmt[i], n)) {
+			ok = pair_net(rt, &ne, &rt->b.stmt[i], i);
+		}
 	}
 	while (ok && nearest_pair(rt, &ne, ij)) {
 		ok = join_to(rt, &ne, ij[0], ij[1]);
@@ -3230,6 +3792,34 @@ static void keep_forks(struct router *rt)
 	}
 }
 
+// The copper of the second net of a pair is kept only with the first
+// net's: with all of it there and kept.
+static void keep_pairs(struct router *rt)
+{
+	for (size_t s = 0; s < rt->b.nstmt; s++) {
+		const struct pcb_stmt *st = &rt->b.stmt[s];
+		int a = -1;
+		int b = -1;
+		int kept = 0;
+
+		if (strcmp(st->w[0], "pair") != 0 || st->n < 3) {
+			continue;
+		}
+		a = net_of_name(rt, st->w[1]);
+		b = net_of_name(rt, st->w[2]);
+		for (size_t l = 0; l < rt->nkept; l++) {
+			if (rt->b.link[l].net == a && a >= 0) {
+				kept = kept < 0 || !rt->kept[l] ? -1 : 1;
+			}
+		}
+		for (size_t l = 0; kept <= 0 && l < rt->nkept; l++) {
+			if (rt->b.link[l].net == b && b >= 0) {
+				rt->kept[l] = 0;
+			}
+		}
+	}
+}
+
 // Whether the point of tee l lies on the copper of another connection
 // of its net kept: a segment of its tracks, or a via.
 static int on_kept(const struct router *rt, size_t l)
@@ -3504,6 +4094,8 @@ static int pass(const struct pcb_run *r)
 			rt->padnet[q][k] = pcb_net_of(&rt->b, q, k);
 		}
 	}
+	rt->told = pcb_alloc((rt->b.nstmt + 1) * sizeof *rt->told);
+	memset(rt->told, 0, (rt->b.nstmt + 1) * sizeof *rt->told);
 	fresh = pcb_alloc((rt->b.nnet + 1) * sizeof *fresh);
 	order = pcb_alloc((rt->b.nnet + 1) * sizeof *order);
 	words = (char **)pcb_alloc((rt->b.nnet + 1) * sizeof *words);
@@ -3517,6 +4109,7 @@ static int pass(const struct pcb_run *r)
 	rt->kept = pcb_alloc((rt->nkept + 1) * sizeof *rt->kept);
 	keep_links(rt, fresh, ours);
 	keep_forks(rt);
+	keep_pairs(rt);
 	keep_tees(rt);
 	rip_fresh(rt);
 	net_order(rt, order);
@@ -3546,6 +4139,7 @@ static int pass(const struct pcb_run *r)
 	free(order);
 	free((void *)words);
 	free(rt->kept);
+	free(rt->told);
 	pcb_free(&rt->b);
 	free(rt);
 	return status;

@@ -87,8 +87,10 @@ that point, to its pad), then the pins of its
 statements, each next pin to the pad of the pin before, then the
 pins of its
 .B width
-statements, pad to pad, then the nearest pad not yet joined to the
-copper of the nearest joined, by the cheapest path over a grid of 0.05
+statements, pad to pad, then the connection of a
+.B pair
+statement it is the second net of (below), then the nearest pad not yet
+joined to the copper of the nearest joined, by the cheapest path over a grid of 0.05
 mm in eight ways laid through the first pad's center, keeping the
 clearance from all copper of other nets (a run between two cells as
 well as the cells, and the lock's rounding) and the edge rule from the
@@ -153,6 +155,25 @@ the other (as
 .IR pcbcheck (1)
 notes them), is made anew whole.
 A net that finds no way is put first and all are routed again.
+The second net of a
+.B pair
+statement
+.RI ( pcb (5):
+pair NET NET [GAP]) is routed after the first, whatever the order: its
+two pads farthest apart are joined by one track that runs beside the
+first net's longest track, the run moved over from that track by half
+the two widths and the gap and met corner for corner (a segment too
+short to be left inside two turns is left out), on the side the two
+pads lie on, else on the other.
+The run is the longest stretch clear of all other copper and the edge,
+checked every 0.05 mm, between the points nearest the two pads; from
+each end of it a piece is routed to its pad as a connection from a
+point of a net's copper is, leaving the run onward or sideways, and
+from 1 mm further in, up to 4 times, while it finds no way.
+With no such stretch at least 1 mm long and half the way between the
+two points, or no way to a pad, on either side, it is a fault, told
+once, the net is routed as any other, and the exit status is 1.
+Its copper is kept only while all the first net's is.
 With
 .B \-v
 each net and via is told on stderr; a part is named by its name and

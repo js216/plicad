@@ -977,6 +977,9 @@ char *pcb_net_words(const struct pcb *b, size_t k)
 		if ((!strcmp(st->w[0], "path") || !strcmp(st->w[0], "fork")) &&
 		    st->n >= 2) {
 			about = !strcmp(st->w[1], b->net[k].name);
+		} else if (!strcmp(st->w[0], "pair") && st->n >= 3) {
+			// The second net's copper is made beside the first's.
+			about = !strcmp(st->w[2], b->net[k].name);
 		} else if (!strcmp(st->w[0], "via") && st->n == 3) {
 			struct pcb_end at = { 0, 0 };
 
@@ -2163,7 +2166,7 @@ static int copied(const struct pcb *b, const struct pcb_copy *cp,
 	}
 	if (strcmp(k, "ref") != 0 && strcmp(k, "width") != 0 &&
 	    strcmp(k, "path") != 0 && strcmp(k, "fork") != 0 &&
-	    strcmp(k, "via") != 0) {
+	    strcmp(k, "pair") != 0 && strcmp(k, "via") != 0) {
 		return 0;
 	}
 	for (int i = 1; i < st->n; i++) {

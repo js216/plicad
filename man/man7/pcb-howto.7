@@ -82,6 +82,9 @@ one at its pin that no track joins to it, or
 one the copper from the pin reaches only past another part's pad, or,
 on a supply joined by tracks (no plane), with a series part (a bead, a
 resistor) against its ground pad.
+A signal and its reference or return that go a long way go together:
+pair NET NET lays the second beside the first, at the clearance, so the
+loop between them stays small; it is no differential pair.
 .SH STATEMENTS
 .nf
 fix PART at X Y [rot R] [bottom]      only where the mechanics put it
@@ -96,6 +99,7 @@ place PART|GROUP near THING [WAY] [GAP]  the nearest clear room by a
 block GROUP                           laid out alone, then moved whole
 block GROUP as GROUP                  a copy of the second block
 path NET PIN PIN...                   the net's pins wired in this order
+pair NET NET [GAP]                    the second net beside the first
 width NET W | width PIN PIN W         track width, net or one stretch
 class CLASS width W                   track width of a class of nets
 via PIN WAY                           the way its plane via goes

@@ -64,6 +64,8 @@
 #define FAR 1e300 // Beyond any length.
 #define NEAR_FAR 1e299 // A length below this is reached.
 #define ROOM_MOST 5.0 // The most room told of a side, in mm.
+#define PAIR_STEP 0.1 // The step along the second net of a pair, in mm.
+#define PAIR_SHARE 10 // A pair may run apart for one part in this many.
 enum {
 	BOX = 4, // The corners of a box,
 	BOX_XY = 2 * BOX, // and their coordinates.
@@ -2203,6 +2205,110 @@ static void doubled(const struct check *ck)
 	}
 }
 
+// How far point p is from the tracks of net n on the top, less half
+// the width of the nearest: to the edge of its copper.
+static double off_net(const struct pcb *b, int n, struct pcb_pt p)
+{
+	double best = FAR;
+
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+
+		for (size_t j = 1; t->net == n && t->layer == 0 && j < t->n;
+		     j++) {
+			struct pcb_seg s = {
+				{ t->xy[(2 * j) - 2], t->xy[(2 * j) - 1] },
+				{ t->xy[2 * j], t->xy[(2 * j) + 1] }
+			};
+
+			best = fmin(best, pcb_seg_dist(p, s) - (t->w / 2));
+		}
+	}
+	return best;
+}
+
+// Notes the nets of each pair statement (pair NET NET [GAP]) that run
+// apart: the second's tracks on the top are walked in steps of
+// PAIR_STEP, a step beside the first while its copper is no farther
+// from the first's than twice the gap; of each track, the way from its
+// first step beside to its last is common, and the steps not beside in
+// it are apart.  A pair apart for more than a tenth of its common way,
+// or beside nowhere, is noted, with where it first parts.
+static void paired(const struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		long n[2] = { -1, -1 };
+		double gap = b->clearance;
+		double common = 0;
+		double apart = 0;
+		struct pcb_pt at = { 0, 0 };
+
+		if (strcmp(st->w[0], "pair") != 0 || st->n < 3 || st->n > 4) {
+			continue;
+		}
+		for (size_t k = 0; k < b->nnet; k++) {
+			n[0] = !strcmp(b->net[k].name, st->w[1]) ? (long)k : n[0];
+			n[1] = !strcmp(b->net[k].name, st->w[2]) ? (long)k : n[1];
+		}
+		if (n[0] < 0 || n[1] < 0 || b->net[n[0]].waits ||
+		    b->net[n[1]].waits) {
+			continue;
+		}
+		if (st->n == 4) {
+			gap = strtod(st->w[3], NULL);
+		}
+		for (size_t t = 0; t < b->ntrack; t++) {
+			const struct pcb_track *u = &b->track_[t];
+			double off = 0; // Apart since the last step beside.
+			struct pcb_pt from = { 0, 0 };
+			int met = 0;
+
+			for (size_t j = 1; u->net == n[1] && u->layer == 0 &&
+					   j < u->n;
+			     j++) {
+				const double *e = &u->xy[(2 * j) - 2];
+				double len = hypot(e[2] - e[0], e[3] - e[1]);
+				int steps = 1 + (int)(len / PAIR_STEP);
+
+				for (int k = 0; k < steps; k++) {
+					struct pcb_pt p = {
+						e[0] + ((e[2] - e[0]) * k / steps),
+						e[1] + ((e[3] - e[1]) * k / steps)
+					};
+
+					if (off_net(b, (int)n[0], p) -
+						    (u->w / 2) >
+					    (2 * gap) + SLACK) {
+						from = off > 0 ? from : p;
+						off += met ? len / steps : 0;
+						continue;
+					}
+					if (off > 0 && apart <= 0) {
+						at = from;
+					}
+					common += off + (len / steps);
+					apart += off;
+					off = 0;
+					met = 1;
+				}
+			}
+		}
+		if (common <= 0) {
+			printf("%s:%d: note: the pair %s and %s run nowhere "
+			       "side by side\n",
+			       b->file, st->line, st->w[1], st->w[2]);
+		} else if (apart > common / PAIR_SHARE) {
+			printf("%s:%d: note: the pair %s and %s run apart for "
+			       "%.1f mm of %.1f, first from %.3f %.3f\n",
+			       b->file, st->line, st->w[1], st->w[2], apart,
+			       common, at.x, at.y);
+		}
+	}
+}
+
 // Prints the length of the tracks of each net and its vias.
 static void print_lengths(const struct pcb *b)
 {
@@ -2280,6 +2386,7 @@ int main(int argc, char **argv)
 	check_nets(&ctx);
 	notes(&ctx);
 	doubled(&ctx);
+	paired(&ctx);
 	if (room) {
 		rooms(&ctx);
 	}
