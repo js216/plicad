@@ -714,7 +714,7 @@ struct later {
 	long pid; // Of a class, its pin once known, or -1.
 };
 
-enum { WIRE, FLAG, NC, CLASS, ABOUT };
+enum { WIRE, FLAG, NC, CLASS, ABOUT, BADGE };
 
 static const int way_dx[4] = { 1, 0, -1, 0 };
 static const int way_dy[4] = { 0, 1, 0, -1 };
@@ -4489,6 +4489,45 @@ static void read_symbol(struct reader *rd, char **w, int n)
 	}
 }
 
+// A badge statement: badge WAY [of PART...], the side of its box where
+// the note badges of the group open stand, and the parts whose box
+// that is, each looked up once all are read.  One to a group.
+static void read_badge(struct reader *rd, char **w, int n)
+{
+	struct sch_badge bd = { NULL, n > 1 ? side_of(w[1]) : -1, rd->line_no,
+				NULL, 0 };
+
+	if (!rd->depth) {
+		fault(rd->faults, "%s: badge is said in a group", rd->where);
+		return;
+	}
+	if (bd.way < 0 || (n > 2 && (n == 3 || strcmp(w[2], "of") != 0))) {
+		fault(rd->faults,
+		      "%s: badge takes left, right, above or below, and "
+		      "then of and parts",
+		      rd->where);
+		return;
+	}
+	for (size_t i = 0; i < rd->s->nbadge; i++) {
+		if (!strcmp(rd->s->badge[i].group, rd->group_path)) {
+			fault(rd->faults,
+			      "%s: group %s has a badge statement already "
+			      "(line %d)",
+			      rd->where, rd->group_path, rd->s->badge[i].line);
+			return;
+		}
+	}
+	bd.group = sch_strdup(rd->group_path);
+	rd->s->badge = grow(rd->s->badge, rd->s->nbadge, sizeof *rd->s->badge);
+	rd->s->badge[rd->s->nbadge++] = bd;
+	for (int i = 3; i < n; i++) {
+		struct later l = new_later(rd, BADGE);
+
+		l.ref[0] = sch_strdup(w[i]);
+		push_later(rd, &l);
+	}
+}
+
 // An about statement: about PART..., the parts outside the group open
 // that its notes speak of, each looked up once all are read.
 static void read_about(struct reader *rd, char **w, int n)
@@ -4525,6 +4564,8 @@ static void read_statement(struct reader *rd, char **w, int n)
 		read_class(rd, w, n);
 	} else if (!strcmp(w[0], "about") && n >= 2) {
 		read_about(rd, w, n);
+	} else if (!strcmp(w[0], "badge")) {
+		read_badge(rd, w, n);
 	} else if (!strcmp(w[0], "wire") && (n == 4 || n == WIRE_WORDS) &&
 		   !strcmp(w[2], "to")) {
 		read_wire(rd, w, n);
@@ -4740,6 +4781,43 @@ static void resolve_about(struct reader *rd, const struct later *l)
 	rd->s->about[rd->s->nabout++] = ab;
 }
 
+// Records the part of a badge statement, l, with the badge of the
+// group it is said in: a part of the group or one its about statements
+// name, else a fault.
+static void resolve_badge(struct reader *rd, const struct later *l)
+{
+	long q = part_or_pin(rd, (struct scoped){ l->ref[0], l->scope });
+	size_t n = strlen(l->scope);
+	struct sch_badge *bd = NULL;
+	const char *name = NULL;
+	int ok = 0;
+
+	at_line(rd, l->line);
+	for (size_t i = 0; i < rd->s->nbadge; i++) {
+		if (!strcmp(rd->s->badge[i].group, l->scope)) {
+			bd = &rd->s->badge[i];
+		}
+	}
+	if (q < 0 || !bd) {
+		return;
+	}
+	name = rd->s->part[q].name;
+	ok = !strncmp(name, l->scope, n) && name[n] == '.';
+	for (size_t i = 0; i < rd->s->nabout; i++) {
+		ok = ok || (!strcmp(rd->s->about[i].group, l->scope) &&
+			    !strcmp(rd->s->about[i].part, name));
+	}
+	if (!ok) {
+		fault(rd->faults,
+		      "%s: %s is no part of group %s and none its about "
+		      "statements name",
+		      rd->where, name, l->scope);
+		return;
+	}
+	bd->part = (char **)grow((void *)bd->part, bd->npart, sizeof *bd->part);
+	bd->part[bd->npart++] = sch_strdup(name);
+}
+
 static void resolve_later(struct reader *rd, size_t i)
 {
 	const struct later *l = &rd->laters[i];
@@ -4751,6 +4829,9 @@ static void resolve_later(struct reader *rd, size_t i)
 	if (l->kind == ABOUT) {
 		resolve_about(rd, l);
 		return;
+	}
+	if (l->kind == BADGE) {
+		return; // After every about statement: resolve_all.
 	}
 	a = pin_of(rd, (struct scoped){ l->ref[0], l->scope });
 	if (l->kind == WIRE) {
@@ -4797,6 +4878,11 @@ static void resolve_all(struct reader *rd)
 	}
 	for (size_t i = 0; i < rd->nlaters; i++) {
 		resolve_later(rd, i);
+	}
+	for (size_t i = 0; i < rd->nlaters; i++) {
+		if (rd->laters[i].kind == BADGE) {
+			resolve_badge(rd, &rd->laters[i]);
+		}
 	}
 	// The ports of the sheet are drawn, as flags.
 	for (size_t i = 0; i < rd->naliases; i++) {
@@ -5132,7 +5218,8 @@ static void count_part(struct reader *rd, char **w, int n)
 	static const char *const said[] = { "group", "end",   "note",
 					    "port",  "nc",    "class",
 					    "about", "wire",  "field",
-					    "title", "sheet", "scale" };
+					    "title", "sheet", "scale",
+					    "badge" };
 	const struct sch_shape *sh = NULL;
 	const char *value = NULL;
 	const char *prefix = NULL;

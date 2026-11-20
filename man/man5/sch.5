@@ -28,6 +28,7 @@ end
 port NAME PIN
 note TEXT
 about PART...
+badge SIDE [of PART...]
 KIND NAME [VALUE] [rating R] [mpn M] [side WAY] [flip]
                         [flat | upright] [PLACE]
 wire PIN to PIN [WAY]
@@ -120,6 +121,38 @@ names as seen from the group (a pin names its part: about sel.sw);
 schdraw passes them to the viewers, which light them with the notes,
 and nothing else changes.
 A name that is no part or pin is a fault.
+A group with notes and no part of its own (notes about parts that
+stand elsewhere) has for its box, where its note badges go, the box of
+the parts its about statements name.
+.B badge
+.I SIDE
+in a group, SIDE left, right, above or below, has the note badges of
+the group stand beside the box of the bodies of its parts on that
+side, in the middle of the box across the way, as near as they are
+clear; several notes stack along the side.
+With
+.B of
+.I PART...
+they stand so beside the box of the parts named alone, each a part of
+the group or one its about statements name: a note about five rows of
+capacitors, all named with about, whose badge stands left of the first
+row.
+Without the statement the badges go where
+.IR schdraw (1)
+finds room at a corner of the group's box.
+One badge statement to a group: a second is a fault, and so are a side
+that is none of the four, a part named that is neither of the group
+nor in its about statements, and the statement outside any group.
+It is a statement of its own, and no word of note, because the text
+of a note may start with any word.
+.PP
+.nf
+group first
+  note the 10N capacitors of the first row go right at the pins
+  about c1 c2 c3 c4 c5 c6 c7 c8
+  badge left of c1 c2 c3 c4
+end
+.fi
 .SS Parts
 A part statement starts with its kind, the name of a symbol (resistor,
 capacitor, inductor, ferrite, diode, tvs, opamp, bnc, ...), and the

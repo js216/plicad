@@ -149,6 +149,17 @@ struct sch_about {
 	char *group, *part;
 };
 
+// A badge statement of a group, by the group's path: the side of the
+// box its note badges stand by (SCH_R ... SCH_D, for right, above, left
+// and below), its line, and the parts whose box that is, by their full
+// names; none for the box of the whole group.
+struct sch_badge {
+	char *group;
+	int way, line;
+	char **part;
+	size_t npart;
+};
+
 // A page of the source, read: its number and name, and the pages of the
 // whole file.
 struct sch {
@@ -171,6 +182,8 @@ struct sch {
 	size_t nnote;
 	struct sch_about *about;
 	size_t nabout;
+	struct sch_badge *badge;
+	size_t nbadge;
 	char **lib;
 	size_t nlib;
 	// The room the drawing keeps, in points at scale 1, from the clear

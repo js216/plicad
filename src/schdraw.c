@@ -2176,6 +2176,7 @@ struct note_row {
 	size_t first, n;
 	double side;
 	int foot; // Whether all the group's parts stand in the row at the foot.
+	int way; // The side a badge statement says (SCH_R ...), or -1.
 };
 
 // Whether a note's box of the row nr, in points of the drawing, is
@@ -2230,17 +2231,40 @@ static int same_group(const char *g, const char *h)
 	return !h;
 }
 
+// Widens the box e to the body of the part of the name, if it is on
+// the page.
+static void add_body(struct draw *dr, const char *name, double e[4])
+{
+	double c[4];
+
+	for (size_t k = 0; k < dr->sch.npart; k++) {
+		if (!strcmp(dr->sch.part[k].name, name) && body(dr, k, c)) {
+			e[0] = fmin(e[0], c[0]);
+			e[1] = fmin(e[1], c[1]);
+			e[2] = fmax(e[2], c[2]);
+			e[3] = fmax(e[3], c[3]);
+		}
+	}
+}
+
 // The box of the bodies of the parts of group g (of all parts for NULL)
-// into e; the middle of the room r if none.
+// into e; of a group with no part of its own, of the parts its about
+// statements name; of a group with a badge statement that names parts,
+// bd, of those parts alone; the middle of the room r if none.
 static void group_box(struct draw *dr, const char *g, const double r[4],
-		      double e[4])
+		      double e[4], const struct sch_badge *bd)
 {
 	size_t gl = g ? strlen(g) : 0;
 	double c[4];
+	int got = 0;
 
 	e[0] = e[1] = BEST_NONE;
 	e[2] = e[3] = -BEST_NONE;
-	for (size_t k = 0; k < dr->sch.npart; k++) {
+	for (size_t k = 0; bd && k < bd->npart; k++) {
+		add_body(dr, bd->part[k], e);
+	}
+	got = e[2] >= e[0];
+	for (size_t k = 0; !got && k < dr->sch.npart; k++) {
 		if (dr->sch.part[k].dev->shape->flag ||
 		    (g && (strncmp(dr->sch.part[k].name, g, gl) != 0 ||
 			   dr->sch.part[k].name[gl] != '.'))) {
@@ -2251,6 +2275,12 @@ static void group_box(struct draw *dr, const char *g, const double r[4],
 		e[1] = fmin(e[1], c[1]);
 		e[2] = fmax(e[2], c[2]);
 		e[3] = fmax(e[3], c[3]);
+	}
+	got = e[2] >= e[0];
+	for (size_t i = 0; g && !got && i < dr->sch.nabout; i++) {
+		if (!strcmp(dr->sch.about[i].group, g)) {
+			add_body(dr, dr->sch.about[i].part, e);
+		}
 	}
 	if (e[2] < e[0]) {
 		e[0] = e[2] = (r[0] + r[2]) / 2;
@@ -2323,6 +2353,40 @@ static int row_at(struct draw *dr, const struct note_row *nr, struct corner co,
 	return ok;
 }
 
+// Places the row of note boxes beside the box of its group on the side
+// its badge statement says, step half units of the grid out from where
+// they are NOTE_ROOM off the box: stacked along that side, 2 apart, the
+// stack centered on the box across the way, the first note on top or
+// at the left.  Returns whether all are clear there.
+static int row_beside(struct draw *dr, const struct note_row *nr, int step)
+{
+	const double *e = nr->e;
+	double side = nr->side;
+	double len = ((double)nr->n * (side + 2)) - 2;
+	double d = NOTE_ROOM + (step * GRID / 2);
+	int flat = nr->way == SCH_U || nr->way == SCH_D; // A row, not a pile.
+	double x = flat		    ? ((e[0] + e[2]) / 2) - (len / 2) :
+		   nr->way == SCH_R ? e[2] + d :
+				      e[0] - d - side;
+	double y = !flat	    ? ((e[1] + e[3]) / 2) + (len / 2) - side :
+		   nr->way == SCH_U ? e[3] + d :
+				      e[1] - d - side;
+	int ok = 1;
+
+	dr->nnote_box = nr->first;
+	for (size_t m = 0; ok && m < nr->n; m++) {
+		double *nb = dr->note_box[dr->nnote_box];
+
+		nb[0] = x + (flat ? (double)m * (side + 2) : 0);
+		nb[1] = y - (flat ? 0 : (double)m * (side + 2));
+		nb[2] = nb[0] + side;
+		nb[3] = nb[1] + side;
+		ok = note_clear(dr, nb, nr, NOTE_ROOM);
+		dr->nnote_box += ok ? 1 : 0;
+	}
+	return ok;
+}
+
 // Places the row of note boxes: each corner in turn, a step further out
 // each round: the upper left, the upper right, the lower left, the
 // lower right, the row going out from the box.  In a first pass a
@@ -2340,6 +2404,14 @@ static int place_row(struct draw *dr, const struct note_row *nr)
 	static const double rooms[2] = { NOTE_WIDE, NOTE_ROOM };
 	static const int steps[2] = { NOTE_WIDE_STEPS, NOTE_STEPS };
 
+	for (int step = 0; nr->way >= 0 && step < NOTE_STEPS; step++) {
+		if (row_beside(dr, nr, step)) {
+			return 1;
+		}
+	}
+	if (nr->way >= 0) {
+		return 0;
+	}
 	for (int pass = nr->foot ? 1 : 0; pass < 2; pass++) {
 		for (int step = 0; step < steps[pass]; step++) {
 			for (int k = nr->foot ? ABOVE : 0;
@@ -2438,12 +2510,20 @@ static void write_notes(struct draw *dr, const double room[4])
 	for (size_t i = 0; i < dr->sch.nnote; i++) {
 		const char *g = dr->sch.note[i].group;
 		struct note_row nr = { r, { 0, 0, 0, 0 },    dr->nnote_box,
-				       0, NOTE_BOX / dr->sc, 0 };
+				       0, NOTE_BOX / dr->sc, 0,
+				       -1 };
+		const struct sch_badge *bd = NULL;
 
 		if (done[i]) {
 			continue;
 		}
-		group_box(dr, g, r, nr.e);
+		for (size_t j = 0; g && j < dr->sch.nbadge; j++) {
+			if (!strcmp(dr->sch.badge[j].group, g)) {
+				bd = &dr->sch.badge[j];
+				nr.way = bd->way;
+			}
+		}
+		group_box(dr, g, r, nr.e, bd);
 		nr.foot = all_in_row(dr, g);
 		for (size_t j = i; j < dr->sch.nnote; j++) {
 			nr.n += !done[j] &&
