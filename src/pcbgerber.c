@@ -7,13 +7,14 @@
 // Reads the source (pcb(5)), its netlist and footprints, and the lock,
 // and writes into DIR one RS-274X file for each copper layer, named
 // after the layer (top.gbr, in1.gbr, ..., bottom.gbr), the outline
-// (edge.gbr), the solder mask and paste of the top (topmask.gbr,
-// toppaste.gbr), the courtyards and silkscreen of each side (topcourt,
-// bottomcourt, topsilk, bottomsilk) and the Excellon drill file
-// (drill.drl), in mm with six decimals; what each layer draws is
-// pcbplot's.  Each pad carries the name
-// of its part (TO.C, the name from the schematic) and each object its
-// net (TO.N), so a viewer can name what is under the mouse.
+// (edge.gbr), the solder mask and paste of each side (topmask.gbr,
+// toppaste.gbr, bottommask.gbr, bottompaste.gbr), the courtyards and
+// silkscreen of each side (topcourt, bottomcourt, topsilk, bottomsilk)
+// and the Excellon drill file (drill.drl), in mm with six decimals, all
+// seen from the top; what each layer draws is pcbplot's.  Each pad
+// carries the name of its part (TO.C, the name from the schematic) and
+// each object its net (TO.N), so a viewer can name what is under the
+// mouse.
 
 #include "pcbplot.h"
 #include "pcbsrc.h"

@@ -19,11 +19,24 @@ pcbgerber \- write the Gerber and drill files of a board
 writes into
 .I dir
 one RS-274X file for each copper layer, named after it (top.gbr,
-in1.gbr, ..., bottom.gbr), the outline (edge.gbr), the top solder mask
-and paste (topmask.gbr, toppaste.gbr), the silkscreen of each side
-(topsilk.gbr, bottomsilk.gbr), the outlines of the courtyards
-(topcourt.gbr, bottomcourt.gbr, a drawing only) and the Excellon
-drill file (drill.drl), in mm.
+in1.gbr, ..., bottom.gbr), the outline (edge.gbr), the solder mask and
+paste of each side (topmask.gbr, toppaste.gbr, bottommask.gbr,
+bottompaste.gbr), the silkscreen of each side (topsilk.gbr,
+bottomsilk.gbr), the outlines of the courtyards (topcourt.gbr,
+bottomcourt.gbr, a drawing only) and the Excellon drill file
+(drill.drl), in mm.
+Every file is seen from the top, the bottom's too, as the bottom copper
+is.
+The mask of a side opens over each pad of the parts of that side,
+0.05 mm round it, and over every plated hole; the vias are tented.
+The paste of a side covers each pad of the parts of that side that
+takes paste, as large as the pad; a contact pad (nopaste,
+.IR pcbfp (5))
+and a hole take none.
+A part on the bottom has its pads there as its footprint stands seen
+from the top, turned by its rot
+.RI ( pcb (5)),
+so its mask and paste lie over its pads on bottom.gbr.
 The silkscreen is each footprint's silk lines and its part's
 designator, by its courtyard where it is clear (see
 .IR pcbcheck (1)),

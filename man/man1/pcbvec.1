@@ -26,12 +26,14 @@ a
 file for each layer
 .IR pcbgerber (1)
 writes a Gerber for, of the same name (top.vec, in1.vec, ...,
-topsilk.vec, topcourt.vec), and drill.vec, the holes as disks.
+topmask.vec, bottompaste.vec, topsilk.vec, topcourt.vec), and
+drill.vec, the holes as disks.
 Both draw the layers by one description, so the vectors are the
 Gerbers.
 Each file begins with its layer record, KiCad's name of the layer
 (F.Cu, In1.Cu, ..., B.Cu, F.Mask, F.Paste, F.Silkscreen, F.Courtyard,
-B.Silkscreen, B.Courtyard, Edge.Cuts, Drill), so a viewer knows it by
+B.Mask, B.Paste, B.Silkscreen, B.Courtyard, Edge.Cuts, Drill), so a
+viewer knows it by
 what it is, not by its name.
 The records of a part are bracketed by its name, and those of a net by
 its; a plane is a zone of its net, and each region of a plane laid

@@ -27,19 +27,33 @@ struct plotter {
 	void *ctx;
 };
 
-// A layer of the pads of the top: its file, how far each pad grows on
-// each side, and whether it takes only pads of the top and only those
-// that take paste.
+// A layer of the pads of one side: its file, how far each pad grows on
+// each side, whether it takes only pads of its side and only those that
+// take paste, and whether its side is the bottom.
 struct pad_layer {
 	struct plot_file f;
 	double grow;
 	int smd_only;
+	int bottom;
 };
 
 static const struct pad_layer top_mask = { { "topmask", "Soldermask,Top" },
 					   MASK_GROW,
+					   0,
 					   0 };
-static const struct pad_layer top_paste = { { "toppaste", "Paste,Top" }, 0, 1 };
+static const struct pad_layer top_paste = { { "toppaste", "Paste,Top" },
+					    0,
+					    1,
+					    0 };
+static const struct pad_layer bottom_mask = { { "bottommask",
+						"Soldermask,Bot" },
+					      MASK_GROW,
+					      0,
+					      1 };
+static const struct pad_layer bottom_paste = { { "bottompaste", "Paste,Bot" },
+					       0,
+					       1,
+					       1 };
 
 // Flashes pad s, grown by g on each side.
 static void pad(const struct plotter *pl, const struct pcb_spot *s, double g)
@@ -345,8 +359,11 @@ static void copper(const struct plotter *pl, int l)
 	p->end(pl->ctx);
 }
 
-// The solder mask or paste of the top, of layer t: its pads.
-static void top_pads(const struct plotter *pl, const struct pad_layer *t)
+// The solder mask or paste of one side, of layer t: the pads of its
+// side, where they stand on the board seen from the top (a part on the
+// bottom is mirrored by its place, pcb_spot), and for the mask the
+// holes.
+static void side_pads(const struct plotter *pl, const struct pad_layer *t)
 {
 	const struct pcb *b = pl->b;
 	const struct pcb_plot *p = pl->p;
@@ -360,7 +377,8 @@ static void top_pads(const struct plotter *pl, const struct pad_layer *t)
 			struct pcb_spot s;
 
 			pcb_spot(b, pt, k, &s);
-			if ((s.layer == 0 || (s.layer < 0 && !t->smd_only)) &&
+			if (((s.layer >= 0 && pt->bottom == t->bottom) ||
+			     (s.layer < 0 && !t->smd_only)) &&
 			    !(t->smd_only && pt->fp->pad[k].nopaste)) {
 				p->part(pl->ctx, pt->name);
 				pad(pl, &s, t->grow);
@@ -476,8 +494,10 @@ void pcb_plot(const struct pcb *b, const struct pcb_plot *p, void *ctx)
 	for (size_t l = 0; l < b->nlayer; l++) {
 		copper(&pl, (int)l);
 	}
-	top_pads(&pl, &top_mask);
-	top_pads(&pl, &top_paste);
+	side_pads(&pl, &top_mask);
+	side_pads(&pl, &top_paste);
+	side_pads(&pl, &bottom_mask);
+	side_pads(&pl, &bottom_paste);
 	p->begin(ctx, (struct plot_file){ "edge", "Profile,NP" });
 	rect(&pl, 0, b->board);
 	for (size_t i = 0; i < b->ncut; i++) {
