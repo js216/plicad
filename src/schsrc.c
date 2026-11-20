@@ -1276,9 +1276,23 @@ static int clear(struct reader *rd, const struct sch_part *q, long skip)
 	return 1;
 }
 
+// Whether a wire said in the source ends at pin p of part k.
+static int wired_pin(const struct reader *rd, size_t k, size_t p)
+{
+	for (size_t i = 0; i < rd->s->nhint; i++) {
+		const struct sch_hint *h = &rd->s->hint[i];
+
+		if ((h->part[0] == k && h->pin[0] == p) ||
+		    (h->part[1] == k && h->pin[1] == p)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Where the ground (or chassis) flag of a pin stands: one unit under a
-// pin that points down, one out and one down from a pin that points
-// aside.
+// pin that points down (two if a wire is said to it), one out and one
+// down from a pin that points aside.
 static void ground_spot(struct reader *rd, size_t pid, int *fx, int *fy)
 {
 	int x = 0;
@@ -1298,7 +1312,10 @@ static void ground_spot(struct reader *rd, size_t pid, int *fx, int *fy)
 		      rd->pins[pid].flag->flag);
 	}
 	*fx = x + (d == SCH_D ? 0 : way_dx[d]);
-	*fy = y - 1;
+	// Under a pin that points down, past the junction of a wire said.
+	*fy = y - 1 -
+	      (d == SCH_D &&
+	       wired_pin(rd, rd->pins[pid].part, rd->pins[pid].pin));
 }
 
 // Whether the flag of pin r is a ground or a chassis, which hangs under
@@ -1323,7 +1340,8 @@ static void put_flag(struct reader *rd, size_t i, int off)
 
 // How far out from their pins the flags of part k that point the way d
 // stand, grounds aside: as far as the farthest needs, past the branches
-// of its pin, so they stand in one column.
+// of its pin, and past the junction of a wire said to the pin, so they
+// stand in one column.
 static int column(struct reader *rd, size_t k, int d)
 {
 	const struct sch_part *q = &rd->s->part[k];
@@ -1341,6 +1359,8 @@ static int column(struct reader *rd, size_t k, int d)
 			need = r->reach + STEP;
 		} else if (strcmp(r->flag->flag, "port") == 0) {
 			need = PORT_OFF;
+		} else if (wired_pin(rd, k, p)) {
+			need = FIRST;
 		}
 		col = need > col ? need : col;
 	}
