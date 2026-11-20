@@ -248,6 +248,12 @@ The pins that statements join (a part placed from, beside or between
 pins, a wire) are wired together and to the flag among them, so rows of
 capacitors hung from several pins, each pin with a supply flag of one
 name, are so many rails, each drawn to its own flag.
+Where the statements join several pins that each have a flag, the pins
+without one are wired to the first of those in the source, and each
+other pin with a flag stands with its flag alone.
+Nothing else of the wiring follows the order of the statements; the
+designators do, and the row at the bottom, and where a part placed
+against nothing stands.
 A ground hangs under its pin; a supply, a global or a port stands at
 the end of its line, past the branches; on a pin a wire is said to,
 either stands a unit farther out, past the wire's junction.
