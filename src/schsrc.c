@@ -2105,8 +2105,7 @@ static int branches_fit(struct reader *rd, size_t k)
 
 // Moves where part k stands on part o, op, so that the first pin of k
 // on a net of o lines up with o's pin across the way, and the wire
-// between them runs straight; pins that flags join take no wire, and
-// line up nothing.
+// between them runs straight.
 static void shared_pins(struct reader *rd, size_t k, size_t o,
 			struct of_place *op)
 {
@@ -2120,9 +2119,7 @@ static void shared_pins(struct reader *rd, size_t k, size_t o,
 			struct sch_at b = { 0, 0, 0 };
 
 			if (root(rd, rd->base[k] + p) !=
-				    root(rd, rd->base[o] + r) ||
-			    rd->pins[rd->base[k] + p].flagpart >= 0 ||
-			    rd->pins[rd->base[o] + r].flagpart >= 0) {
+			    root(rd, rd->base[o] + r)) {
 				continue;
 			}
 			q->x = q->y = 0;
