@@ -153,7 +153,9 @@ The router is plain: the way of a connection longer than 7.4 mm is
 looked for in coarse cells (about 0.06 mm for each 10 mm between its
 ends; the fault tells them), and a gap that fits the track with less
 room to spare than a cell is found only by chance.
-The nets are routed once, and none is moved for another.
+The nets are routed once, and none is moved for another; a run with
+faults still writes all the copper it made, and tells every net and
+pad it could not serve, so fix them all in one round.
 A net that finds no way, or takes a long way round past such a gap,
 is helped by the source, not by another run: move a part to open the
 gap by a cell, or take away or turn the pass statement that closes the

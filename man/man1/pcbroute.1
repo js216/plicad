@@ -140,9 +140,10 @@ pass NET WAY of THING, from the box of THING out to the edge, away from
 WAY) is taken by no track of the net, as if it were copper of another
 net with no clearance to keep; a connection of the lock with a track in
 it is made anew.
-A net with no way is a fault, and each pass statement of the net is
-named after it; the net named is the one whose connection got stuck,
-the first net of a pair too when it is routed for its second.
+A connection with no way is a fault, and each pass statement of its
+net is named after the net's faults; the net named is the one whose
+connection got stuck, the first net of a pair too when it is routed for
+its second.
 Of a connection routed in sections the fault tells the cells its way
 was looked for in: the gap it should take wants that much room to
 spare, or the net another way left open.
@@ -188,9 +189,16 @@ the other (as
 .IR pcbcheck (1)
 notes them), is made anew whole.
 The nets are routed once, in one order (the fewest and nearest pads
-first), and nothing laid is moved for a later net: a net that finds no
-way is a fault at once, the nets after it are routed all the same, and
-the source is what changes (pcb-howto(7), FAULTS).
+first), and nothing laid is moved for a later net.
+A fault throws away nothing and stops nothing: a connection that finds
+no way is a fault naming its net, its pads and where it got stuck, its
+pad is left out, and the rest of its net and every net after it are
+routed all the same; so is every via made that has room, and each pad
+without is a fault of its own.
+The lock written holds all the copper made, the exit status is 1, and
+one run tells every net and pad that was not served; the source is
+what changes (pcb-howto(7), FAULTS), and the next run keeps the copper
+that still matches and makes only the rest.
 The second net of a
 .B pair
 statement
@@ -209,6 +217,8 @@ from 1 mm further in, up to 4 times, while it finds no way.
 With no such stretch at least 1 mm long and half the way between the
 two points, or no way to a pad, on either side, it is a fault, told
 once, the net is routed as any other, and the exit status is 1.
+Beside a first net that lost a connection none is laid: the second is
+routed as any other.
 Before the fault, while the lock keeps not all of the first net's
 copper, that net is routed again, 4 times at most, with the place the
 second failed at closed to it: the box of the run's points with no
