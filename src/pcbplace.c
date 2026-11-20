@@ -2338,6 +2338,12 @@ static int pass(const struct pcb_run *r)
 	if (!pl->scope) {
 		pcb_tell_copies(&pl->b);
 	}
+	if (!pl->scope && pl->b.loose) {
+		// Laid out in one go: the board's round is not laid out.
+		pcb_write_lock(&pl->b, r->out);
+		pcb_free(&pl->b);
+		return 1;
+	}
 	pl->stmt_of = pcb_alloc((pl->b.npart + 1) * sizeof *pl->stmt_of);
 	pl->anchor = pcb_alloc((pl->b.npart + 1) * sizeof *pl->anchor);
 	kept = pcb_alloc((pl->b.npart + 1) * sizeof *kept);

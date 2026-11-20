@@ -4420,6 +4420,13 @@ static int pass(const struct pcb_run *r)
 	rt->scope = r->group;
 	rt->cell = CELL;
 	pcb_read(&rt->b, r->file, r->lib, r->in, rt->scope);
+	if (!rt->scope && rt->b.loose) {
+		// Laid out in one go: the board's round is not routed.
+		pcb_write_lock(&rt->b, r->out);
+		pcb_free(&rt->b);
+		free(rt);
+		return 1;
+	}
 	rt->padnet = (int **)pcb_alloc((rt->b.npart + 1) * sizeof *rt->padnet);
 	ours = block_copper(rt);
 	for (size_t q = 0; q < rt->b.npart; q++) {

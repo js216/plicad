@@ -64,6 +64,9 @@
 #define FAR 1e300 // Beyond any length.
 #define NEAR_FAR 1e299 // A length below this is reached.
 #define ROOM_MOST 5.0 // The most room told of a side, in mm.
+// The fewest parts of a group loose in a block's round that make it
+// a block of its own.
+#define LOOSE_FEWEST 3
 #define PAIR_STEP 0.1 // The step along the second net of a pair, in mm.
 #define PAIR_SHARE 10 // A pair may run apart for one part in this many.
 enum {
@@ -2179,6 +2182,68 @@ static void rooms(const struct check *ck)
 	}
 }
 
+// Whether the group is a copy or in one, whose source is noted.
+static int of_copy(const struct pcb *b, const char *group)
+{
+	for (size_t i = 0; i < b->ncopy; i++) {
+		if (in_group(group, b->copy[i].group,
+			     strlen(b->copy[i].group))) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// A note for each group of three parts placed or more, loose in the
+// round of block s (of no block in it): it is to be a block of its own.
+static void loose_in_block(struct check *ck, size_t s)
+{
+	const struct pcb_stmt *st = &ck->b.stmt[s];
+	char **g = NULL;
+	size_t *n = NULL;
+	size_t ng = 0;
+
+	for (size_t k = 0; k < ck->b.npart; k++) {
+		const char *name = ck->b.part[k].name;
+		size_t at = strlen(st->w[1]) + 1;
+
+		if (!ck->b.part[k].placed ||
+		    pcb_block_stmt(&ck->b, name) != (long)s) {
+			continue;
+		}
+		for (const char *d = strchr(name + at, '.'); d;
+		     d = strchr(d + 1, '.')) {
+			size_t len = (size_t)(d - name);
+			size_t i = 0;
+
+			while (i < ng && (strlen(g[i]) != len ||
+					  strncmp(g[i], name, len) != 0)) {
+				i++;
+			}
+			if (i == ng) {
+				g = (char **)pcb_grow((void *)g, ng, sizeof *g);
+				n = pcb_grow(n, ng, sizeof *n);
+				g[ng] = pcb_alloc(len + 1);
+				memcpy(g[ng], name, len);
+				g[ng][len] = 0;
+				n[ng++] = 0;
+			}
+			n[i]++;
+		}
+	}
+	for (size_t i = 0; i < ng; i++) {
+		if (n[i] >= LOOSE_FEWEST) {
+			printf("%s:%d: note: %s has %zu parts loose in the "
+			       "round of %s; lay it out as a block of its own "
+			       "(block %s)\n",
+			       ck->b.file, st->line, g[i], n[i], st->w[1], g[i]);
+		}
+		free(g[i]);
+	}
+	free((void *)g);
+	free(n);
+}
+
 // Notes, not faults: each group not placed yet, and each net that waits
 // for it: a plane net checked so far among its placed parts alone, any
 // other net not routed till the group is placed.
@@ -2199,6 +2264,14 @@ static void notes(struct check *ck)
 		}
 	}
 	decap_notes(ck);
+	for (size_t s = 0; s < ck->b.nstmt; s++) {
+		const struct pcb_stmt *st = &ck->b.stmt[s];
+
+		if (!strcmp(st->w[0], "block") && st->n == 2 &&
+		    strchr(st->w[1], '.') && !of_copy(&ck->b, st->w[1])) {
+			loose_in_block(ck, s);
+		}
+	}
 }
 
 // A note for each two tracks of one net on one layer that run side by

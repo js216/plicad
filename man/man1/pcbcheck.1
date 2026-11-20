@@ -172,6 +172,16 @@ outputs.pcb:167: note: the pair ref10m.ocxo.ref and ref10m.fctl.sel.s2
 .fi
 .RE
 .PP
+It notes each group of three placed parts or more that a block lays out
+loose in its round (in no block in it), a group to be a block of its
+own (pcb(5), Blocks), on the line of the block statement:
+.PP
+.EX
+outputs.pcb:133: note: ref10m.fctl.trim has 4 parts loose in the
+    round of ref10m.fctl; lay it out as a block of its own (block
+    ref10m.fctl.trim)
+.EE
+.PP
 It notes each decoupling capacitor out of place: a capacitor (its symbol capacitor) of
 two pins, one on a ground (a net whose name holds GND) and the other on a
 net of class power that reaches a supply pin (a pad of a part of three

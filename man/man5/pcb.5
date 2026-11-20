@@ -35,6 +35,9 @@ rule viagap D | maskweb D
 rule edge D [except PART...]
 footprint MPN FP                     the footprint of a part number
                                      (or of a type, for a part without)
+block GROUP                          a group of the schematic, laid
+                                     out alone, first (Blocks)
+block GROUP as GROUP                 a copy of the second, a block
 fix PART at X Y [rot R] [bottom]     where the mechanics put it
 place PART WAY of THING [GAP] [rot R] [by PIN]
                                      next to the part or group, centered
@@ -55,8 +58,6 @@ pass NET WAY of THING                its tracks pass the cutout, part or
 via PIN WAY                          the way its plane via goes
 clear PART|GROUP                     no track of another net under it
 unplaced GROUP			   its parts not on the board yet
-block GROUP                          the group laid out alone
-block GROUP as GROUP                 a copy of the second, a block
 ref PART|GROUP SIDE [ALIGN] [rot 90] [size H]
                                    its designator by its courtyard
                                    (a group's: of each of its parts)
@@ -329,8 +330,39 @@ at each placed pad, since each via joins the plane on its own.
 .I pcbcheck
 notes the group and each such net.
 .SS Blocks
-A board is laid out by groups, the groups of the schematic (outputs.ch1,
-outputs.ch1.gain): a block statement says a group is laid out alone, and
+A board is never placed and routed in one go: every group of the
+schematic is a block, laid out alone, the deepest first, and the
+board's round places only the blocks whole, the fixed parts and the
+parts of no group, and routes only the nets between them.
+A part of a group placed by a place statement in the board's round (in
+no block: no group of its name below the page is one) is a fault, told
+once for each group below the page, and while it stands
+.I pcbplace
+and
+.I pcbroute
+leave the board's section of the lock as it was:
+.PP
+.EX
+outputs.pcb:126: ref10m.fctl.r (R106) is placed in the board's
+    round, but its group ref10m.fctl is no block; a board is laid out
+    block by block (pcb(5), Blocks): write "block ref10m.fctl" and lay
+    it out with -g ref10m.fctl first
+.EE
+.PP
+The board's round may hold fix statements, the statements placing
+blocks whole (their roots'), place statements of parts of no group
+(PAGE.PART), and the statements of the nets between the blocks (width,
+path, fork, pair, pass, via, clear, ref).
+A page (ref10m, the first word of a name) is no group: block PAGE is a
+fault.
+A block lays out loose, in its own round, the parts of the groups in it
+that are no blocks, as the one or two decoupling capacitors of a group
+of their own placed from the pins of a part of the block;
+.IR pcbcheck (1)
+notes a group of three placed parts or more loose in a block's round.
+.PP
+The groups of the schematic (outputs.ch1, outputs.ch1.gain) are so laid
+out by blocks: a block statement says a group is laid out alone, and
 .I pcbplace
 and
 .I pcbroute

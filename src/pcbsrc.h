@@ -196,6 +196,9 @@ struct pcb {
 	char **netby, ***netpad;
 	size_t *nnetpad;
 	int failed; // Set by pcb_error.
+	// A part of a group is placed in the board's round, in no block, or
+	// a page is made a block: the board's round is not laid out.
+	int loose;
 	// The group laid out holds a part fixed: it is laid out where it
 	// stands, on the board, among the parts fixed outside it.
 	int onboard;

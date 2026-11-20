@@ -2921,6 +2921,73 @@ int pcb_fixed_in(const struct pcb *b, const char *group)
 	return 0;
 }
 
+// The group of a part's name below its page (PAGE.GROUP of
+// PAGE.GROUP...PART) into g, n long; 0 for a part of no group.
+static int top_group(const char *name, char *g, size_t n)
+{
+	const char *dot = strchr(name, '.');
+
+	dot = dot ? strchr(dot + 1, '.') : NULL;
+	if (!dot || (size_t)(dot - name) >= n) {
+		return 0;
+	}
+	memcpy(g, name, (size_t)(dot - name));
+	g[dot - name] = 0;
+	return 1;
+}
+
+// The faults of a layout made in one go: a part of a group of the
+// schematic placed by a place statement in the board's round, in no
+// block, told once for each group below the page; and a block of a
+// page, which is no group.  Either keeps the board's round from being
+// laid out (loose).
+static void loose_parts(struct pcb *b)
+{
+	char **told = NULL;
+	size_t ntold = 0;
+
+	for (size_t i = 0; i < b->nown; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		long k = st->n >= 2 ? part_named(b, st->w[1]) : -1;
+		char g[WHY_LEN];
+		int again = 0;
+
+		if (!strcmp(st->w[0], "block") && st->n == 2 &&
+		    !strchr(st->w[1], '.')) {
+			b->loose = 1;
+			pcb_error(b, st->line,
+				  "block %s: %s is a page, not a group; write "
+				  "a block for each group of it",
+				  st->w[1], st->w[1]);
+			continue;
+		}
+		if (strcmp(st->w[0], "place") != 0 || k < 0 ||
+		    !top_group(st->w[1], g, sizeof g) ||
+		    pcb_block_stmt(b, st->w[1]) >= 0) {
+			continue;
+		}
+		b->loose = 1;
+		for (size_t j = 0; j < ntold; j++) {
+			again = again || !strcmp(told[j], g);
+		}
+		if (again) {
+			continue;
+		}
+		told = (char **)pcb_grow((void *)told, ntold, sizeof *told);
+		told[ntold++] = pcb_strdup(g);
+		pcb_error(b, st->line,
+			  "%s (%s) is placed in the board's round, but its "
+			  "group %s is no block; a board is laid out block "
+			  "by block (pcb(5), Blocks): write \"block %s\" and "
+			  "lay it out with -g %s first",
+			  st->w[1], pcb_ref(&b->part[k]), g, g, g);
+	}
+	for (size_t j = 0; j < ntold; j++) {
+		free(told[j]);
+	}
+	free((void *)told);
+}
+
 // Places each part fixed outside the group laid out on the board, as
 // its fix statement says: outside, so never written in the group's
 // section.
@@ -3002,6 +3069,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	read_copies(b);
 	net_widths(b);
 	read_widths(b);
+	loose_parts(b);
 	b->mute = 0;
 	if (lock) {
 		read_section(b, lock, group);
