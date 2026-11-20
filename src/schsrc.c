@@ -1599,36 +1599,53 @@ static const char *facing_name(int dir)
 	}
 }
 
-// The pin of part q that faces back along dir: the pin its placement pl
-// says to join by, or of two pins the first, with the part turned to
-// suit; of more, the one that faces so as the part stands.
-static size_t entry_pin(struct reader *rd, struct sch_part *q, int dir,
-			const struct place *pl)
+// The pin of part q that joins the pin its placement pl places it
+// against, for the nets and for the drawing alike: the pin said with by
+// PIN; else of a part of two pins its first; else the pin that faces
+// the way back as the part stands, or -1 for none.
+static size_t joining_pin(const struct sch_part *q, const struct place *pl,
+			  int back)
 {
 	const struct sch_shape *sh = q->dev->shape;
-	int back = (dir + 2) % 4;
-	int ed = 0;
 
-	if (sh->npin == 2 || pl->by) {
-		size_t e = pl->by ? pl->bypin : 0;
-
-		for (q->rot = 0; sch_pin_at(q, e).dir != back; q->rot++) {
-		}
-		return e;
+	if (pl->by) {
+		return pl->bypin;
 	}
-	q->x = q->y = 0;
+	if (sh->npin == 2) {
+		return 0;
+	}
 	for (size_t p = 0; p < sh->npin; p++) {
-		{
-			struct sch_at pin_at = sch_pin_at(q, p);
-			ed = pin_at.dir;
-		}
-		if (ed == back) {
+		if (sch_pin_at(q, p).dir == back) {
 			return p;
 		}
 	}
-	fault(rd->faults, "%s: %s has no pin facing %s", rd->where, q->name,
-	      facing_name(dir));
 	return (size_t)-1;
+}
+
+// Turns part q so that its pin e points the way said.
+static void turn_pin(struct sch_part *q, size_t e, int way)
+{
+	for (q->rot = 0; sch_pin_at(q, e).dir != way; q->rot++) {
+	}
+}
+
+// The pin of part q that faces back along dir, its joining pin: one
+// said with by PIN, or the first of two, has the part turned to suit.
+static size_t entry_pin(struct reader *rd, struct sch_part *q, int dir,
+			const struct place *pl)
+{
+	int back = (dir + 2) % 4;
+	size_t e = joining_pin(q, pl, back);
+
+	if (e == (size_t)-1) {
+		fault(rd->faults, "%s: %s has no pin facing %s", rd->where,
+		      q->name, facing_name(dir));
+		return e;
+	}
+	if (sch_pin_at(q, e).dir != back) {
+		turn_pin(q, e, back);
+	}
+	return e;
 }
 
 // The pins on the net of pin pid past the two a line joins, up to 3:
@@ -2368,7 +2385,7 @@ static int down_int(double v)
 
 // Places a two-pin part k between two pins placed, lying along the line
 // from one to the other and out the way said past all that stands
-// between them; its pins join theirs, the nearer to the first.
+// between them; its joining pin faces the first, and joins it.
 // The span of a part placed between two pins: the way out from the
 // line, the way along it, and the reach of the pins along it; and the
 // pins.
@@ -2506,7 +2523,7 @@ static int place_between(struct reader *rd, size_t k)
 	struct between bt = { 0, 0, NAN, NAN, { 0, 0 }, { 0, 0 } };
 	int dir = pl->dir;
 	double edge = dir == SCH_U || dir == SCH_R ? -BIG : BIG;
-	size_t first = 0;
+	int toward = 0;
 
 	if (q->dev->shape->npin != 2) {
 		fault(rd->faults, "%s: only a part of two pins goes between",
@@ -2515,13 +2532,13 @@ static int place_between(struct reader *rd, size_t k)
 	}
 	bt = between_span(rd, pl);
 	edge = span_edge(rd, &bt);
+	// The pin that joins the first pin faces the end the first is at.
 	if (bt.along == SCH_R) {
-		first = bt.x[0] <= bt.x[1] ? 0 : 1;
-		q->rot = 1; // Pin 1 left,
+		toward = bt.x[0] <= bt.x[1] ? SCH_L : SCH_R;
 	} else {
-		first = bt.y[0] >= bt.y[1] ? 0 : 1;
-		q->rot = 0; // or on top.
+		toward = bt.y[0] >= bt.y[1] ? SCH_U : SCH_D;
 	}
+	turn_pin(q, joining_pin(q, pl, -1), toward);
 	for (int off = 2;; off++) {
 		int c = (int)((bt.lo + bt.hi) / 2);
 		int e = 0;
@@ -2538,11 +2555,6 @@ static int place_between(struct reader *rd, size_t k)
 		if (clear_unit(rd, k)) {
 			break;
 		}
-	}
-	// Pin 1, or the pin said by, joins the first pin; the part is
-	// turned to have it nearer.
-	if (first != (pl->by && pl->bypin == 1)) {
-		q->rot = (q->rot + 2) % 4;
 	}
 	return 1;
 }
@@ -3922,6 +3934,7 @@ static void resolve_anchor(struct reader *rd, size_t k)
 	struct place *pl = &rd->places[k];
 	long a = 0;
 	long b = 0;
+	size_t e = 0;
 
 	at_line(rd, pl->line);
 	if (pl->kind == FROM || pl->kind == BETWEEN) {
@@ -3944,8 +3957,7 @@ static void resolve_anchor(struct reader *rd, size_t k)
 		return;
 	}
 	if (pl->kind == FROM) {
-		size_t e = entry_pin(rd, &rd->s->part[k], pl->dir, pl);
-
+		e = entry_pin(rd, &rd->s->part[k], pl->dir, pl);
 		pl->pid[0] = (size_t)a;
 		if (e == (size_t)-1) {
 			rd->dead[k] = 1;
@@ -3980,11 +3992,10 @@ static void resolve_anchor(struct reader *rd, size_t k)
 			rd->dead[k] = 1;
 			return;
 		}
-		// Its first pin joins the first, or the one said by.
-		join_pins(rd, rd->base[k] + (pl->by ? pl->bypin : 0),
-			  pl->pid[0]);
-		join_pins(rd, rd->base[k] + (pl->by ? 1 - pl->bypin : 1),
-			  pl->pid[1]);
+		// Its joining pin joins the first, its other the second.
+		e = joining_pin(&rd->s->part[k], pl, -1);
+		join_pins(rd, rd->base[k] + e, pl->pid[0]);
+		join_pins(rd, rd->base[k] + 1 - e, pl->pid[1]);
 		rd->pins[rd->base[k]].led = rd->pins[rd->base[k] + 1].led = 1;
 	}
 }
