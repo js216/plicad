@@ -357,7 +357,7 @@ static int pads_clear_by(const struct router *rt, const struct disk_on *d,
 			     s.layer != d->layer)) {
 				continue;
 			}
-			if (inside_spot(&s, d->x, d->y, d->r + c)) {
+			if (pcb_spot_dist(&s, d->x, d->y) <= d->r + c) {
 				*who = part_label(p);
 				return 0;
 			}
