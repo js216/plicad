@@ -555,8 +555,8 @@ static void overlay(struct vg *vg)
 			glRectd(i * cw, pv->vg.h, (i + 1) * cw, pv->vg.h - ch);
 			glColor3d(lum <= LIGHT, lum <= LIGHT, lum <= LIGHT);
 		}
-		vg_stroke((i * cw) + KEY_MARGIN, pv->vg.h - KEY_TOP - VG_CAP,
-			  k);
+		vg_stroke(&pv->vg, (i * cw) + KEY_MARGIN,
+			  pv->vg.h - KEY_TOP - VG_CAP, k);
 		// The layer drawn on top, underlined under the descenders.
 		if (keys[i] == top) {
 			glRectd((i * cw) + 4, pv->vg.h - ch + 2,
@@ -581,7 +581,7 @@ static void overlay(struct vg *vg)
 				stroke_width(name, VG_CAP),
 			pv->vg.h - (2 * ch) - 2);
 		glColor3d(1, 1, 1);
-		vg_stroke((i * cw) + NAME_MARGIN,
+		vg_stroke(&pv->vg, (i * cw) + NAME_MARGIN,
 			  pv->vg.h - ch - NAME_MARGIN - VG_CAP, name);
 	}
 }

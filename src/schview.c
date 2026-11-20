@@ -9,8 +9,8 @@
 // number and Enter goes to it, a click on a sheet port's circle or name
 // goes to the first other page it lists, on a number of its list to
 // that page), in an X11 window by OpenGL,
-// on black, its text and its frame khaki, the rest a whiter gray
-// (vecgl.h).  It opens fitted to the sheet, as Space
+// on black, its text and its frame khaki, the rest a whiter gray,
+// its lines and characters fitted to the pixels (vecgl.h).  It opens fitted to the sheet, as Space
 // fits it; the wheel zooms round the pointer, the right or middle button
 // drags the view and the left button a box that selects (vecgl.h).  A
 // click within 3 pixels of the box of an element of a part
@@ -416,7 +416,8 @@ static void note_text(struct schv *sv, const char *t)
 	glRectd(0, y, w + (2 * PAD_X), y - (n * lh) - (2 * PAD_Y));
 	glColor3d(1, 1, 1);
 	for (int k = 0; k < n; k++) {
-		vg_stroke(PAD_X, y - PAD_Y - VG_CAP - (k * lh), line[k]);
+		vg_stroke(&sv->vg, PAD_X, y - PAD_Y - VG_CAP - (k * lh),
+			  line[k]);
 	}
 }
 
@@ -438,7 +439,7 @@ static void overlay(struct vg *vg)
 				       " %d", sv->typing);
 		}
 		vg_color(&sv->vg, typing_gray, 1);
-		vg_stroke(PAD_X, sv->vg.h - PAD_Y - VG_CAP, t);
+		vg_stroke(&sv->vg, PAD_X, sv->vg.h - PAD_Y - VG_CAP, t);
 	}
 	if (sv->sel_net >= 0) {
 		const char *c = vg_net_class(&sv->vg, sv->sel_net);
@@ -1148,7 +1149,8 @@ int main(int argc, char **argv)
 	ctx.shown = -1;
 	i = vg_start(&ctx.vg, argc, argv, &v);
 
-	ctx.vg.solid = 1; // A line thinner than a pixel stays a pixel, whole.
+	ctx.vg.solid = 1; // A line thinner than a pixel stays a pixel, whole,
+	ctx.vg.fit = 1; // and lines and characters fall on whole pixels.
 	ctx.vg.fill = 1; // Fitted, the frame of the sheet meets the window.
 	ctx.path = argv[i];
 	load(&ctx);

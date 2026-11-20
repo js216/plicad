@@ -11,6 +11,7 @@
 #include <GL/gl.h>
 #include <GL/glext.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,10 +30,12 @@ enum {
 	XY_ROOM = 1024,
 	TRI_FLOATS = 6, // A triangle's points, two floats each.
 	// A segment's corners, and the floats of a corner: of both ends in
-	// one buffer, of the half width and the corner in the other.
+	// one buffer; in the other of the half width, the corner and the
+	// glyph's origin, then (from SEG_TEXT) of the text's point and advance.
 	SEG_CORNERS = 6,
 	SEG_ENDS = 4,
-	SEG_HC = 2,
+	SEG_HC = 8,
+	SEG_TEXT = 4,
 	SEG_KEPT = 5, // A segment kept off the GPU: its ends, its half width.
 	TEXT_FIELDS = 5, // The numbers before the text of a text record.
 	LINE_LEN = 256 // Room for a line looked at for the layer.
@@ -152,7 +155,12 @@ static void segment(struct vg *vg, const double *a, const double *b, double hw)
 	for (int c = 0; c < SEG_CORNERS; c++) {
 		const float ends[SEG_ENDS] = { (float)a[0], (float)a[1],
 					       (float)b[0], (float)b[1] };
-		const float hc[SEG_HC] = { (float)hw, (float)c };
+		const float hc[SEG_HC] = {
+			(float)hw,	     (float)c,
+			(float)vg->glyph[0], (float)vg->glyph[1],
+			(float)vg->glyph[2], (float)vg->glyph[3],
+			(float)vg->glyph[4], (float)vg->glyph[5]
+		};
 
 		memcpy(vg->sv + (vg->nsv * SEG_ENDS), ends, sizeof ends);
 		memcpy(vg->hc + (vg->nsv * SEG_HC), hc, sizeof hc);
@@ -277,52 +285,67 @@ static void element(struct vg *vg, char kind)
 	}
 }
 
-// A text record: segments of the pen of the stroke font, its size the
-// capital height; of a negative size, mirrored left for right about its
-// point before it turns.
-static void text(struct vg *vg, const char *line)
+// The segments of a text in the stroke font, its size the capital
+// height, pen of it wide: of a negative size, mirrored left for right
+// about its point before it turns; each with the glyph it is of.
+static void strokes(struct vg *vg, const char *s, double size, double pen,
+		    const double *at, double angle, int align)
 {
-	double size = NAN;
-	double angle = NAN;
+	double along = size < 0 ? -1 : 1; // -1 mirrored.
+	double c = cos(angle * PI / HALF_TURN);
+	double sn = sin(angle * PI / HALF_TURN);
+	double step = NAN; // From a glyph to the next.
+	double w = NAN;
 	double x = NAN;
 	double y = NAN;
-	double w = NAN;
-	double c = NAN;
-	double sn = NAN;
-	double along = 1; // -1 mirrored.
 	double *sg = NULL;
-	const char *r = line;
-	int align = 0;
-	int at = 0;
 	size_t n = 0;
 
-	if (scan(&r, "text %lf %lf %d %lf %lf %n", &size, &angle, &align, &x,
-		 &y, &at) != TEXT_FIELDS ||
-	    !at) {
-		return;
-	}
-	along = size < 0 ? -1 : 1;
 	size = fabs(size);
-	c = cos(angle * PI / HALF_TURN);
-	sn = sin(angle * PI / HALF_TURN);
-	n = stroke_text(line + at, size, &sg);
-	w = stroke_width(line + at, size);
-	x -= along * c * w * align / 2;
-	y -= along * sn * w * align / 2;
-	run(vg);
+	n = stroke_text(s, size, &sg);
+	w = stroke_width(s, size);
+	step = STROKE_ADVANCE * size / STROKE_HEIGHT;
+	vg->glyph[2] = at[0];
+	vg->glyph[3] = at[1];
+	vg->glyph[4] = along * c * step;
+	vg->glyph[5] = along * sn * step;
+	x = at[0] - along * c * w * align / 2;
+	y = at[1] - along * sn * w * align / 2;
 	for (size_t k = 0; k < n; k++) {
 		double a[2];
 		double b[2];
 		double ax = along * sg[4 * k];
 		double bx = along * sg[(4 * k) + 2];
+		double gx = along * floor(sg[4 * k] / step) * step;
 
+		vg->glyph[0] = x + gx * c;
+		vg->glyph[1] = y + gx * sn;
 		a[0] = x + ax * c - sg[(4 * k) + 1] * sn;
 		a[1] = y + ax * sn + sg[(4 * k) + 1] * c;
 		b[0] = x + bx * c - sg[(4 * k) + 3] * sn;
 		b[1] = y + bx * sn + sg[(4 * k) + 3] * c;
-		segment(vg, a, b, STROKE_PEN * size / 2);
+		segment(vg, a, b, pen * size / 2);
 	}
 	free(sg);
+}
+
+// A text record, in the pen of the stroke font.
+static void text(struct vg *vg, const char *line)
+{
+	double size = NAN;
+	double angle = NAN;
+	double at[2] = { NAN, NAN };
+	const char *r = line;
+	int align = 0;
+	int n = 0;
+
+	if (scan(&r, "text %lf %lf %d %lf %lf %n", &size, &angle, &align,
+		 &at[0], &at[1], &n) != TEXT_FIELDS ||
+	    !n) {
+		return;
+	}
+	run(vg);
+	strokes(vg, line + n, size, STROKE_PEN, at, angle, align);
 }
 
 static void upload(unsigned *buf, const float *p, size_t n)
@@ -562,22 +585,55 @@ void vg_layer(const char *path, char *name, size_t size)
 // pixel past the half width (at least half a pixel); the fragment takes
 // its coverage from its distance to the segment, fainter for a line
 // thinner than a pixel (unless vg_solid); a half width below 0 is in
-// pixels, the same at every zoom: a hairline.
+// pixels, the same at every zoom: a hairline.  Fitted to the pixels
+// (fit; vecgl.h), a line (1) takes a whole width and ends on the grid of
+// the pixels, their middles for an odd width; a text (2) takes the wider
+// pen a quarter of a pixel later, so as not to look bold, and its point
+// goes to that grid, each glyph a whole advance from it, and in the
+// glyph the columns of the font, narrowed to leave a pixel before the
+// next glyph, and its rows go to whole pixels (font: the advance, the
+// first column and the columns' span, in steps of the font's grid).  A
+// column midway between two pixels goes to the outer, the middle column
+// to the left (col), whatever the rounding of the numbers.
 static const char *const vs =
 	"#version 120\n"
-	"attribute vec4 seg;\n"
-	"attribute vec2 hc;\n"
+	"attribute vec4 seg, hc, txt;\n"
 	"uniform vec2 view;\n"
-	"uniform float zoom, solid;\n"
+	"uniform vec3 font;\n"
+	"uniform float zoom, solid, fit;\n"
 	"varying vec2 a, b;\n"
 	"varying float hw, fade;\n"
+	"float col(float t, float m) {\n"
+	"  return floor(t + (t > m ? 0.51 : 0.49));\n"
+	"}\n"
 	"void main() {\n"
 	"  vec4 A = gl_ModelViewProjectionMatrix * vec4(seg.xy, 0.0, 1.0);\n"
 	"  vec4 B = gl_ModelViewProjectionMatrix * vec4(seg.zw, 0.0, 1.0);\n"
 	"  a = (A.xy * 0.5 + 0.5) * view;\n"
 	"  b = (B.xy * 0.5 + 0.5) * view;\n"
-	"  float w = hc.x < 0.0 ? -2.0 * hc.x : 2.0 * hc.x * zoom, l = length(b - a), e;\n"
+	"  float w = hc.x < 0.0 ? -2.0 * hc.x : 2.0 * hc.x * zoom, l, e;\n"
+	"  float adv = floor(length(txt.zw) * zoom + 0.5);\n"
 	"  fade = max(min(w, 1.0), solid);\n"
+	"  if (fit > 1.5 ? adv >= 4.0 : fit > 0.5 && hc.x > 0.0) {\n"
+	"    if (a != b) w = max(floor(w + (fit > 1.5 ? 0.25 : 0.5)), 1.0);\n"
+	"    float h = a != b ? 0.5 * mod(w, 2.0) : 0.5;\n"
+	"    if (fit > 1.5) {\n"
+	"      float u = length(txt.zw) * zoom / font.x;\n"
+	"      float sp = min(floor(font.z * u + 0.5), adv - w - 1.0);\n"
+	"      float s = sp / (font.z * u), m = 0.5 * sp + 0.25;\n"
+	"      vec2 d = normalize(txt.zw), n = vec2(-d.y, d.x);\n"
+	"      vec2 la = (seg.xy - hc.zw) * zoom, lb = (seg.zw - hc.zw) * zoom;\n"
+	"      vec4 O = gl_ModelViewProjectionMatrix * vec4(txt.xy, 0.0, 1.0);\n"
+	"      vec2 o = floor((O.xy * 0.5 + 0.5) * view - h + 0.5) + h;\n"
+	"      o += d * floor(dot(hc.zw - txt.xy, txt.zw) / dot(txt.zw, txt.zw) * adv + 0.49);\n"
+	"      a = o + d * col((dot(la, d) - font.y * u) * s, m) + n * floor(dot(la, n) + 0.5);\n"
+	"      b = o + d * col((dot(lb, d) - font.y * u) * s, m) + n * floor(dot(lb, n) + 0.5);\n"
+	"    } else {\n"
+	"      a = floor(a - h + 0.5) + h;\n"
+	"      b = floor(b - h + 0.5) + h;\n"
+	"    }\n"
+	"  }\n"
+	"  l = length(b - a);\n"
 	"  hw = max(w, 1.0) * 0.5;\n"
 	"  e = hw + 1.0;\n"
 	"  vec2 u = l > 0.0 ? (b - a) / l : vec2(1.0, 0.0), n = vec2(-u.y, u.x);\n"
@@ -619,6 +675,45 @@ static void shader(struct vg *vg, GLenum kind, const char *src)
 	glAttachShader(vg->prog, sh);
 }
 
+// Draws count corners of segments from the first: of file f, as the
+// viewer draws (its text fitted as text); or with no file those just
+// made in the room of a file being read, in pixels, a text over the
+// drawing, fitted and whole.
+static void segments(struct vg *vg, const struct vg_file *f, int first,
+		     int count, int text)
+{
+	size_t stride = SEG_HC * sizeof(float);
+	uintptr_t hc = f ? 0 : (uintptr_t)vg->hc;
+
+	glUseProgram(vg->prog);
+	glUniform2f(vg->u_view, (float)vg->w, (float)vg->h);
+	glUniform1f(vg->u_zoom, f ? (float)vg->zoom : 1);
+	glUniform1f(vg->u_solid, f ? (float)vg->solid : 1);
+	glUniform1f(vg->u_brighter, f ? (float)vg->brighter : 0);
+	glUniform1f(vg->u_fit, f ? (float)(vg->fit * (1 + text)) : 2);
+	if (f && vg->brighter) {
+		glBlendEquation(GL_MAX);
+	}
+	glEnableVertexAttribArray((GLuint)vg->a_seg);
+	glEnableVertexAttribArray((GLuint)vg->a_hc);
+	glEnableVertexAttribArray((GLuint)vg->a_txt);
+	glBindBuffer(GL_ARRAY_BUFFER, f ? f->sbuf : 0);
+	glVertexAttribPointer((GLuint)vg->a_seg, SEG_ENDS, GL_FLOAT, GL_FALSE,
+			      0, f ? NULL : vg->sv);
+	glBindBuffer(GL_ARRAY_BUFFER, f ? f->hbuf : 0);
+	glVertexAttribPointer((GLuint)vg->a_hc, 4, GL_FLOAT, GL_FALSE,
+			      (GLsizei)stride, (const void *)hc);
+	glVertexAttribPointer((GLuint)vg->a_txt, 4, GL_FLOAT, GL_FALSE,
+			      (GLsizei)stride,
+			      (const void *)(hc + (SEG_TEXT * sizeof(float))));
+	glDrawArrays(GL_TRIANGLES, first, count);
+	glBlendEquation(GL_FUNC_ADD);
+	glDisableVertexAttribArray((GLuint)vg->a_seg);
+	glDisableVertexAttribArray((GLuint)vg->a_hc);
+	glDisableVertexAttribArray((GLuint)vg->a_txt);
+	glUseProgram(0);
+}
+
 void vg_draw(struct vg *vg, const struct vg_file *f,
 	     int (*want)(struct vg *vg, const struct vg_run *),
 	     void (*each)(struct vg *vg, const struct vg_run *))
@@ -636,29 +731,18 @@ void vg_draw(struct vg *vg, const struct vg_file *f,
 			glDrawArrays(GL_TRIANGLES, r->first, r->count);
 		}
 		if (r->scount) {
-			glUseProgram(vg->prog);
-			glUniform2f(vg->u_view, (float)vg->w, (float)vg->h);
-			glUniform1f(vg->u_zoom, (float)vg->zoom);
-			glUniform1f(vg->u_solid, (float)vg->solid);
-			glUniform1f(vg->u_brighter, (float)vg->brighter);
-			if (vg->brighter) {
-				glBlendEquation(GL_MAX);
-			}
-			glEnableVertexAttribArray((GLuint)vg->a_seg);
-			glEnableVertexAttribArray((GLuint)vg->a_hc);
-			glBindBuffer(GL_ARRAY_BUFFER, f->sbuf);
-			glVertexAttribPointer((GLuint)vg->a_seg, SEG_ENDS,
-					      GL_FLOAT, GL_FALSE, 0, NULL);
-			glBindBuffer(GL_ARRAY_BUFFER, f->hbuf);
-			glVertexAttribPointer((GLuint)vg->a_hc, SEG_HC,
-					      GL_FLOAT, GL_FALSE, 0, NULL);
-			glDrawArrays(GL_TRIANGLES, r->sfirst, r->scount);
-			glBlendEquation(GL_FUNC_ADD);
-			glDisableVertexAttribArray((GLuint)vg->a_seg);
-			glDisableVertexAttribArray((GLuint)vg->a_hc);
-			glUseProgram(0);
+			segments(vg, f, r->sfirst, r->scount, r->text);
 		}
 	}
+}
+
+void vg_stroke(struct vg *vg, double x, double y, const char *s)
+{
+	const double at[2] = { x, y };
+
+	vg->nsv = 0; // The room of a file being read: none is now.
+	strokes(vg, s, VG_CAP, VG_PEN, at, 0, 0);
+	segments(vg, NULL, 0, (int)vg->nsv, 1);
 }
 
 #define NEAR 1e12 // The score of a box the point is only near, a unit away.
@@ -713,6 +797,12 @@ void vg_init(struct vg *vg)
 
 	vg->a_seg = glGetAttribLocation(vg->prog, "seg");
 	vg->a_hc = glGetAttribLocation(vg->prog, "hc");
+	vg->a_txt = glGetAttribLocation(vg->prog, "txt");
+	vg->u_fit = glGetUniformLocation(vg->prog, "fit");
+	glUseProgram(vg->prog);
+	glUniform3f(glGetUniformLocation(vg->prog, "font"), STROKE_ADVANCE,
+		    (float)(2 - 2 * STROKE_NARROW), (float)(4 * STROKE_NARROW));
+	glUseProgram(0);
 }
 
 // Whether a run is of what a part draws, its labels aside: dark, of a

@@ -19,6 +19,11 @@
 #include <stddef.h>
 
 #define STROKE_PEN 0.15 // The width of the pen, by the capital height.
+// The grid, in its units: from a character to the next, the capital
+// height, and the share of the grid's width a character's strokes take.
+#define STROKE_ADVANCE 5
+#define STROKE_HEIGHT 6
+#define STROKE_NARROW 0.88
 
 // The width of a text of capital height h: of its characters' advances,
 // but the last's room after it.

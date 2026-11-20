@@ -102,6 +102,13 @@ struct vg {
 	// set, is a hairline: 1.5 pixels at every zoom (an outline, not a
 	// thing).
 	int hair;
+	// What is drawn is fitted to the pixels, so a thin stroke is one
+	// crisp row of them, not a smear over two (a sheet): a line a whole
+	// number of pixels wide between ends on their grid; a text, if its
+	// characters advance 4 pixels or more, each character alike, on a
+	// grid of pixels from its text's point, all a whole advance apart
+	// with a pixel or more between two.
+	int fit;
 	void *user;
 	// The window (vgview.c): the viewer, the display, whether it is in
 	// sRGB, the help shown, a frame due to fit and to draw, a file
@@ -124,8 +131,8 @@ struct vg {
 	char **parts, **nets, **classes;
 	size_t nparts, nnets;
 	// The file being read: its triangles' points, its segments (six
-	// corners a segment, each of both ends in sv and of the half width
-	// and the corner in hc; nsv corners), the file, the state of its
+	// corners a segment, each of both ends in sv and of the half width,
+	// the corner and the glyph in hc; nsv corners), the file, the state of its
 	// records and the open run, the record's box, the element it may
 	// join, and whether it is a sheet (has a page).
 	float *pt, *sv, *hc;
@@ -133,13 +140,16 @@ struct vg {
 	struct vg_file *file;
 	struct vg_run state, cur;
 	double rb[4];
+	// The glyph the segments of a text are of: its origin, the text's
+	// point, and the advance from a glyph to the next.
+	double glyph[6];
 	long open_elem;
 	int sheet;
 	struct vg_file *files[VG_FILES]; // Those read, for centering a part.
 	size_t nfiles;
 	// The shader of the segments.
 	unsigned prog;
-	int u_view, u_zoom, u_solid, u_brighter, a_seg, a_hc;
+	int u_view, u_zoom, u_solid, u_brighter, u_fit, a_seg, a_hc, a_txt;
 };
 
 // Sets up vg: the view at its first, what the viewer keeps user.
@@ -207,13 +217,15 @@ const char *vg_net_class(struct vg *vg, int i);
 // Sets the color, in sRGB and opacity; the frame blends in linear light.
 void vg_color(struct vg *vg, const double c[3], double a);
 // The text the viewers write over the drawing, in pixels: in the stroke
-// font (stroke.h), its capitals VG_CAP high, its pen VG_PEN of them
-// wide, whatever the zoom.
-#define VG_CAP 14.0
+// font (stroke.h), fitted to the pixels as a sheet's text, whatever the
+// zoom: its capitals VG_CAP high (14 pixels, fitted; its characters
+// advance 12 whole ones, so a text is as wide as stroke_width says),
+// its pen VG_PEN of them wide (a pixel).
+#define VG_CAP 14.4
 #define VG_PEN 0.11
 // Draws text in the stroke font from pixel (x, y) of the window, the
-// left end of its baseline, from its lower left, in the color of glColor.
-void vg_stroke(double x, double y, const char *s);
+// left end of its baseline, in the color of glColor.
+void vg_stroke(struct vg *vg, double x, double y, const char *s);
 // Draws text in the stroke font in a black box in the upper right
 // corner of the window.
 void vg_corner(struct vg *vg, const char *s);

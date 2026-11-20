@@ -167,22 +167,6 @@ void vg_color(struct vg *vg, const double c[3], double a)
 		  vg->srgb ? linear(c[2]) : c[2], a);
 }
 
-void vg_stroke(double x, double y, const char *s)
-{
-	double *seg = NULL;
-	size_t n = stroke_text(s, VG_CAP, &seg);
-
-	glLineWidth((float)(VG_CAP * VG_PEN));
-	glBegin(GL_LINES);
-	for (size_t i = 0; i < n; i++) {
-		glVertex2d(x + seg[4 * i], y + seg[(4 * i) + 1]);
-		glVertex2d(x + seg[(4 * i) + 2], y + seg[(4 * i) + 3]);
-	}
-	glEnd();
-	glLineWidth(1);
-	free(seg);
-}
-
 void vg_corner(struct vg *vg, const char *s)
 {
 	// Room for the descenders, a third of the capitals, and a margin.
@@ -192,7 +176,7 @@ void vg_corner(struct vg *vg, const char *s)
 	glColor3d(0, 0, 0);
 	glRectd(vg->w - w, vg->h, vg->w, vg->h - h);
 	glColor3d(1, 1, 1);
-	vg_stroke(vg->w - w + PAD_X, vg->h - PAD_Y - VG_CAP, s);
+	vg_stroke(vg, vg->w - w + PAD_X, vg->h - PAD_Y - VG_CAP, s);
 }
 
 void vg_title(Display *dp, Window w, const char *path, int dir)
@@ -348,7 +332,7 @@ static void frame(struct vg *vg)
 	}
 	glColor3f(1, 1, 1);
 	for (size_t k = 0; k < n; k++) {
-		vg_stroke(PAD_X, top - PAD_Y - VG_CAP - ((double)k * lh),
+		vg_stroke(vg, PAD_X, top - PAD_Y - VG_CAP - ((double)k * lh),
 			  vg->viewer->help[k]);
 	}
 	if (*vg->shot) {

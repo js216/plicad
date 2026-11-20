@@ -25,6 +25,11 @@ its text is in the stroke font of
 .IR vec (5),
 no stroke thinner than a pixel, and everything is drawn by OpenGL, smoothed by multisampling and its lines
 shaded by their distance, in linear light.
+Lines and text are fitted to the pixels, so that a thin stroke is one
+crisp row of them: a line is a whole number of pixels wide and ends on
+their grid, and the characters of a text, once they advance 4 pixels or
+more, stand a whole number of pixels apart, each drawn alike, with a
+pixel or more between two; smaller text is drawn as it is, smoothed.
 .PP
 It opens fitted to the sheet, as Space fits it; the wheel zooms round
 the pointer and the right or middle button drags the view.
@@ -101,7 +106,8 @@ all go when the pointer leaves the box,
 and the selection stays as it was.
 The texts over the drawing (the note open, the net's name, Loading...,
 the help) are in the stroke font, their capitals 14 pixels high and the
-pen 1.5 wide, whatever the zoom.
+pen a pixel wide, fitted to the pixels as the text of the sheet, whatever
+the zoom.
 While g and a page number are typed, the top left shows "go to: N".
 The keys:
 .PP

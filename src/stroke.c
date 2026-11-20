@@ -9,12 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define NARROW 0.88 // The share of the grid's width a glyph takes.
 enum {
 	FIRST_GLYPH = ' ', // The first character with a glyph,
 	END_GLYPH = 127, // and the one past the last.
-	ADVANCE = 5, // From a glyph to the next, in steps of the grid,
-	GRID_H = 6, // and the capital height.
 	SEG_START = 64 // The first room for segments.
 };
 
@@ -129,7 +126,7 @@ double stroke_width(const char *s, double h)
 {
 	size_t n = strlen(s);
 
-	return n ? (((ADVANCE * (double)n) - 1) * h) / GRID_H : 0;
+	return n ? (((STROKE_ADVANCE * (double)n) - 1) * h) / STROKE_HEIGHT : 0;
 }
 
 int stroke_descends(const char *s)
@@ -147,7 +144,7 @@ int stroke_descends(const char *s)
 
 size_t stroke_text(const char *s, double h, double **seg)
 {
-	double u = h / GRID_H;
+	double u = h / STROKE_HEIGHT;
 	size_t n = 0;
 	size_t cap = SEG_START;
 
@@ -158,7 +155,7 @@ size_t stroke_text(const char *s, double h, double **seg)
 	}
 	for (size_t k = 0; s[k]; k++) {
 		const char *g = glyph_of((unsigned char)s[k]);
-		double x0 = ADVANCE * u * (double)k;
+		double x0 = STROKE_ADVANCE * u * (double)k;
 
 		// A stroke a run of points up to a blank; a segment between
 		// each two of them.
@@ -177,10 +174,11 @@ size_t stroke_text(const char *s, double h, double **seg)
 				}
 			}
 			// Narrowed about the middle of the grid, x 2.
-			(*seg)[4 * n] = x0 + (2 + (g[0] - '2') * NARROW) * u;
+			(*seg)[4 * n] =
+				x0 + (2 + (g[0] - '2') * STROKE_NARROW) * u;
 			(*seg)[(4 * n) + 1] = (g[1] - '2') * u;
 			(*seg)[(4 * n) + 2] =
-				x0 + (2 + (g[2] - '2') * NARROW) * u;
+				x0 + (2 + (g[2] - '2') * STROKE_NARROW) * u;
 			(*seg)[(4 * n) + 3] = (g[3] - '2') * u;
 			n++;
 			g++;
