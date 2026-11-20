@@ -28,7 +28,8 @@ end
 port NAME PIN
 note TEXT
 about PART...
-KIND NAME [VALUE] [rating R] [mpn M] [side WAY] [flip] [PLACE]
+KIND NAME [VALUE] [rating R] [mpn M] [side WAY] [flip]
+                        [flat | upright] [PLACE]
 wire PIN to PIN [WAY]
 ground at PIN
 chassis at PIN
@@ -45,7 +46,7 @@ PLACE is one of
 .nf
 WAY from PIN [near] [by PIN]
                         joined to the pin
-WAY of PART             next to the part, not joined
+WAY of PART [by PIN]    next to the part, not joined
 beside PART [WAY]       in parallel with the part
 between PIN and PIN WAY [by PIN]
                         joined to both pins, out the way past them
@@ -251,6 +252,56 @@ and its ground flags are clear of what is placed; labels go on the
 first clear side.
 A part placed in none of these ways stands to the right of all there
 is.
+.PP
+.B flat
+and
+.B upright
+say how a part of two pins lies: flat with its pins in a row, left and
+right, or upright with one over the other; of any other part either
+word is a fault.
+Without a word a part placed
+.BR of ,
+at the
+.B bottom
+or against nothing stands as its symbol is drawn (a resistor, a
+capacitor, a diode upright), and so it does with the word that says
+how it stands already; with the other word it is turned, its pin 1 to
+the left when flat and on top when upright.
+A part placed flat left or right
+.B of
+another, or upright up or down of it, lies along the way and has one
+pin face that part: the pin said with
+.B by
+PIN, else its first pin on a net the two share (a signal before a
+supply, as above), and that pin is the one that stands in line with
+the other's, so the wire between them is one straight line into a pin
+that points at it; if it has neither, it lies with its pin 1 to the
+left or on top.
+.B by
+PIN with
+.B of
+goes with these alone, and a pin so said that is on no net of the other
+part faces it and lines up with nothing.
+Nothing else changes: the part takes the first clear place out the way
+said, and its label goes above it flat and on its right upright.
+The other placements fix how the part lies:
+.B from
+a pin it lies along the way said,
+.B between
+two pins along their line,
+.B beside
+a part as that part does.
+There the word may be said if it agrees, and one that contradicts is a
+fault that tells how the part lies placed so.
+A resistor from the tap of a winding, drawn flat in line with its pin
+on the left side of a transformer t:
+.PP
+.RS
+.nf
+resistor rbias 33.2R flat left of t
+wire rbias.2 to t.5
+.fi
+.RE
 .SS Wires and flags
 .B wire
 joins two pins without placing anything; the router finds the path,

@@ -663,9 +663,11 @@ struct sch_dims sch_label_size(const struct sch_part *q)
 // looked up once all are known, and the parts are placed in the order
 // their anchors allow, not the order they were written.
 enum { ROOT, FROM, BESIDE, OF, BETWEEN, BOTTOM }; // How a part is placed.
+enum { FLAT = 1, UPRIGHT }; // How a part of two pins is said to lie.
 
 struct place {
 	int kind, dir, line;
+	int lie; // FLAT or UPRIGHT if its statement says so, else 0.
 	char *by; // The pin of the part said to join by, or NULL,
 	size_t bypin; // and its index.
 	int near; // Whether it hangs right at its pin, said near.
@@ -1648,6 +1650,45 @@ static void face_pin(struct sch_part *q, int way)
 	}
 }
 
+// How part q of two pins lies as it stands: FLAT with its pins in a
+// row, UPRIGHT with one over the other.
+static int lies(const struct sch_part *q)
+{
+	struct sch_at a = sch_pin_at(q, 0);
+	struct sch_at b = sch_pin_at(q, 1);
+
+	return abs(a.x - b.x) >= abs(a.y - b.y) ? FLAT : UPRIGHT;
+}
+
+// Whether part k lies as its statement says, flat or upright, if it
+// says either; if not, a fault that says how it lies.
+static int lie_ok(struct reader *rd, size_t k)
+{
+	const struct sch_part *q = &rd->s->part[k];
+	int lie = rd->places[k].lie;
+
+	if (!lie || lies(q) == lie) {
+		return 1;
+	}
+	fault(rd->faults, "%s: %s placed so %s, not %s", rd->where, q->name,
+	      lie == FLAT ? "stands upright" : "lies flat",
+	      lie == FLAT ? "flat" : "upright");
+	return 0;
+}
+
+// Lays part k as its statement says, if it says flat or upright: as
+// its shape stands if that is so, else turned with its first pin to
+// the left, flat, or on top, upright.
+static void lay(struct reader *rd, size_t k)
+{
+	struct sch_part *q = &rd->s->part[k];
+	int lie = rd->places[k].lie;
+
+	if (lie && lies(q) != lie) {
+		turn_pin(q, 0, lie == FLAT ? SCH_L : SCH_U);
+	}
+}
+
 // The pin of part q that faces back along dir, its joining pin: one
 // said with by PIN, or the first of two, has the part turned to suit,
 // and the one pin of a part has it mirrored or turned.
@@ -2127,6 +2168,9 @@ static int place_beside(struct reader *rd, size_t k)
 	q->rot = o->rot;
 	q->mirror = o->mirror;
 	q->flip = o->flip;
+	if (!lie_ok(rd, k)) {
+		return 0;
+	}
 	// The first clear place out the way said, or either way across.
 	for (off = BESIDE_OFF * (rd->besides[b] + 1);; off++) {
 		int found = 0;
@@ -2401,35 +2445,82 @@ static int power_net(struct reader *rd, size_t i)
 	return 0;
 }
 
-// Moves where part k stands on part o, op, so that the first pin of k
-// on a net of o lines up with o's pin across the way, and the wire
-// between them runs straight: on a net not of class power if they
-// share one, so a signal runs straight and not a supply or the ground
-// that the two happen to share; else on one of class power.
-static void shared_pins(struct reader *rd, size_t k, size_t o,
-			struct of_place *op)
+// The first pin of part k on a net of part o, and o's pin on it, into
+// pr: on a net not of class power if they share one, so a signal and
+// not a supply or the ground that the two happen to share; else on one
+// of class power.  Of the pins of k only the pin only, unless it is -1.
+// Returns whether there is one.
+static int shared_pins(struct reader *rd, size_t k, size_t o, size_t only,
+		       size_t pr[2])
 {
-	struct sch_part *q = &rd->s->part[k];
-	size_t nk = q->dev->shape->npin;
+	size_t nk = rd->s->part[k].dev->shape->npin;
 	size_t no = rd->s->part[o].dev->shape->npin;
 
 	for (size_t n = 0; n < 2 * nk * no; n++) {
 		size_t p = (n / no) % nk;
 		size_t r = n % no;
-		struct sch_at a = { 0, 0, 0 };
-		struct sch_at b = { 0, 0, 0 };
 
-		if (root(rd, rd->base[k] + p) != root(rd, rd->base[o] + r) ||
+		if ((only != (size_t)-1 && p != only) ||
+		    root(rd, rd->base[k] + p) != root(rd, rd->base[o] + r) ||
 		    (n < nk * no && power_net(rd, rd->base[k] + p))) {
 			continue;
 		}
-		q->x = q->y = 0;
-		a = sch_pin_at(q, p);
-		b = sch_pin_at(&rd->s->part[o], r);
-		op->ox = b.x - a.x;
-		op->oy = b.y - a.y;
-		return;
+		pr[0] = p;
+		pr[1] = r;
+		return 1;
 	}
+	return 0;
+}
+
+// Moves where part k stands on part o, op, so that its pin pr[0] lines
+// up with o's pin pr[1] across the way, and the wire between them runs
+// straight.
+static void line_up(struct reader *rd, size_t k, size_t o, const size_t pr[2],
+		    struct of_place *op)
+{
+	struct sch_part *q = &rd->s->part[k];
+	struct sch_at a = { 0, 0, 0 };
+	struct sch_at b = { 0, 0, 0 };
+
+	q->x = q->y = 0;
+	a = sch_pin_at(q, pr[0]);
+	b = sch_pin_at(&rd->s->part[o], pr[1]);
+	op->ox = b.x - a.x;
+	op->oy = b.y - a.y;
+}
+
+// Whether a part said to lie lie, placed the way dir of another, lies
+// along that way: flat left or right of it, upright up or down.
+static int lies_along(int lie, int dir)
+{
+	return lie && (lie == FLAT) == (dir == SCH_L || dir == SCH_R);
+}
+
+// Turns part k, placed of the part o (or of a group, o -1), as its
+// statement says, flat or upright, and gives the pins that line the
+// two up, into pr; returns whether there are such.  A part that lies
+// along the way has a pin face back at o: the pin said with by PIN,
+// else its first on a net of o, and that pin is the one lined up; with
+// neither, and across the way, it is laid with its first pin to the
+// left or on top, and lined up as a part that says no word.
+static int turn_of(struct reader *rd, size_t k, long o, size_t pr[2])
+{
+	struct sch_part *q = &rd->s->part[k];
+	const struct place *pl = &rd->places[k];
+	size_t e = pl->by ? pl->bypin : (size_t)-1;
+	int along = lies_along(pl->lie, pl->dir);
+	int got = o >= 0 &&
+		  shared_pins(rd, k, (size_t)o, along ? e : (size_t)-1, pr);
+
+	if (along && got) {
+		e = pr[0];
+	}
+	if (along && e != (size_t)-1) {
+		turn_pin(q, e, (pl->dir + 2) % 4);
+	} else {
+		lay(rd, k);
+	}
+	return got;
 }
 
 // Whether part k, placed the way dir of part o, keeps its body, its
@@ -2476,7 +2567,12 @@ static int place_of(struct reader *rd, size_t k)
 	double b[4];
 	const struct sch_part *o = NULL;
 	struct of_place op = { pl->dir, pl->group != NULL, 0, 0 };
+	size_t pr[2] = { 0, 0 };
+	int lined = turn_of(rd, k, pl->group ? -1 : (long)pl->part, pr);
 
+	if (!lie_ok(rd, k)) {
+		return 0;
+	}
 	if (pl->group) {
 		o = group_box(rd, pl, q, b);
 		if (b[2] < b[0]) {
@@ -2490,8 +2586,8 @@ static int place_of(struct reader *rd, size_t k)
 	}
 	op.ox = o ? o->x : (int)((b[0] + b[2]) / 2);
 	op.oy = o ? o->y : (int)((b[1] + b[3]) / 2);
-	if (!pl->group) {
-		shared_pins(rd, k, pl->part, &op);
+	if (lined) {
+		line_up(rd, k, pl->part, pr, &op);
 	}
 	for (int off = OF_GAP;; off++) {
 		if (off > FAR) {
@@ -2679,6 +2775,9 @@ static int place_between(struct reader *rd, size_t k)
 		toward = bt.y[0] >= bt.y[1] ? SCH_U : SCH_D;
 	}
 	turn_pin(q, joining_pin(q, pl, -1), toward);
+	if (!lie_ok(rd, k)) {
+		return 0;
+	}
 	for (int off = 2;; off++) {
 		int c = (int)((bt.lo + bt.hi) / 2);
 		int e = 0;
@@ -2809,12 +2908,16 @@ static long best_ready(struct reader *rd, int between)
 }
 
 // Places part k against nothing: at the first clear place right of all
-// that is placed.
-static void place_root(struct reader *rd, size_t k)
+// that is placed, flat or upright if it says so.  Returns 0 on a fault.
+static int place_root(struct reader *rd, size_t k)
 {
 	struct sch_part *q = &rd->s->part[k];
 	int any = 0;
 
+	lay(rd, k);
+	if (!lie_ok(rd, k)) {
+		return 0;
+	}
 	for (size_t i = 0; i < rd->s->npart; i++) {
 		any = any || rd->placed[i];
 	}
@@ -2823,6 +2926,7 @@ static void place_root(struct reader *rd, size_t k)
 	while (!clear_unit(rd, k)) {
 		q->x++;
 	}
+	return 1;
 }
 
 // Places the parts that are ready, the best ranked first, but not
@@ -2851,7 +2955,7 @@ static void place_ready(struct reader *rd, int between)
 			ok = place_between(rd, (size_t)best);
 			break;
 		default:
-			place_root(rd, (size_t)best);
+			ok = place_root(rd, (size_t)best);
 			break;
 		}
 		if (ok) {
@@ -3162,6 +3266,12 @@ static void place_bottom(struct reader *rd)
 
 		if (rd->places[k].kind != BOTTOM || rd->dead[k] ||
 		    !flags_alone(rd, k)) {
+			continue;
+		}
+		at_line(rd, rd->places[k].line);
+		lay(rd, k);
+		if (!lie_ok(rd, k)) {
+			rd->dead[k] = 1;
 			continue;
 		}
 		q->x = down_int(c[0]);
@@ -3550,8 +3660,8 @@ static void place_all(struct reader *rd)
 }
 
 // Reads a part statement: KIND NAME [VALUE] [rating R] [mpn M]
-// [side WAY] [flip] [WAY from PIN | beside PART [WAY] | WAY of PART |
-// between PIN and PIN WAY | bottom] [near] [by PIN].
+// [side WAY] [flip] [flat | upright] [WAY from PIN | beside PART [WAY]
+// | WAY of PART | between PIN and PIN WAY | bottom] [near] [by PIN].
 // Whether a value is as sch(5) has it for the kind: a resistor's, a
 // capacitor's or an inductor's a number with its capital unit letter
 // right after it (100R, 10.0K, 120P, 1.5U); any other kind's anything.
@@ -3678,6 +3788,18 @@ static int read_part_words(struct reader *rd, char **w, int n,
 			pl->near = 1;
 			continue;
 		}
+		if (!strcmp(w[i], "flat") || !strcmp(w[i], "upright")) {
+			int lie = w[i][0] == 'f' ? FLAT : UPRIGHT;
+
+			if (pl->lie && pl->lie != lie) {
+				fault(rd->faults,
+				      "%s: flat or upright, not both",
+				      rd->where);
+				return 0;
+			}
+			pl->lie = lie;
+			continue;
+		}
 		if (lacks_word(w, n, i)) {
 			fault(rd->faults, "%s: %s needs a word after it",
 			      rd->where, w[i]);
@@ -3755,9 +3877,16 @@ static int by_pin(struct reader *rd, const struct sch_part *q, struct place *pl)
 {
 	const struct sch_shape *sh = q->dev->shape;
 
-	if (pl->kind != FROM && pl->kind != BETWEEN) {
-		fault(rd->faults, "%s: by PIN goes with from or between",
+	if (pl->kind == OF && !lies_along(pl->lie, pl->dir)) {
+		fault(rd->faults,
+		      "%s: by PIN with of goes with flat left or right, "
+		      "upright up or down",
 		      rd->where);
+		return 0;
+	}
+	if (pl->kind != FROM && pl->kind != BETWEEN && pl->kind != OF) {
+		fault(rd->faults,
+		      "%s: by PIN goes with from, between or of", rd->where);
 		return 0;
 	}
 	for (pl->bypin = 0; pl->bypin < sh->npin; pl->bypin++) {
@@ -3818,6 +3947,13 @@ static void read_part(struct reader *rd, struct sch_shape *sh, char **w, int n)
 		q.flip = 0;
 	}
 	if (pl.by && !by_pin(rd, &q, &pl)) {
+		free_draft(&q, &pl);
+		return;
+	}
+	if (pl.lie && sh->npin != 2) {
+		fault(rd->faults,
+		      "%s: flat and upright go with a part of two pins",
+		      rd->where);
 		free_draft(&q, &pl);
 		return;
 	}
@@ -4176,7 +4312,7 @@ static void resolve_anchor(struct reader *rd, size_t k)
 	if (pl->kind == FROM) {
 		e = entry_pin(rd, &rd->s->part[k], pl->dir, pl);
 		pl->pid[0] = (size_t)a;
-		if (e == (size_t)-1) {
+		if (e == (size_t)-1 || !lie_ok(rd, k)) {
 			rd->dead[k] = 1;
 			return;
 		}
@@ -4640,6 +4776,8 @@ static const char *value_word(char **w, int n)
 			i += 2;
 		} else if (strcmp(w[i], "flip") != 0 &&
 			   strcmp(w[i], "near") != 0 &&
+			   strcmp(w[i], "flat") != 0 &&
+			   strcmp(w[i], "upright") != 0 &&
 			   strcmp(w[i], "bottom") != 0) {
 			return w[i];
 		}
