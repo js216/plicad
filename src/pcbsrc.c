@@ -33,7 +33,8 @@ enum {
 	TRACK_WORDS = 8, // the least of a track record;
 	VIA_WORDS = 6, // of a via record.
 	PLACE_OF_WORDS = 5, // The words of place PART WAY of PART,
-	PASS_WORDS = 5, // and of pass NET WAY of THING, a cutout's N more.
+	PASS_WORDS = 5, // and of pass NET WAY of THING, a cutout's N more;
+	FIX_AT_WORDS = 5, // of fix PART at X Y, before rot and bottom.
 	DECIMAL = 10, // The base of a count.
 	WHY_LEN = 2048, // Room for a fault of a copy.
 	PAD_REC_WORDS = 7, // The words of a pad record of a footprint,
@@ -1167,7 +1168,9 @@ char **pcb_net_pads(const struct pcb *b, size_t k, size_t *n)
 		const char *side = "bottom";
 		int len = 0;
 
-		if (!q->placed) {
+		// A plane's pads fixed outside the group are not its own: each
+		// joins its plane on its own.
+		if (!q->placed || (q->outside && b->net[k].plane >= 0)) {
 			continue;
 		}
 		pcb_spot(b, q, pad, &s);
@@ -2310,7 +2313,7 @@ static int st_pass(struct pcb *b, const struct pcb_stmt *st)
 				 1;
 
 		any = k >= 1 && (size_t)k <= b->ncut;
-		if (any && !b->group) {
+		if (any && (!b->group || b->onboard)) {
 			memcpy(c.box, b->cut[k - 1], sizeof c.box);
 		}
 	}
@@ -2889,6 +2892,66 @@ static void read_section(struct pcb *b, FILE *lock, const char *group)
 	(void)fclose(mine);
 }
 
+long pcb_block_stmt(const struct pcb *b, const char *name)
+{
+	long best = -1;
+
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+
+		if (!strcmp(st->w[0], "block") && st->n == 2 &&
+		    strchr(st->w[1], '.') && of_group(name, st->w[1]) &&
+		    (best < 0 || depth(st->w[1]) > depth(b->stmt[best].w[1]))) {
+			best = (long)i;
+		}
+	}
+	return best;
+}
+
+int pcb_fixed_in(const struct pcb *b, const char *group)
+{
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+
+		if (!strcmp(st->w[0], "fix") && st->n >= 2 &&
+		    of_group(st->w[1], group) && part_named(b, st->w[1]) >= 0) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Places each part fixed outside the group laid out on the board, as
+// its fix statement says: outside, so never written in the group's
+// section.
+static void fix_outside(struct pcb *b)
+{
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		long k = st->n >= FIX_AT_WORDS ? part_named(b, st->w[1]) : -1;
+		struct pcb_part *q = NULL;
+
+		if (strcmp(st->w[0], "fix") != 0 || k < 0 ||
+		    strcmp(st->w[2], "at") != 0 || !b->part[k].fp ||
+		    of_group(st->w[1], b->group)) {
+			continue;
+		}
+		q = &b->part[k];
+		q->x = strtod(st->w[3], NULL);
+		q->y = strtod(st->w[4], NULL);
+		q->rot = 0;
+		for (int j = FIX_AT_WORDS; j + 1 < st->n; j++) {
+			if (!strcmp(st->w[j], "rot")) {
+				q->rot = (int)strtol(st->w[j + 1], NULL,
+						     DECIMAL);
+			}
+		}
+		q->bottom = !strcmp(st->w[st->n - 1], "bottom");
+		q->placed = 1;
+		q->outside = 1;
+	}
+}
+
 void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	      const char *group)
 {
@@ -2942,6 +3005,12 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	b->mute = 0;
 	if (lock) {
 		read_section(b, lock, group);
+	}
+	// A block with a fixed part is laid out where it stands, on the
+	// board, among the parts fixed outside it.
+	if (group && pcb_fixed_in(b, group)) {
+		b->onboard = 1;
+		fix_outside(b);
 	}
 	free(fs.dir[0]);
 	free((void *)fs.dir);
@@ -3201,7 +3270,7 @@ static void write_section(const struct pcb *b, FILE *f)
 	for (size_t o = 0; o < b->npart; o++) {
 		const struct pcb_part *q = &b->part[po[o]];
 
-		if (q->placed) {
+		if (q->placed && !q->outside) {
 			(void)fprintf(f, "part %s %s %.4f %.4f %d %s %s\n",
 				      q->name, pcb_ref(q), q->x, q->y, q->rot,
 				      q->bottom ? "bottom" : "top",

@@ -337,17 +337,44 @@ and
 lay out each such group in one run, the deepest first, then the board
 (or one group alone, with
 .BR \-g ).
-A group's lock is its section of the board's lock (group GROUP),
-relative to the group's origin,
-where its root stands: its part placed by no part of the group (fixed,
-or placed against a part or pin outside it; placed from a pin, it lies
-with its pad of the pin's net toward the pin, so the port faces its
-neighbor).
+A group's lock is its section of the board's lock (group GROUP).
+Of a block with no fixed part, it is relative to the group's origin,
+where its root stands: its one part placed by no part of the group but
+against a part or pin outside it (placed from a pin, it lies with its
+pad of the pin's net toward the pin, so the port faces its neighbor).
+A second such part is a fault, naming both and what to write: place
+the second against a part of the block, or fix a part of it.
 Its nets whose pads are all its own are routed with it, and the vias
 of its pads; the nets to its ports wait for the layout round it.
 In any layout round it the block is one rigid body: its parts and its
 copper as its section has them, moved, unturned, to where its root's statement
 puts the root, and pushed out the root's way until clear.
+.PP
+A block with a fixed part (a fix statement of a part of it, at any
+depth) is laid out where it stands, on the board: its section is in
+board coordinates, its fixed parts stand where their fix statements put
+them, relative to each other exactly as fixed, and its other parts are
+placed against its own parts or against parts fixed outside it, which
+its round places as fixed; a part placed against any other part outside
+it is a fault.
+Its round knows the outline, the cutouts and the parts fixed, and no
+other part of the board; one in no other block also routes its nets
+whose other pads are on parts fixed outside any block (ref10m.ocxo.ref,
+from the OCXO's fixed header to the trimmer, is routed with
+ref10m.fctl, and so is a pair with it).
+It does not move in the rounds round it, and what they place keeps
+clear of it; its root is its first part fixed.
+A block in it with a fixed part stands in its round as in its own, so
+two TO-220 parts screwed to the chassis wall, or a group of mounting
+holes, make a block like any other:
+.PP
+.EX
+block ps.sw
+fix ps.sw.q2 at 29.21 1.905 rot 180
+fix ps.sw.q1 at 41.91 1.905 rot 180
+place ps.sw.rsense up of ps.sw.q2 1
+.EE
+.PP
 A block placed by
 .B place
 .I GROUP WAY
@@ -385,6 +412,13 @@ The copy's root (its part of the name of SOURCE's root) is placed by
 a statement of its own, outside the copy (fixed, or placed against a
 part or pin outside it), and the copy stands where its root stands, as
 a block does.
+Of a source with fixed parts, fix statements are not copied: each of
+the copy's fixed parts is fixed by its own, and the copper is copied,
+moved whole from the source's place to the copy's first part fixed,
+only if they stand relative to each other as the source's do; else
+.IR pcbplace (1)
+faults each that does not, with where it is fixed and where the block
+puts it.
 The two groups must be of the same parts (the same names past the
 group, of the same footprints) on nets that match one to one, pad for
 pad (a net of both, as a supply, matches itself).

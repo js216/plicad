@@ -86,7 +86,11 @@
 // LOCK, or stdin; a file not there is nothing locked yet).  With -g
 // GROUP the group alone is routed, as pcbplace -g laid it out:
 // its nets whose pads are all of it (a net to a port waits for the
-// layout round it), and the vias of its pads, with no outline.  The
+// layout round it), and the vias of its pads, with no outline; of a
+// group with a fixed part, laid out on the board, with the outline and
+// the cutouts, and, of one in no other block, its nets to parts fixed
+// outside it of no block too.
+// The
 // copper of a block (block GROUP) is its section's, moved with its
 // parts, and kept as it is, but for a connection that breaks the edge
 // rule on the board (a group alone has no outline) or whose via has no
@@ -251,16 +255,34 @@ static int of_group(const char *name, const char *group)
 	return !strncmp(name, group, n) && name[n] == '.';
 }
 
-// Whether net n is routed here: all its pads of the group routed.
+// Whether net n is routed here: all its pads of the group routed; of a
+// group laid out on the board, in no other block, some, the rest on
+// parts fixed outside it of no block.
 static int net_in_scope(struct router *rt, size_t n)
 {
+	int own = !rt->scope;
+	int top = rt->scope && rt->b.onboard &&
+		  pcb_block_stmt(&rt->b, rt->scope) < 0;
+
 	for (size_t j = 0; rt->scope && j < rt->b.net[n].nend; j++) {
-		if (!of_group(rt->b.part[rt->b.net[n].end[j].part].name,
-			      rt->scope)) {
+		const struct pcb_part *q =
+			&rt->b.part[rt->b.net[n].end[j].part];
+
+		if (of_group(q->name, rt->scope)) {
+			own = 1;
+		} else if (!top || !q->outside ||
+			   pcb_block_stmt(&rt->b, q->name) >= 0) {
 			return 0;
 		}
 	}
-	return 1;
+	return own;
+}
+
+// Whether the group routed is laid out alone, with no outline: a group
+// with no part fixed.
+static int alone(const struct router *rt)
+{
+	return rt->scope && !rt->b.onboard;
 }
 
 // Whether net n waits whole for parts not placed: of no plane, whose
@@ -441,7 +463,7 @@ static int free_at(const struct router *rt, const struct disk_on *d,
 		*who = c->by;
 		return 0;
 	}
-	if (!rt->scope &&
+	if (!alone(rt) &&
 	    pcb_edge_dist(&rt->b, 0, at, d->r, NULL) < rt->b.edge - TOUCH) {
 		*who = "the edge";
 		return 0;
@@ -626,7 +648,7 @@ static void window_edge(struct router *rt, double w)
 	const double win[4] = { cx(rt, 0), cy(rt, 0), cx(rt, WIN - 1),
 				cy(rt, WIN - 1) };
 
-	if (rt->scope ||
+	if (alone(rt) ||
 	    pcb_edge_dist(&rt->b, 1, win, 0, NULL) > rt->b.edge + w) {
 		return;
 	}
@@ -815,7 +837,7 @@ static int off_edge(const struct router *rt, const double p[2], double w)
 {
 	const double at[4] = { p[0], p[1], p[0], p[1] };
 
-	return rt->scope ||
+	return alone(rt) ||
 	       pcb_edge_dist(&rt->b, 0, at, w / 2, NULL) >= rt->b.edge;
 }
 
@@ -3643,7 +3665,7 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 	vp.e = e;
 	vp.q = &rt->b.part[e->part];
 	vp.net = n;
-	if (!vp.q->placed) {
+	if (!vp.q->placed || vp.q->outside) {
 		return 1;
 	}
 	pcb_spot(&rt->b, vp.q, e->pad, &vp.s);
@@ -3804,7 +3826,7 @@ static int link_clear(struct router *rt, long l)
 // alone has no outline.
 static int link_off_edge(struct router *rt, long l)
 {
-	for (size_t i = 0; !rt->scope && i < rt->b.ntrack; i++) {
+	for (size_t i = 0; !alone(rt) && i < rt->b.ntrack; i++) {
 		const struct pcb_track *t = &rt->b.track_[i];
 
 		for (size_t j = 1; t->link == l && j < t->n; j++) {
@@ -3814,7 +3836,7 @@ static int link_off_edge(struct router *rt, long l)
 			}
 		}
 	}
-	for (size_t i = 0; !rt->scope && i < rt->b.nvia; i++) {
+	for (size_t i = 0; !alone(rt) && i < rt->b.nvia; i++) {
 		const struct pcb_via *v = &rt->b.via[i];
 
 		if (v->link == l &&
@@ -3939,18 +3961,44 @@ static int top_block(const struct router *rt, size_t s)
 	return 1;
 }
 
+// Whether signal net n is routed with the block of the group laid out
+// on the board, in no other block: a pad of it on the group, the others
+// on parts fixed outside it of no block.
+static int routed_on_board(const struct router *rt, int n, const char *group)
+{
+	int own = 0;
+
+	if (rt->b.net[n].plane >= 0 || !pcb_fixed_in(&rt->b, group) ||
+	    pcb_block_stmt(&rt->b, group) >= 0) {
+		return 0;
+	}
+	for (size_t j = 0; j < rt->b.net[n].nend; j++) {
+		size_t k = rt->b.net[n].end[j].part;
+		const struct pcb_stmt *st = pcb_placed_by(&rt->b, k);
+
+		if (of_group(rt->b.part[k].name, group)) {
+			own = 1;
+		} else if (!st || strcmp(st->w[0], "fix") != 0 ||
+			   pcb_block_stmt(&rt->b, rt->b.part[k].name) >= 0) {
+			return 0;
+		}
+	}
+	return own;
+}
+
 // Takes the connections before first that the lock had of the block of
-// the group off the board.
+// the group off the board: of a pad of it, or of a net it routes.
 static void rip_block(struct router *rt, const char *group, size_t first)
 {
 	for (size_t l = 0; l < first; l++) {
-		long qa = rt->b.link[l].net >= 0 ?
-				  part_of_key(rt, rt->b.link[l].net,
-					      rt->b.link[l].a, NULL) :
-				  -1;
+		int n = rt->b.link[l].net;
+		long qa = n >= 0 ? part_of_key(rt, n, rt->b.link[l].a, NULL) :
+				   -1;
 
-		if (qa >= 0 && of_group(rt->b.part[qa].name, group)) {
-			rip(rt, rt->b.link[l].net, (long)l);
+		if (n >= 0 && (routed_on_board(rt, n, group) ||
+			       (qa >= 0 &&
+				of_group(rt->b.part[qa].name, group)))) {
+			rip(rt, n, (long)l);
 		}
 	}
 }

@@ -51,6 +51,9 @@ struct pcb_part {
 	double x, y;
 	int rot, bottom, placed, line;
 	int unplaced; // Of a group an unplaced statement names: no footprint.
+	// Fixed outside the group laid out on the board: placed by its fix
+	// statement, never written in the group's section.
+	int outside;
 	char *by;
 };
 
@@ -193,6 +196,9 @@ struct pcb {
 	char **netby, ***netpad;
 	size_t *nnetpad;
 	int failed; // Set by pcb_error.
+	// The group laid out holds a part fixed: it is laid out where it
+	// stands, on the board, among the parts fixed outside it.
+	int onboard;
 	int mute; // A read after the first: pcb_error prints nothing.
 	// The section of the lock read and written (a group laid out alone,
 	// or NULL for the board), and the other sections as they were read,
@@ -277,6 +283,11 @@ int pcb_passes(const struct pcb_run *r, pcb_pass *pass);
 // parts and nets; a statement of the copy placing what one of its
 // source's places.
 void pcb_tell_copies(struct pcb *b);
+// The block statement of the deepest group below its page that holds
+// the part or group of the name, or -1.
+long pcb_block_stmt(const struct pcb *b, const char *name);
+// Whether a fix statement fixes a part of the group.
+int pcb_fixed_in(const struct pcb *b, const char *group);
 // The statement that places part k: a place or fix statement naming it
 // (the last), else one placing a group of it whole (the first), or NULL.
 const struct pcb_stmt *pcb_placed_by(const struct pcb *b, size_t k);

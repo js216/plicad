@@ -264,7 +264,10 @@ With
 .B \-g
 .I group
 it routes that group alone, as pcbplace laid it out: the nets whose pads
-are all its own and the vias of its pads, with no outline; the copper of
+are all its own and the vias of its pads, with no outline (of a group
+with a fixed part, on the board, with the outline, the cutouts and the
+parts fixed, and its nets to parts fixed outside any block, pcb(5)); the
+copper of
 a block in it is its lock's, moved with its parts and kept.
 .SH SEE ALSO
 pcb(5), pcbplace(1), pcbcheck(1), pcbgerber(1)
