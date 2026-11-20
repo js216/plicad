@@ -69,10 +69,16 @@ Every board does this, unless a note of the schematic says otherwise.
 A decoupling capacitor (one that joins a supply pin's net, of class
 power, to ground) stands right at its pin, joined by a short direct
 track, with its ground via right at its ground pad.
+The track goes from its pad to the pin's pad, not only through a via of
+each to the plane: the pin then draws its fast current from the
+capacitor round a short loop, not through two vias and the planes.
+Place the capacitor from the pin (place PART WAY from PIN); on a net of
+a plane the router then lays the track itself.
 A bead or filter part goes on the rail side of the capacitor: never
 between the capacitor and the pin, and never against the capacitor's
 ground pad, so the supply node stays in one piece.
-Pcbcheck notes a capacitor farther from its pin than its own length, or
+Pcbcheck notes a capacitor farther from its pin than its own length,
+one at its pin that no track joins to it, or
 one the copper from the pin reaches only past another part's pad, or,
 on a supply joined by tracks (no plane), with a series part (a bead, a
 resistor) against its ground pad.

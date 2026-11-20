@@ -44,6 +44,18 @@ nearest copper of its net that has one: a track as wide as its neck,
 routed as a connection to the copper of a net, to a pad with a via or a
 hole, that pad's neck, or the via; there is no room only if that finds
 no way either.
+A decoupling capacitor that stands at its supply pin, of a plane's net
+.RI ( pcb (5):
+no farther from the pin than its own length), is joined to the pin
+first of all, before the nets are routed: its pad to the pin's pad, by
+a track as wide as its neck, routed as any connection from pad to pad,
+a straight track for pads in line.
+Each of the two still gets its via, or joins its net's copper that has
+one, but never through that track alone; the one of them with no room
+for its via has its way to the plane through the other.
+One that finds no way to its pin goes without the track, which
+.IR pcbcheck (1)
+notes.
 A part of two pins must heat alike at its pads: its pad on a plane joins
 by a neck no wider than a track, nor than the copper that joins its
 other pad (the widest of its tracks, or its own neck if it is on a

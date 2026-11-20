@@ -33,7 +33,10 @@
 // right at it) joins, by a track as wide as its neck, routed as any
 // connection to the copper of its net, the nearest copper of its net
 // that has a via: a pad with one, its neck, or the via.  Holes join
-// every layer.  A net with pins on parts not placed yet (unplaced
+// every layer.  A decoupling capacitor that stands at its supply pin,
+// of a plane's net, is joined to the pin first of all, pad to pad, by
+// a track of their own as wide as its neck (decap_tracks); each has
+// its way to the plane besides.  A net with pins on parts not placed yet (unplaced
 // GROUP) waits whole: none of it is routed, and its copper leaves the
 // lock; a plane net still gets its vias.  Every
 // other net is routed on the top layer as a tree of connections from a
@@ -2438,12 +2441,94 @@ static void neck(struct router *rt, struct pcb_track t,
 	}
 }
 
-// Whether a connection of net n from pad key (to its via or plane) is
-// there.
-static int has_link(const struct router *rt, int n, const char *key)
+// The part of a pad's key on net n, or -1; its pad in *pad, if pad.
+static long part_of_key(const struct router *rt, int n, const char *key,
+			size_t *pad)
+{
+	for (size_t j = 0; j < rt->b.net[n].nend; j++) {
+		char *k = pcb_pad_key(&rt->b, rt->b.net[n].end[j].part,
+				      rt->b.net[n].end[j].pad);
+		int same = !strcmp(k, key);
+
+		free(k);
+		if (same) {
+			if (pad) {
+				*pad = rt->b.net[n].end[j].pad;
+			}
+			return (long)rt->b.net[n].end[j].part;
+		}
+	}
+	return -1;
+}
+
+// Whether part q is a decoupling capacitor that stands at its supply pin
+// (pcb_decap: no farther from it than its own length), the two on the
+// top and of a plane's net: they are joined by a track of their own.
+// The capacitor's pad and the pin go to e.
+static int decap_at_pin(const struct router *rt, size_t q, struct pcb_end e[2])
+{
+	struct pcb_decap dc;
+	struct pcb_spot s;
+
+	memset(&dc, 0, sizeof dc);
+	if (!pcb_decap(&rt->b, q, &dc) || dc.far > dc.len ||
+	    rt->b.net[dc.net].plane < 0) {
+		return 0;
+	}
+	e[0].part = q;
+	e[0].pad = dc.pad;
+	e[1] = dc.pin;
+	for (int k = 0; k < 2; k++) {
+		pcb_spot(&rt->b, &rt->b.part[e[k].part], e[k].pad, &s);
+		if (s.layer > 0) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Whether connection l is the track of a decoupling capacitor to its
+// pin (decap_tracks): from the capacitor's pad to the pad of the pin.
+// It is no way to the plane for either.
+static int decap_link(const struct router *rt, size_t l)
+{
+	const struct pcb_link *k = &rt->b.link[l];
+	struct pcb_end e[2];
+	size_t pad = 0;
+	long q = k->tee ? -1 : part_of_key(rt, k->net, k->a, &pad);
+	char *pin = NULL;
+	int same = 0;
+
+	if (q < 0 || !decap_at_pin(rt, (size_t)q, e) || e[0].pad != pad) {
+		return 0;
+	}
+	pin = pcb_pad_key(&rt->b, e[1].part, e[1].pad);
+	same = !strcmp(pin, k->b);
+	free(pin);
+	return same;
+}
+
+// Whether a connection of net n from pad key to its via, its plane or
+// its net's copper is there; with decap, the track of a decoupling
+// capacitor to its pin instead, which is no way to the plane.
+static int has_link(const struct router *rt, int n, const char *key, int decap)
 {
 	for (size_t l = 0; l < rt->b.nlink; l++) {
-		if (rt->b.link[l].net == n && !strcmp(rt->b.link[l].a, key)) {
+		if (rt->b.link[l].net == n && !strcmp(rt->b.link[l].a, key) &&
+		    decap_link(rt, l) == decap) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether pad key of net n, a pin, has the track of a decoupling
+// capacitor to it, and the capacitor its own way to the plane.
+static int decap_way(const struct router *rt, int n, const char *key)
+{
+	for (size_t l = 0; l < rt->b.nlink; l++) {
+		if (rt->b.link[l].net == n && !strcmp(rt->b.link[l].b, key) &&
+		    decap_link(rt, l) && has_link(rt, n, rt->b.link[l].a, 0)) {
 			return 1;
 		}
 	}
@@ -2628,13 +2713,14 @@ static int join_plane(struct router *rt, const struct via_pad *vp,
 		a.e = *e;
 		pcb_spot(&rt->b, &rt->b.part[e->part], e->pad, &a.s);
 		if (strcmp(k, key) != 0 &&
-		    (a.s.layer < 0 || (a.s.layer == 0 && has_link(rt, n, k)))) {
+		    (a.s.layer < 0 ||
+		     (a.s.layer == 0 && has_link(rt, n, k, 0)))) {
 			add_aim(&am, a);
 		}
 		free(k);
 	}
 	for (size_t l = 0; l < rt->b.nlink; l++) {
-		if (rt->b.link[l].net == n) {
+		if (rt->b.link[l].net == n && !decap_link(rt, l)) {
 			link_aims(rt, (long)l, &am);
 		}
 	}
@@ -2669,7 +2755,7 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 	}
 	key = pcb_pad_key(&rt->b, e->part, e->pad);
 	vp.w = pcb_neck_width(&rt->b, e->part, e->pad, n);
-	if (has_link(rt, n, key)) {
+	if (has_link(rt, n, key, 0)) {
 		free(key);
 		return 1; // Kept.
 	}
@@ -2686,6 +2772,11 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 		vp.want = via_way(rt, &vp);
 		if (via_spot(rt, &vp, at, &who)) {
 			add_via(rt, &vp, key, at);
+		} else if (has_link(rt, n, key, 1) ||
+			   (join && decap_way(rt, n, key))) {
+			// The track of a capacitor to its pin is the way of
+			// the one of them with no room.
+			ok = 1;
 		} else if (!join) {
 			ok = 0;
 		} else if (!join_plane(rt, &vp, key)) {
@@ -2757,25 +2848,6 @@ static const char *pad_line(char **lines, size_t n, const char *key)
 		}
 	}
 	return NULL;
-}
-
-// The part of a pad's key on net n, or -1; its pad in *pad, if pad.
-static long part_of_key(struct router *rt, int n, const char *key, size_t *pad)
-{
-	for (size_t j = 0; j < rt->b.net[n].nend; j++) {
-		char *k = pcb_pad_key(&rt->b, rt->b.net[n].end[j].part,
-				      rt->b.net[n].end[j].pad);
-		int same = !strcmp(k, key);
-
-		free(k);
-		if (same) {
-			if (pad) {
-				*pad = rt->b.net[n].end[j].pad;
-			}
-			return (long)rt->b.net[n].end[j].part;
-		}
-	}
-	return -1;
 }
 
 // Whether the copper of connection l keeps clear of the pads of other
@@ -3313,6 +3385,34 @@ static void route_all(struct router *rt, int *order)
 	}
 }
 
+// Joins each decoupling capacitor that stands at its supply pin, of a
+// plane's net (decap_at_pin), to the pin: its pad to the pin's pad by a
+// track of their own, as wide as the capacitor's neck, routed as any
+// connection from pad to pad; each pad has its way to the plane
+// besides.  One that finds no way goes without, which pcbcheck(1) notes.
+static void decap_tracks(struct router *rt)
+{
+	for (size_t q = 0; q < rt->b.npart; q++) {
+		struct pcb_end e[2];
+		struct conn cn = { -1, NAN };
+		char *ka = NULL;
+		char *kb = NULL;
+
+		if (!decap_at_pin(rt, q, e)) {
+			continue;
+		}
+		cn.net = pcb_net_of(&rt->b, q, e[0].pad);
+		cn.w = pcb_neck_width(&rt->b, q, e[0].pad, cn.net);
+		ka = pcb_pad_key(&rt->b, e[0].part, e[0].pad);
+		kb = pcb_pad_key(&rt->b, e[1].part, e[1].pad);
+		if (link_of(rt, cn.net, ka, kb) < 0) {
+			connect(rt, &cn, &e[0], &e[1], NULL);
+		}
+		free(ka);
+		free(kb);
+	}
+}
+
 // The vias of the plane nets, in order; then each pad with no room for
 // its own joins its net's copper that has one.
 static void plane_vias(struct router *rt, const int *order)
@@ -3399,6 +3499,7 @@ static int pass(const struct pcb_run *r)
 	keep_tees(rt);
 	rip_fresh(rt);
 	net_order(rt, order);
+	decap_tracks(rt);
 	route_all(rt, order);
 	plane_vias(rt, order);
 	for (size_t l = rt->nkept; l < rt->b.nlink; l++) {

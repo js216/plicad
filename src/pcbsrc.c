@@ -52,6 +52,10 @@ enum {
 #define MASK_GROW 0.05 // The mask's growth round a pad.
 #define FAR 1e300 // Beyond any box, for a box of nothing yet.
 #define PARALLEL 0.05 // The sine of the angle of two segments run parallel.
+#define GROUND "GND" // A net whose name holds this is a ground.
+#define POWER "power" // The class of a supply net.
+#define CAPACITOR "capacitor" // The symbol of a capacitor.
+#define SUPPLY_PINS 3 // A part of this many pads or more has supply pins.
 
 void *pcb_alloc(size_t n)
 {
@@ -1215,6 +1219,78 @@ int pcb_relieved(const struct pcb *b, size_t q, size_t k)
 	}
 	pcb_spot(b, &b->part[q], k, &s);
 	return s.layer == b->net[n].plane;
+}
+
+int pcb_ground(const struct pcb *b, int n)
+{
+	return n >= 0 && strstr(b->net[n].name, GROUND) != NULL;
+}
+
+// Whether net n is a supply: of class power, and no ground.
+static int is_supply(const struct pcb *b, int n)
+{
+	return n >= 0 && b->net[n].klass && !strcmp(b->net[n].klass, POWER) &&
+	       !pcb_ground(b, n);
+}
+
+// The supply pin of the net of dc nearest the center (x, y) of its
+// capacitor: a pad of a placed part of SUPPLY_PINS pads or more; 0 if
+// there is none.
+static int supply_pin(const struct pcb *b, struct pcb_decap *dc, double x,
+		      double y)
+{
+	const struct pcb_net *nt = &b->net[dc->net];
+	int found = 0;
+
+	dc->far = FAR;
+	for (size_t i = 0; i < nt->nend; i++) {
+		const struct pcb_part *p = &b->part[nt->end[i].part];
+		struct pcb_spot s;
+		double d = 0;
+
+		if (nt->end[i].part == dc->part || !p->placed || !p->fp ||
+		    p->fp->npad < SUPPLY_PINS) {
+			continue;
+		}
+		pcb_spot(b, p, nt->end[i].pad, &s);
+		d = pcb_spot_dist(&s, x, y);
+		if (d < dc->far) {
+			dc->far = d;
+			dc->pin = nt->end[i];
+			found = 1;
+		}
+	}
+	return found;
+}
+
+int pcb_decap(const struct pcb *b, size_t q, struct pcb_decap *dc)
+{
+	const struct pcb_part *p = &b->part[q];
+	int n0 = 0;
+	int n1 = 0;
+	struct pcb_spot s0;
+	struct pcb_spot s1;
+
+	if (!p->placed || !p->fp || p->fp->npad != 2 ||
+	    strcmp(p->type, CAPACITOR) != 0) {
+		return 0;
+	}
+	n0 = pcb_net_of(b, q, 0);
+	n1 = pcb_net_of(b, q, 1);
+	if (is_supply(b, n0) && pcb_ground(b, n1)) {
+		dc->pad = 0;
+	} else if (pcb_ground(b, n0) && is_supply(b, n1)) {
+		dc->pad = 1;
+	} else {
+		return 0;
+	}
+	dc->part = q;
+	dc->net = dc->pad ? n1 : n0;
+	pcb_spot(b, p, 0, &s0);
+	pcb_spot(b, p, 1, &s1);
+	dc->len = fmax(fabs(s0.x - s1.x) + ((s0.w + s1.w) / 2),
+		       fabs(s0.y - s1.y) + ((s0.h + s1.h) / 2));
+	return supply_pin(b, dc, (s0.x + s1.x) / 2, (s0.y + s1.y) / 2);
 }
 
 double pcb_seg_dist(struct pcb_pt p, struct pcb_seg s)

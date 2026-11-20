@@ -113,6 +113,13 @@ the one copper narrower is the neck of a plane net's pad of a part of
 two pins, to its via or its plane: no wider than rule track, nor than
 the copper that joins its other pad (the widest of its tracks, or its
 own neck if it is on a plane too), so the part heats alike at its pads.
+A decoupling capacitor that stands at its supply pin is joined to it by
+a track of their own, pad to pad, besides the way each has to its plane:
+a capacitor (its symbol capacitor) of two pins, one on a ground (a net
+whose name holds GND) and the other on a net of class power, of a plane,
+its center no farther than its own length (its pads end to end) from
+the nearest pad of that net on a part of three pins or more; the track
+is as wide as the capacitor's neck.
 The rules, in mm: clearance between copper of two nets (0.2); track,
 the width of a track (0.2); via, a via's diameter and drill (0.6 0.3);
 viagap, from the edge of a pad soldered (a pad with paste, or a plated
@@ -298,7 +305,9 @@ and y, and its side.
 The copper is kept by connection: a link names the two pads it joins
 (or a pad and its via, or a pad and its plane, by a neck; a plane
 net's pad with no room for a via names the pad, or as a tee the
-connection, of its net's copper it joins, as wide as its neck) and its
+connection, of its net's copper it joins, as wide as its neck; the
+track of a decoupling capacitor to its pin names the capacitor's pad,
+then the pin's) and its
 width, and the tracks and vias after it, up to the next link or net, are
 its copper; a tee, a connection from a pad to a track or via of its net,
 names its pad, then the first pad of the connection whose copper it

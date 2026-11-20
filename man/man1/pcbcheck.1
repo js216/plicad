@@ -143,7 +143,9 @@ net of class power that reaches a supply pin (a pad of a part of three
 pins or more); of the net's supply pins, it decouples the one nearest
 its center.
 It is noted when its center stands farther from that pin's copper than
-its own length (its pads end to end), and when the copper from the pin
+its own length (its pads end to end); when it stands that near but the
+copper from the pin reaches no pad of another part, so no track joins
+the two and each has only its own via; when the copper from the pin
 reaches the pad of another part (a bead) before it, past vias and the
 pin's own part; and when tracks join that net (it has no plane), a
 series part (two pins, the other on no ground: a bead, a resistor) is
@@ -154,6 +156,8 @@ than its supply pad, so the ground pad splits the supply node:
 .nf
 outputs.pcb: note: ref10m.vpos.c (C101) decouples
     ref10m.inv.amp.v+ (U101 pin 7) from 3.4 mm away
+outputs.pcb: note: ref10m.vpos.c (C101) decouples
+    ref10m.inv.amp.v+ (U101 pin 7), but no track joins them
 outputs.pcb: note: ref10m.vpos.c (C101) decouples
     ref10m.inv.amp.v+ (U101 pin 7), but ref10m.vpos.fb (FB101)
     comes before it

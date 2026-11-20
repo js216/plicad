@@ -418,6 +418,23 @@ int pcb_small_two_pin(const struct pcb_part *q);
 // of its pour, joined by a neck track instead (a thermal relief): a pad
 // of a small part of two pins, so it heats as its other pad does.
 int pcb_relieved(const struct pcb *b, size_t q, size_t k);
+// Whether net n is a ground: its name holds GND.
+int pcb_ground(const struct pcb *b, int n);
+// A decoupling capacitor: the part, its pad on the supply net, and the
+// pin it decouples, the supply pin of the net nearest its center; how
+// far its center is from the pin's copper, and its length, its pads end
+// to end.  It stands at its pin when it is no farther than its length.
+struct pcb_decap {
+	size_t part, pad;
+	int net;
+	struct pcb_end pin;
+	double far, len;
+};
+// Whether placed part q is a decoupling capacitor, a capacitor (its
+// symbol capacitor) of two pins, one on a ground and the other on a
+// supply (a net of class power, no ground) that reaches a supply pin (a
+// pad of a placed part of three pads or more), into dc.
+int pcb_decap(const struct pcb *b, size_t q, struct pcb_decap *dc);
 // The distance from p to the segment s.
 double pcb_seg_dist(struct pcb_pt p, struct pcb_seg s);
 // Whether tracks t and u (of one net, on one layer) run side by side,
