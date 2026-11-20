@@ -36,6 +36,7 @@ enum {
 	PASS_WORDS = 5, // and of pass NET WAY of THING, a cutout's N more;
 	FIX_AT_WORDS = 5, // of fix PART at X Y, before rot and bottom.
 	OVER_WORDS = 5, // The words of layer NAME plane NET over, things more.
+	ON_WORDS = 4, // The words of on LAYER PIN PIN; of on LAYER NET, one less.
 	DECIMAL = 10, // The base of a count.
 	WHY_LEN = 2048, // Room for a fault of a copy.
 	PAD_REC_WORDS = 7, // The words of a pad record of a footprint,
@@ -993,6 +994,13 @@ char *pcb_net_words(const struct pcb *b, size_t k)
 
 			about = pcb_pin(b, st->w[1], &at) &&
 				pcb_net_of(b, at.part, at.pad) == (int)k;
+		} else if (!strcmp(st->w[0], "on") && st->n == ON_WORDS) {
+			struct pcb_end at = { 0, 0 };
+
+			about = pcb_pin(b, st->w[2], &at) &&
+				pcb_net_of(b, at.part, at.pad) == (int)k;
+		} else if (!strcmp(st->w[0], "on") && st->n == ON_WORDS - 1) {
+			about = !strcmp(st->w[2], b->net[k].name);
 		}
 		if (about) {
 			char *w = pcb_words(st->w, st->n);
@@ -2217,7 +2225,8 @@ static int copied(const struct pcb *b, const struct pcb_copy *cp,
 	if (strcmp(k, "ref") != 0 && strcmp(k, "width") != 0 &&
 	    strcmp(k, "path") != 0 && strcmp(k, "fork") != 0 &&
 	    strcmp(k, "pair") != 0 && strcmp(k, "pass") != 0 &&
-	    strcmp(k, "clear") != 0 && strcmp(k, "via") != 0) {
+	    strcmp(k, "clear") != 0 && strcmp(k, "via") != 0 &&
+	    strcmp(k, "on") != 0) {
 		return 0;
 	}
 	for (int i = 1; i < st->n; i++) {
@@ -2332,7 +2341,7 @@ static int st_pass(struct pcb *b, const struct pcb_stmt *st)
 {
 	static const char *const ways[] = { "right", "up", "left", "down" };
 	struct pcb_closed c = { { FAR, FAR, -FAR, -FAR }, -1, st->line, NULL,
-				0 };
+				0, -1 };
 	int way = 0;
 	int any = 0;
 
@@ -2385,22 +2394,23 @@ static int st_pass(struct pcb *b, const struct pcb_stmt *st)
 }
 
 // The statement clear PART|GROUP: closes the courtyard of the part, or
-// of each part of the group, placed on the top, to the nets with no pad
-// on it.  Returns 0 if it names no part.
+// of each part of the group, on the layer of its side, to the nets with
+// no pad on it.  Returns 0 if it names no part.
 static int st_clear(struct pcb *b, const struct pcb_stmt *st)
 {
 	int any = 0;
 
 	for (size_t q = 0; st->n == 2 && q < b->npart; q++) {
 		const struct pcb_part *p = &b->part[q];
-		struct pcb_closed c = { { 0 }, -1, st->line, NULL, q };
+		struct pcb_closed c = { { 0 }, -1, st->line, NULL, q, 0 };
 
 		if (strcmp(p->name, st->w[1]) != 0 &&
 		    !of_group(p->name, st->w[1])) {
 			continue;
 		}
 		any = 1;
-		if (p->placed && p->fp && !p->bottom) {
+		if (p->placed && p->fp) {
+			c.layer = p->bottom ? (int)b->nlayer - 1 : 0;
 			pcb_court(p, c.box);
 			c.by = pcb_words(st->w, st->n);
 			b->closed = pcb_grow(b->closed, b->nclosed,
@@ -2445,7 +2455,7 @@ int pcb_closed_to(const struct pcb *b, const struct pcb_closed *c, int n)
 	return 1;
 }
 
-const struct pcb_closed *pcb_in_closed(const struct pcb *b, int n,
+const struct pcb_closed *pcb_in_closed(const struct pcb *b, int n, int l,
 				       const double s[4], double r,
 				       double at[2])
 {
@@ -2457,7 +2467,8 @@ const struct pcb_closed *pcb_in_closed(const struct pcb *b, int n,
 		const double box[2 * BOX_PTS] = { x[0], x[1], x[2], x[1],
 						  x[2], x[3], x[0], x[3] };
 
-		if (shapes_dist(s, 2, box, BOX_PTS, at ? at : here) < r - EPS &&
+		if ((c->layer < 0 || c->layer == l) &&
+		    shapes_dist(s, 2, box, BOX_PTS, at ? at : here) < r - EPS &&
 		    pcb_closed_to(b, c, n)) {
 			return c;
 		}
@@ -3080,6 +3091,121 @@ static void read_widths(struct pcb *b)
 	}
 }
 
+// Whether pads a and c are of one pin of one part.
+static int same_pin(const struct pcb *b, struct pcb_end a, struct pcb_end c)
+{
+	const struct fp *f = b->part[a.part].fp;
+
+	return a.part == c.part &&
+	       !strcmp(f->pad[a.pad].name, f->pad[c.pad].name);
+}
+
+// The layer pad e stands on, -1 for a hole.
+static int pad_layer(const struct pcb *b, struct pcb_end e)
+{
+	struct pcb_spot s;
+
+	pcb_spot(b, &b->part[e.part], e.pad, &s);
+	return s.layer;
+}
+
+// The signal layer of a name, or -1.
+static int signal_layer(const struct pcb *b, const char *name)
+{
+	int l = pcb_layer(b, name);
+
+	return l >= 0 && b->layer[l].kind == LAYER_SIGNAL ? l : -1;
+}
+
+int pcb_on_layer(const struct pcb *b, int n, struct pcb_end a, struct pcb_end c)
+{
+	int la = pad_layer(b, a);
+	int lc = pad_layer(b, c);
+
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		struct pcb_end p = { 0, 0 };
+		struct pcb_end q = { 0, 0 };
+
+		if (!strcmp(st->w[0], "on") && st->n == ON_WORDS &&
+		    pcb_pin(b, st->w[2], &p) && pcb_pin(b, st->w[3], &q) &&
+		    ((same_pin(b, p, a) && same_pin(b, q, c)) ||
+		     (same_pin(b, p, c) && same_pin(b, q, a))) &&
+		    signal_layer(b, st->w[1]) >= 0) {
+			return signal_layer(b, st->w[1]);
+		}
+	}
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+
+		if (!strcmp(st->w[0], "on") && st->n == ON_WORDS - 1 &&
+		    !strcmp(st->w[2], b->net[n].name) &&
+		    signal_layer(b, st->w[1]) >= 0) {
+			return signal_layer(b, st->w[1]);
+		}
+	}
+	if (la >= 0) {
+		return la;
+	}
+	return lc >= 0 ? lc : 0;
+}
+
+const struct pcb_stmt *pcb_on_from(const struct pcb *b, size_t q, size_t k)
+{
+	const struct pcb_end e = { q, k };
+
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		struct pcb_end p = { 0, 0 };
+
+		if (!strcmp(st->w[0], "on") && st->n == ON_WORDS &&
+		    pcb_pin(b, st->w[2], &p) && same_pin(b, p, e)) {
+			return st;
+		}
+	}
+	return NULL;
+}
+
+// Checks the on statements: on LAYER NET, of a signal layer and a net
+// with no plane; on LAYER PIN PIN, of a signal layer and two pins of
+// one net.  A copy's statement is told of its source's alone.
+static void read_ons(struct pcb *b)
+{
+	for (size_t i = 0; i < b->nown; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		struct pcb_end p[2] = { { 0, 0 }, { 0, 0 } };
+		int l = st->n > 1 ? pcb_layer(b, st->w[1]) : -1;
+		long k = st->n == ON_WORDS - 1 ? net_named(b, st->w[2]) : -1;
+
+		if (strcmp(st->w[0], "on") != 0) {
+			continue;
+		}
+		if (st->n != ON_WORDS && st->n != ON_WORDS - 1) {
+			pcb_error(b, st->line,
+				  "on LAYER NET, or on LAYER PIN PIN");
+		} else if (l < 0 || b->layer[l].kind != LAYER_SIGNAL) {
+			pcb_error(b, st->line, "on %s: no signal layer %s",
+				  st->w[1], st->w[1]);
+		} else if (st->n == ON_WORDS - 1 &&
+			   (k < 0 || b->net[k].plane >= 0)) {
+			pcb_error(b, st->line,
+				  k < 0 ? "on LAYER NET: no net %s" :
+					  "on LAYER NET: %s has a plane; say "
+					  "on LAYER PIN PIN for a track of it",
+				  st->w[2]);
+		} else if (st->n == ON_WORDS &&
+			   (!pcb_pin(b, st->w[2], &p[0]) ||
+			    !pcb_pin(b, st->w[3], &p[1]) ||
+			    same_pin(b, p[0], p[1]) ||
+			    pcb_net_of(b, p[0].part, p[0].pad) < 0 ||
+			    pcb_net_of(b, p[0].part, p[0].pad) !=
+				    pcb_net_of(b, p[1].part, p[1].pad))) {
+			pcb_error(b, st->line,
+				  "on LAYER PIN PIN, of two pins of one net");
+		}
+	}
+}
+
 // Reads the section of the group of the lock into b.
 static void read_section(struct pcb *b, FILE *lock, const char *group)
 {
@@ -3267,6 +3393,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	read_copies(b);
 	net_widths(b);
 	read_widths(b);
+	read_ons(b);
 	loose_parts(b);
 	b->mute = 0;
 	if (lock) {

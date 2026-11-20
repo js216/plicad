@@ -103,7 +103,21 @@ A net with pins on parts not placed yet (of an
 .B unplaced
 statement) waits whole: none of it is routed, and its copper leaves the
 lock; a plane net still gets its vias.
-Every other net is routed on the top layer as a tree of connections,
+Each connection runs on one signal layer (pcb(5): on LAYER NET, on
+LAYER PIN PIN; else the layer of its pads, of the first if they
+differ), among that layer's obstacles: its pads and tracks, the holes,
+and the vias of every layer.
+A pad not on that layer gets a via by the rule above, once for all its
+connections, on a neck as wide as the net's tracks, of a part of more
+than two pins no wider than the pad, and the track ends at the via.
+The router chooses no layer and tries no other: a connection with no
+way is a fault naming what is in the way at the point it stuck, and,
+for each other signal layer, the statement that moves the connection
+there.
+Of a plane's net only the connections of its on LAYER PIN PIN
+statements are routed, pad to pad; the first pin of each gets no via
+to the plane.
+Every other net is routed as a tree of connections,
 each from a pad's center (of a long pad, twice as long as wide or more,
 from any point of the line between its ends, each a half width in from
 the pad's end) to another's, or to the copper of the net laid already:
@@ -181,7 +195,7 @@ saw is none, a section fails.
 Then, or with no way found, the joints are points of the straight line
 between the ends instead, as few as keep each section that short, each
 slid across the line by up to 1.5 mm off copper and out of cutouts.
-No track enters the courtyard of a part a
+No track on the layer of its side enters the courtyard of a part a
 .B clear
 statement names
 .RI ( pcb (5))
@@ -297,11 +311,12 @@ a block in it is its lock's, moved with its parts and kept.
 .SH SEE ALSO
 pcb(5), pcbplace(1), pcbcheck(1), pcbgerber(1)
 .SH DIAGNOSTICS
-FILE: net NAME: and what failed: no way from PAD to PAD, stuck at X Y
-(the point of the search nearest the target, in the last section tried,
-or the joint on the straight line that found no clear place), of a
-connection routed in sections also: its way was looked for in cells of
-C mm, and a gap with less room to spare is found only by chance; or no
-room for the via of PAD; in the way WAY of the pad: WHAT; try: via PIN
-WAY; exit
-status 1.
+FILE: net NAME: and what failed: no way from PAD to PAD on LAYER, stuck
+at X Y (the point of the search nearest the target, in the last section
+tried, or the joint on the straight line that found no clear place); in
+the way: the part, net, statement or edge nearest that point; on LAYER
+PIN PIN moves it to that layer (for a board of more signal layers than
+one: the statement to add); of a connection routed in sections also:
+its way was looked for in cells of C mm, and a gap with less room to
+spare is found only by chance; or no room for the via of PAD; in the
+way WAY of the pad: WHAT; try: via PIN WAY; exit status 1.

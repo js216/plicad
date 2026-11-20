@@ -164,7 +164,9 @@ pass NET WAY of THING                 the net passes the cutout [N],
                                       part or group on that side only
 width NET W | width PIN PIN W         track width, net or one stretch
 class CLASS width W                   track width of a class of nets
-via PIN WAY                           the way its plane via goes
+via PIN WAY                           the way its via goes
+on LAYER NET | on LAYER PIN PIN       the net's tracks, or the track
+                                      between two pins, on that layer
 clear PART|GROUP                      no track of another net under it
 layer NAME plane NET over THING...    the net's plane on that layer,
                                       under those parts or groups only
@@ -203,8 +205,10 @@ pad as outputs.ch1.gain.rf.1 (R401).
 Faults name what is in the way: both courtyards that overlap, both
 pieces of copper too near and their distance, the part a fixed part is
 not clear of, what blocks a plane via.
-A net with no way names its two pads and the point where the search
-stopped; no room for a part WAY of its anchor means it ran off the
+A net with no way names its two pads, its layer, the point where the
+search stopped, what is in the way there, and the statement that moves
+the connection to another signal layer (on bottom PIN PIN): add it, or
+make room on the layer; no room for a part WAY of its anchor means it ran off the
 board that way.
 The router is plain: the way of a connection longer than 7.4 mm is
 looked for in coarse cells (about 0.06 mm for each 10 mm between its

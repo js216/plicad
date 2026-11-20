@@ -750,12 +750,10 @@ static int in_region(const struct item *a, const struct pcb_region *r)
 // Joins piece i of copper to the regions of the planes it joins (their
 // nodes from base): of its net, a hole or a via that stands in the
 // region, or a pad or track in it on its layer; but a pad the plane
-// relieves joins it by its neck alone.  A via of a plane's net that
-// stands in no region of the net is a fault.
+// relieves joins it by its neck alone.
 static void join_planes(struct check *ck, size_t i, size_t base)
 {
 	const struct item *a = &ck->items[i];
-	int in = 0;
 
 	for (size_t l = 0; l < ck->b.nregion; l++) {
 		const struct pcb_region *r = &ck->b.region[l];
@@ -766,16 +764,95 @@ static void join_planes(struct check *ck, size_t i, size_t base)
 		    !(a->part >= 0 &&
 		      pcb_relieved(&ck->b, (size_t)a->part, (size_t)a->pad))) {
 			ck->up[find(ck, i)] = find(ck, base + l);
-			in = 1;
 		}
 	}
-	if (a->via && !in && ck->b.net[a->net].plane >= 0) {
-		char msg[MSG_LEN];
+}
 
-		(void)snprintf(msg, sizeof msg,
-			       "a via of %s stands in no region of its plane",
-			       ck->b.net[a->net].name);
-		fault(ck, msg, a->ax, a->ay);
+// A via of a plane's net that no copper joins to a region of the plane:
+// it stands in none, and no track leads from it to one.
+static void lost_vias(struct check *ck, size_t base)
+{
+	for (size_t i = 0; i < ck->nitems; i++) {
+		const struct item *a = &ck->items[i];
+		char msg[MSG_LEN];
+		int in = 0;
+
+		if (!a->via || ck->b.net[a->net].plane < 0) {
+			continue;
+		}
+		for (size_t l = 0; !in && l < ck->b.nregion; l++) {
+			in = ck->b.region[l].net == a->net &&
+			     find(ck, i) == find(ck, base + l);
+		}
+		if (!in) {
+			(void)snprintf(msg, sizeof msg,
+				       "a via of %s stands in no region of "
+				       "its plane, and no track joins it to "
+				       "one",
+				       ck->b.net[a->net].name);
+			fault(ck, msg, a->ax, a->ay);
+		}
+	}
+}
+
+// The on statements kept: no track of the net of on LAYER NET on
+// another layer, but the neck of a pad's via; and a track on LAYER
+// between the two pins of on LAYER PIN PIN.
+static void check_on(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t s = 0; s < b->nstmt; s++) {
+		const struct pcb_stmt *st = &b->stmt[s];
+		int ly = st->n > 2 ? pcb_layer(b, st->w[1]) : -1;
+		struct pcb_end p[2] = { { 0, 0 }, { 0, 0 } };
+		char *k[2] = { NULL, NULL };
+		char msg[LONG_MSG_LEN];
+		int made = 0;
+
+		if (strcmp(st->w[0], "on") != 0 || ly < 0) {
+			continue;
+		}
+		if (st->n == 4 && pcb_pin(b, st->w[2], &p[0]) &&
+		    pcb_pin(b, st->w[3], &p[1])) {
+			k[0] = pcb_pad_key(b, p[0].part, p[0].pad);
+			k[1] = pcb_pad_key(b, p[1].part, p[1].pad);
+		}
+		for (size_t i = 0; i < b->ntrack; i++) {
+			const struct pcb_track *t = &b->track_[i];
+			const struct pcb_link *l =
+				t->link >= 0 ? &b->link[t->link] : NULL;
+
+			if (!l || !strcmp(l->b, "via") || !t->n) {
+				continue;
+			}
+			if (k[0] && !strcmp(l->a, k[0]) && !strcmp(l->b, k[1])) {
+				made = made || t->layer == ly;
+			}
+			if (st->n == 3 && t->layer != ly &&
+			    !strcmp(b->net[t->net].name, st->w[2])) {
+				(void)snprintf(msg, sizeof msg,
+					       "a track of %.200s runs on %s "
+					       "where line %d (%.300s) says %s",
+					       st->w[2], b->layer[t->layer].name,
+					       st->line, "on LAYER NET",
+					       st->w[1]);
+				fault(ck, msg, t->xy[0], t->xy[1]);
+				break;
+			}
+		}
+		if (k[0] && !made) {
+			struct pcb_spot sp;
+
+			pcb_spot(b, &b->part[p[0].part], p[0].pad, &sp);
+			(void)snprintf(msg, sizeof msg,
+				       "line %d: no track on %s joins %.300s "
+				       "to %.300s",
+				       st->line, st->w[1], st->w[2], st->w[3]);
+			fault(ck, msg, sp.x, sp.y);
+		}
+		free(k[0]);
+		free(k[1]);
 	}
 }
 
@@ -893,6 +970,7 @@ static void check_copper(struct check *ck)
 		join_planes(ck, i, base);
 		edge_gap(ck, &ck->items[i]);
 	}
+	lost_vias(ck, base);
 	check_pieces(ck);
 	check_shorts(ck);
 }
@@ -1575,9 +1653,9 @@ static void check_closed(struct check *ck)
 		double at[2];
 		char msg[MSG_LEN];
 
-		for (size_t j = 1; !c && !t->layer && j < t->n; j++) {
-			c = pcb_in_closed(&ck->b, t->net, &t->xy[(2 * j) - 2],
-					  t->w / 2, at);
+		for (size_t j = 1; !c && j < t->n; j++) {
+			c = pcb_in_closed(&ck->b, t->net, t->layer,
+					  &t->xy[(2 * j) - 2], t->w / 2, at);
 		}
 		if (c) {
 			(void)snprintf(msg, sizeof msg,
@@ -2526,6 +2604,7 @@ int main(int argc, char **argv)
 	check_ends(&ctx);
 	check_widths(&ctx);
 	check_closed(&ctx);
+	check_on(&ctx);
 	check_silk(&ctx);
 	check_parts(&ctx);
 	check_lock(&ctx);

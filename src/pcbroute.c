@@ -33,7 +33,9 @@
 //                          or group on the side opposite WAY
 //   clear PART|GROUP       no track of a net with no pad on the part
 //                          in its courtyard, a group's parts'
-//   via PIN WAY            the via of a pin of a plane net goes that way
+//   via PIN WAY            the via of a pin goes that way
+//   on LAYER NET           its tracks run on that signal layer
+//   on LAYER PIN PIN       the two pins joined by a track on that layer
 // A net of a plane layer gets a via by each of its pads, on a neck
 // track, the nearest place clear of all else straight out of the pad,
 // another way only if none is clear there; the via joins the pad to
@@ -48,7 +50,9 @@
 // its way to the plane besides.  A net with pins on parts not placed yet (unplaced
 // GROUP) waits whole: none of it is routed, and its copper leaves the
 // lock; a plane net still gets its vias.  Every
-// other net is routed on the top layer as a tree of connections from a
+// other net is routed, each connection on its layer (pcb_on_layer: of
+// an on statement, else of its pads; a pad not on it by a via,
+// end_spot), as a tree of connections from a
 // pad's center to another's, or to the copper of the net laid already:
 // the pins of its forks first (the two last pins joined, then the first
 // pin to the middle of that copper, a point met any way), then those of
@@ -155,7 +159,8 @@ enum {
 enum {
 	LABEL_LEN = 1100, // Room for a part's label,
 	PAD_LABEL_LEN = 1200, // for a pad's,
-	STUCK_LEN = 2600 // and for where a connection got stuck.
+	STUCK_LEN = 6000, // and for where a connection got stuck.
+	WHO_STEPS = 40 // The cells out a stuck track looks for what is in its way.
 };
 
 // What lasts over all passes: whether to tell what is done.
@@ -447,7 +452,7 @@ static int copper_clear(const struct router *rt, const struct disk_on *d,
 }
 
 // Whether disk d keeps its clearance from all copper not of its net, and
-// the edge rule, and on the top lies in no box closed to its net; sets
+// the edge rule, and on its layer lies in no box closed to its net; sets
 // *who to what is hit.
 static int free_at(const struct router *rt, const struct disk_on *d,
 		   const char **who)
@@ -458,7 +463,9 @@ static int free_at(const struct router *rt, const struct disk_on *d,
 	if (!pads_clear(rt, d, who) || !copper_clear(rt, d, who)) {
 		return 0;
 	}
-	c = d->layer ? NULL : pcb_in_closed(&rt->b, d->net, at, d->r, NULL);
+	c = d->layer < 0 ? NULL :
+			   pcb_in_closed(&rt->b, d->net, d->layer, at, d->r,
+					 NULL);
 	if (c) {
 		*who = c->by;
 		return 0;
@@ -533,10 +540,12 @@ static void mark_seg(struct router *rt, struct pcb_seg s, double d)
 	}
 }
 
-// A connection under way: its net and the width of its track.
+// A connection under way: its net, the width of its track, and the
+// layer it runs on (the top, unless said).
 struct conn {
 	int net;
 	double w;
+	int layer;
 };
 
 // The window of a connection about the point mid: the reach of what is
@@ -546,7 +555,8 @@ struct win_of {
 	double r, d, h;
 };
 
-// Marks the pads not of the net of cn in the window wo.
+// Marks the pads not of the net of cn, on its layer or of holes, in
+// the window wo.
 static void window_pads(struct router *rt, const struct conn *cn,
 			const struct win_of *wo)
 {
@@ -559,7 +569,7 @@ static void window_pads(struct router *rt, const struct conn *cn,
 
 			pcb_spot(&rt->b, p, k, &sp);
 			if ((rt->padnet[q][k] == cn->net && cn->net >= 0) ||
-			    sp.layer > 0 ||
+			    (sp.layer >= 0 && sp.layer != cn->layer) ||
 			    fabs(sp.x - wo->mid.x) > wo->r + (sp.w / 2) ||
 			    fabs(sp.y - wo->mid.y) > wo->r + (sp.h / 2)) {
 				continue;
@@ -575,8 +585,8 @@ static void window_pads(struct router *rt, const struct conn *cn,
 	}
 }
 
-// Marks the tracks of the top and the vias not of the net of cn in the
-// window wo.
+// Marks the tracks of the layer of cn and the vias, of every layer, not
+// of its net in the window wo.
 static void window_copper(struct router *rt, const struct conn *cn,
 			  const struct win_of *wo)
 {
@@ -587,7 +597,7 @@ static void window_copper(struct router *rt, const struct conn *cn,
 	for (size_t i = 0; i < rt->b.ntrack; i++) {
 		const struct pcb_track *t = &rt->b.track_[i];
 
-		if (t->net == cn->net || t->layer != 0) {
+		if (t->net == cn->net || t->layer != cn->layer) {
 			continue;
 		}
 		for (size_t j = 1; j < t->n; j++) {
@@ -634,6 +644,7 @@ static void window_closed(struct router *rt, const struct conn *cn,
 		    c->box[2] + mk.d > cx(rt, 0) &&
 		    c->box[1] - mk.d < cy(rt, WIN) &&
 		    c->box[3] + mk.d > cy(rt, 0) &&
+		    (c->layer < 0 || c->layer == cn->layer) &&
 		    pcb_closed_to(&rt->b, c, cn->net)) {
 			memcpy(mk.box, c->box, sizeof mk.box);
 			mark_box(rt, &mk);
@@ -1495,7 +1506,7 @@ static int midpoint(const struct router *rt, const struct conn *cn,
 	for (int k = 0; k <= 2 * SLIDE; k++) {
 		int half = (k + 1) / 2;
 		double t = (k % 2 ? 1 : -1) * (double)half * CELL;
-		struct disk_on d = { 0, 0, cn->w / 2, 0, cn->net };
+		struct disk_on d = { 0, 0, cn->w / 2, cn->layer, cn->net };
 
 		q[0] = rt->ox +
 		       ((double)lround((p[0] + (u[0] * t) - rt->ox) / CELL) *
@@ -1617,7 +1628,7 @@ static int add_link_track(struct router *rt, const struct conn *cn,
 	struct pcb_track t;
 
 	t.net = cn->net;
-	t.layer = 0;
+	t.layer = cn->layer;
 	t.link = l;
 	t.w = cn->w;
 	t.n = all.n;
@@ -1763,6 +1774,62 @@ static int straight_way(struct router *rt, const struct conn *cn,
 	return 1;
 }
 
+static int end_spot(struct router *rt, const struct conn *cn,
+		    const struct pcb_end *e, struct pcb_spot *s, char *why);
+
+// What stands nearest the point p in the way of the connection cn, for
+// a fault: what a disk about p as wide as its track, grown a cell at a
+// time, first is not clear of.
+static const char *in_way(const struct router *rt, const struct conn *cn,
+			  const double p[2])
+{
+	const char *who = NULL;
+
+	for (int k = 0; k < WHO_STEPS; k++) {
+		struct disk_on d = { p[0], p[1], (cn->w / 2) + (k * CELL),
+				     cn->layer, cn->net };
+
+		if (!free_at(rt, &d, &who)) {
+			return who;
+		}
+	}
+	return "nothing near";
+}
+
+// Tells in stuck where the connection cn from pad a to pad b (to, the
+// words between them) found no way: the point near, what is in the way
+// there, and the statement that moves the connection to another signal
+// layer, if the board has one.
+static void tell_stuck(struct router *rt, const struct conn *cn,
+		       const struct pcb_end *a, const struct pcb_end *b,
+		       const char *to, const double near[2])
+{
+	const struct pcb_part *pa = &rt->b.part[a->part];
+	const struct pcb_part *pb = &rt->b.part[b->part];
+	char on[STUCK_LEN / 2] = "";
+	size_t len = 0;
+
+	for (size_t l = 0; l < rt->b.nlayer && len + 1 < sizeof on; l++) {
+		if (rt->b.layer[l].kind == LAYER_SIGNAL &&
+		    (int)l != cn->layer) {
+			len += (size_t)snprintf(on + len, sizeof on - len,
+						"%s%s", len ? "|" : "; on ",
+						rt->b.layer[l].name);
+		}
+	}
+	if (len && len + 1 < sizeof on) {
+		(void)snprintf(on + len, sizeof on - len,
+			       " %s.%s %s.%s moves it to that layer", pa->name,
+			       pa->fp->pad[a->pad].name, pb->name,
+			       pb->fp->pad[b->pad].name);
+	}
+	(void)snprintf(rt->stuck, sizeof rt->stuck,
+		       "%s %s %s on %s, stuck at %.3f %.3f; in the way: %s%s",
+		       pad_label(rt, a), to, pad_label(rt, b),
+		       rt->b.layer[cn->layer].name, near[0], near[1],
+		       in_way(rt, cn, near), on);
+}
+
 // Routes the connection cn of sn from sn->pa to sn->pb in sections,
 // each within the window, on a grid laid through pa: one too long for
 // one window along the way round (way_round), whose joints lie on a
@@ -1793,9 +1860,10 @@ static int run_sections(struct router *rt, const struct conn *cn,
 	return 0;
 }
 
-// Joins pad a to pad b by the connection cn: from the center of a to
-// the center of b (of a long pad, from any point of the line between its
-// ends, the nearest the other pad first), in sections (run_sections),
+// Joins pad a to pad b by the connection cn, on its layer: from the
+// center of a to the center of b (of a long pad, from any point of the
+// line between its ends, the nearest the other pad first; of a pad not
+// on the layer, from its via, end_spot), in sections (run_sections),
 // each within the window; or, with at, from the point at on copper of
 // the net, left any way, to a, on a grid laid through at, the
 // connection named by a and b all the same.  Returns 0 if there is no
@@ -1808,15 +1876,20 @@ static int connect(struct router *rt, const struct conn *cn,
 	struct sections sn;
 	char *ka = NULL;
 	char *kb = NULL;
+	char why[STUCK_LEN / 2] = "";
 
 	memset(&sn, 0, sizeof sn);
-	pcb_spot(&rt->b, &rt->b.part[a->part], a->pad, &sp[0]);
-	pcb_spot(&rt->b, &rt->b.part[b->part], b->pad, &sp[1]);
+	if (!end_spot(rt, cn, a, &sp[0], why) ||
+	    !end_spot(rt, cn, b, &sp[1], why)) {
+		(void)snprintf(rt->stuck, sizeof rt->stuck, "%s to %s on %s: %s",
+			       pad_label(rt, a), pad_label(rt, b),
+			       rt->b.layer[cn->layer].name, why);
+		rt->stuck_cell = 0;
+		return 0;
+	}
 	connect_ends(rt, cn, sp, at, &sn);
 	if (!run_sections(rt, cn, &sn)) {
-		(void)snprintf(rt->stuck, sizeof rt->stuck,
-			       "%s to %s, stuck at %.3f %.3f", pad_label(rt, a),
-			       pad_label(rt, b), sn.near[0], sn.near[1]);
+		tell_stuck(rt, cn, a, b, "to", sn.near);
 		free(sn.all.xy);
 		return 0;
 	}
@@ -1933,9 +2006,17 @@ static int connect_to(struct router *rt, const struct conn *cn,
 	struct pcb_spot s0;
 	struct sections sn;
 	double c0[2] = { 0, 0 };
+	char why[STUCK_LEN / 2] = "";
 
 	memset(&sn, 0, sizeof sn);
-	pcb_spot(&rt->b, &rt->b.part[a->part], a->pad, &s0);
+	if (!end_spot(rt, cn, a, &s0, why)) {
+		(void)snprintf(rt->stuck, sizeof rt->stuck,
+			       "%s to the copper of %s on %s: %s",
+			       pad_label(rt, a), pad_label(rt, am->to),
+			       rt->b.layer[cn->layer].name, why);
+		rt->stuck_cell = 0;
+		return 0;
+	}
 	c0[0] = s0.x;
 	c0[1] = s0.y;
 	aim_points(rt, am, c0, cn->w);
@@ -1945,10 +2026,7 @@ static int connect_to(struct router *rt, const struct conn *cn,
 	sn.s0 = &s0;
 	sn.aims = am;
 	if (!run_sections(rt, cn, &sn)) {
-		(void)snprintf(rt->stuck, sizeof rt->stuck,
-			       "%s to the copper of %s, stuck at %.3f %.3f",
-			       pad_label(rt, a), pad_label(rt, am->to),
-			       sn.near[0], sn.near[1]);
+		tell_stuck(rt, cn, a, am->to, "to the copper of", sn.near);
 		free(sn.all.xy);
 		return 0;
 	}
@@ -1969,29 +2047,24 @@ static int connect_to(struct router *rt, const struct conn *cn,
 	return 1;
 }
 
-// The ends of net n to route on the top: its pads on the top.
+// The ends of net n to route: its pads placed, of every layer.
 static size_t top_ends(struct router *rt, int n, struct pcb_end **ends)
 {
 	size_t m = 0;
 
 	*ends = pcb_alloc((rt->b.net[n].nend + 1) * sizeof **ends);
 	for (size_t j = 0; j < rt->b.net[n].nend; j++) {
-		struct pcb_spot s;
 		const struct pcb_end *e = &rt->b.net[n].end[j];
 
 		if (!rt->b.part[e->part].placed) {
 			continue;
 		}
-		pcb_spot(&rt->b, &rt->b.part[e->part], e->pad, &s);
-		if (s.layer <= 0) {
-			(*ends)[m++] = *e;
-		}
+		(*ends)[m++] = *e;
 	}
 	return m;
 }
 
-// The ends of a net routed: its net, its m pads on the top, and the
-// group of each.
+// The ends of a net routed: its net, its m pads, and the group of each.
 struct net_ends {
 	int net;
 	struct pcb_end *e;
@@ -2107,7 +2180,7 @@ static int join(struct router *rt, struct net_ends *ne, size_t i, size_t j)
 {
 	char *ka = NULL;
 	char *kb = NULL;
-	struct conn cn = { ne->net, NAN };
+	struct conn cn = { ne->net, NAN, 0 };
 	int ok = 0;
 
 	if (i >= ne->m || j >= ne->m || ne->g[i] == ne->g[j]) {
@@ -2116,6 +2189,12 @@ static int join(struct router *rt, struct net_ends *ne, size_t i, size_t j)
 	ka = pcb_pad_key(&rt->b, ne->e[i].part, ne->e[i].pad);
 	kb = pcb_pad_key(&rt->b, ne->e[j].part, ne->e[j].pad);
 	cn.w = pcb_link_width(&rt->b, ne->net, ka, kb);
+	if (rt->b.net[ne->net].plane >= 0) {
+		// A plane net's pad joins its net's copper by its neck.
+		cn.w = pcb_neck_width(&rt->b, ne->e[i].part, ne->e[i].pad,
+				      ne->net);
+	}
+	cn.layer = pcb_on_layer(&rt->b, ne->net, ne->e[i], ne->e[j]);
 	free(ka);
 	free(kb);
 	ok = told_way(rt, ne, connect(rt, &cn, &ne->e[i], &ne->e[j], NULL));
@@ -2154,14 +2233,14 @@ static void add_aim(struct aims *am, struct aim a)
 	am->a[am->n++] = a;
 }
 
-// Adds to am the segments of the tracks on the top and the vias of
+// Adds to am the segments of the tracks on layer ly and the vias of
 // connection l.
-static void link_aims(const struct router *rt, long l, struct aims *am)
+static void link_aims(const struct router *rt, long l, struct aims *am, int ly)
 {
 	for (size_t i = 0; i < rt->b.ntrack; i++) {
 		const struct pcb_track *t = &rt->b.track_[i];
 
-		for (size_t j = 1; t->link == l && t->layer == 0 && j < t->n;
+		for (size_t j = 1; t->link == l && t->layer == ly && j < t->n;
 		     j++) {
 			struct aim a = new_aim(AIM_SEG, l);
 
@@ -2184,10 +2263,11 @@ static void link_aims(const struct router *rt, long l, struct aims *am)
 	}
 }
 
-// The aims of a connection to the copper of the group of end j of ne,
-// into am: its pads, and the copper of its connections.
+// The aims of a connection on layer ly to the copper of the group of
+// end j of ne, into am: its pads on the layer and its holes, and the
+// copper of its connections there.
 static void gather_aims(const struct router *rt, const struct net_ends *ne,
-			size_t j, struct aims *am)
+			size_t j, struct aims *am, int ly)
 {
 	char **key = (char **)pcb_alloc((ne->m + 1) * sizeof *key);
 
@@ -2196,8 +2276,9 @@ static void gather_aims(const struct router *rt, const struct net_ends *ne,
 
 		a.e = ne->e[k];
 		key[k] = pcb_pad_key(&rt->b, ne->e[k].part, ne->e[k].pad);
-		if (ne->g[k] == ne->g[j]) {
-			pcb_spot(&rt->b, &rt->b.part[a.e.part], a.e.pad, &a.s);
+		pcb_spot(&rt->b, &rt->b.part[a.e.part], a.e.pad, &a.s);
+		if (ne->g[k] == ne->g[j] &&
+		    (a.s.layer < 0 || a.s.layer == ly)) {
 			add_aim(am, a);
 		}
 	}
@@ -2209,7 +2290,7 @@ static void gather_aims(const struct router *rt, const struct net_ends *ne,
 			x = !strcmp(key[k], rt->b.link[l].a) ? k : x;
 		}
 		if (x < ne->m && ne->g[x] == ne->g[j]) {
-			link_aims(rt, (long)l, am);
+			link_aims(rt, (long)l, am, ly);
 		}
 	}
 	for (size_t k = 0; k < ne->m; k++) {
@@ -2220,15 +2301,17 @@ static void gather_aims(const struct router *rt, const struct net_ends *ne,
 }
 
 // Joins end i of ne to the copper of the group of end j, if not joined
-// yet: at whichever of its pads, or point of its tracks or vias, makes
+// yet, on the layer of the connection (pcb_on_layer): at whichever of
+// its pads or point of its tracks on that layer, or of its vias, makes
 // the cheapest path; a connection named by pad i and pad j, its width
-// theirs.  To pad j alone as join does, while no copper joins it.
+// theirs.  To pad j alone as join does, while no copper joins it, or
+// none on that layer.
 static int join_to(struct router *rt, struct net_ends *ne, size_t i, size_t j)
 {
 	struct aims am = { NULL, 0, 0, NULL };
 	char *ka = NULL;
 	char *kb = NULL;
-	struct conn cn = { ne->net, NAN };
+	struct conn cn = { ne->net, NAN, 0 };
 	int ok = 0;
 
 	if (i >= ne->m || j >= ne->m || ne->g[i] == ne->g[j]) {
@@ -2237,12 +2320,18 @@ static int join_to(struct router *rt, struct net_ends *ne, size_t i, size_t j)
 	if (lone(ne, j)) {
 		return join(rt, ne, i, j);
 	}
+	cn.layer = pcb_on_layer(&rt->b, ne->net, ne->e[i], ne->e[j]);
+	gather_aims(rt, ne, j, &am, cn.layer);
+	if (!am.n) {
+		// No copper of the group on the layer: to the pad, by its via.
+		free(am.a);
+		return join(rt, ne, i, j);
+	}
 	ka = pcb_pad_key(&rt->b, ne->e[i].part, ne->e[i].pad);
 	kb = pcb_pad_key(&rt->b, ne->e[j].part, ne->e[j].pad);
 	cn.w = pcb_link_width(&rt->b, ne->net, ka, kb);
 	free(ka);
 	free(kb);
-	gather_aims(rt, ne, j, &am);
 	ok = told_way(rt, ne, connect_to(rt, &cn, &ne->e[i], &am));
 	free(am.a);
 	if (ok) {
@@ -2336,8 +2425,14 @@ static void fork_stem(struct router *rt, struct net_ends *ne,
 	} else if (ne->g[pa[0]] != ne->g[pa[1]]) {
 		double mid[2];
 		struct conn cn = { ne->net,
-				   pcb_link_width(&rt->b, ne->net, kp, ka) };
+				   pcb_link_width(&rt->b, ne->net, kp, ka),
+				   0 };
 
+		for (size_t i = 0; i < rt->b.ntrack; i++) {
+			if (rt->b.track_[i].link == l) {
+				cn.layer = rt->b.track_[i].layer;
+			}
+		}
 		middle(rt, l, mid);
 		if (told_way(rt, ne,
 			     connect(rt, &cn, &ne->e[pa[0]], &ne->e[pa[1]],
@@ -2364,15 +2459,14 @@ static void fork_net(struct router *rt, struct net_ends *ne,
 
 	if (p == m || a == m || b == m || p == a || p == b || a == b) {
 		pcb_error(&rt->b, st->line,
-			  "fork NET PIN to PIN PIN, three pins of the net "
-			  "on the top");
+			  "fork NET PIN to PIN PIN, three pins of the net");
 	} else if (join(rt, ne, a, b)) {
 		fork_stem(rt, ne, st, pa);
 	}
 }
 
-// Carries out statement st of the net of ne, a path or a width: joins
-// the pins it names.
+// Carries out statement st of the net of ne, a path, a width or an on
+// of two pins: joins the pins it names.
 static void path_net(struct router *rt, struct net_ends *ne,
 		     const struct pcb_stmt *st)
 {
@@ -2386,7 +2480,7 @@ static void path_net(struct router *rt, struct net_ends *ne,
 
 			if (a == m || b == m) {
 				pcb_error(&rt->b, st->line,
-					  "no pin %s on the top",
+					  "no pin %s of the net",
 					  st->w[a == m ? k - 1 : k]);
 				continue;
 			}
@@ -2394,9 +2488,11 @@ static void path_net(struct router *rt, struct net_ends *ne,
 			// its other copper: the pins in their order.
 			(void)join(rt, ne, a, b);
 		}
-	} else if (!strcmp(st->w[0], "width") && st->n == 4) {
-		size_t a = end_of(rt, st->w[1], ne);
-		size_t b = end_of(rt, st->w[2], ne);
+	} else if ((!strcmp(st->w[0], "width") || !strcmp(st->w[0], "on")) &&
+		   st->n == 4) {
+		int k = !strcmp(st->w[0], "on") ? 2 : 1;
+		size_t a = end_of(rt, st->w[k], ne);
+		size_t b = end_of(rt, st->w[k + 1], ne);
 
 		if (a < m && b < m) {
 			(void)join(rt, ne, a, b);
@@ -2973,7 +3069,7 @@ static int pair_room(struct router *rt, int a, const struct pair *one)
 	const double *x = one->shut;
 	struct pcb_closed c = { { x[0] - one->d, x[1] - one->d, x[2] + one->d,
 				  x[3] + one->d },
-				a, 0, NULL, 0 };
+				a, 0, NULL, 0, 0 };
 	static char by[] = "the room of its pair";
 	int trial = rt->trial;
 	int ok = 0;
@@ -3098,6 +3194,7 @@ static void pair_net(struct router *rt, struct net_ends *ne,
 	ka = pcb_pad_key(&rt->b, ne->e[pr.e[0]].part, ne->e[pr.e[0]].pad);
 	kb = pcb_pad_key(&rt->b, ne->e[pr.e[1]].part, ne->e[pr.e[1]].pad);
 	pr.cn.net = ne->net;
+	pr.cn.layer = 0;
 	pr.cn.w = pcb_link_width(&rt->b, ne->net, ka, kb);
 	free(ka);
 	free(kb);
@@ -3139,6 +3236,25 @@ static void pair_net(struct router *rt, struct net_ends *ne,
 	}
 }
 
+// Leaves out the first pin of statement st, on LAYER PIN PIN of the net
+// of ne, if its track found no way (its fault told): the pin is joined
+// by no other connection, never tried twice.
+static void on_out(const struct router *rt, const struct net_ends *ne,
+		   const struct pcb_stmt *st, unsigned char *out)
+{
+	size_t a = ne->m;
+	size_t b = ne->m;
+
+	if (strcmp(st->w[0], "on") != 0 || st->n != 4) {
+		return;
+	}
+	a = end_of(rt, st->w[2], ne);
+	b = end_of(rt, st->w[3], ne);
+	if (a < ne->m && b < ne->m && ne->g[a] != ne->g[b]) {
+		out[a] = 1;
+	}
+}
+
 // Whether the routing of the net of ne goes on: a fault ends a trial
 // only.
 static int goes_on(const struct router *rt, const struct net_ends *ne)
@@ -3146,15 +3262,17 @@ static int goes_on(const struct router *rt, const struct net_ends *ne)
 	return !rt->trial || !ne->lost;
 }
 
-// Routes signal net n, once in a pass: joins its groups of pads by
-// connections, those its forks name first, then those of its paths and
-// widths, then that of a pair it is the second of, then the nearest pad
-// not joined to the nearest joined.  A connection with no way is a
-// fault (told_way) and the others are made all the same: a pad that
-// found no way is left out, and the rest of the net is joined; then the
-// pads left out join each other where they can, and a fault is told
-// for each piece still apart (join_left); then each pass statement of
-// the net is named.  Returns 0 if a connection found no way.
+// Routes net n, once in a pass: joins its groups of pads by
+// connections, those its forks name first, then those of its paths,
+// widths and on statements of two pins, then that of a pair it is the
+// second of, then the nearest pad not joined to the nearest joined; of
+// a plane's net, those of its on statements of two pins alone.  A
+// connection with no way is a fault (told_way) and the others are made
+// all the same: a pad that found no way is left out, and the rest of
+// the net is joined; then the pads left out join each other where they
+// can, and a fault is told for each piece still apart (join_left); then
+// each pass statement of the net is named.  Returns 0 if a connection
+// found no way.
 static int route_net(struct router *rt, int n)
 {
 	struct net_ends ne = { n, NULL, 0, NULL, 0, NULL };
@@ -3163,6 +3281,7 @@ static int route_net(struct router *rt, int n)
 	size_t nleft = 0;
 	char **why = NULL;
 	size_t ij[2] = { 0, 0 };
+	int plane = rt->b.net[n].plane >= 0;
 
 	if (rt->done[n]) {
 		return rt->done[n] == 1;
@@ -3173,20 +3292,27 @@ static int route_net(struct router *rt, int n)
 	left = pcb_alloc((ne.m + 1) * sizeof *left);
 	why = (char **)pcb_alloc((ne.m + 1) * sizeof *why);
 	groups(rt, &ne);
-	for (size_t i = 0; goes_on(rt, &ne) && i < rt->b.nstmt; i++) {
+	for (size_t i = 0; goes_on(rt, &ne) && !plane && i < rt->b.nstmt;
+	     i++) {
 		if (is_fork(rt, &rt->b.stmt[i], n)) {
 			fork_net(rt, &ne, &rt->b.stmt[i]);
 		}
 	}
+	// Of a plane's net, the tracks of its on statements alone.
 	for (size_t i = 0; goes_on(rt, &ne) && i < rt->b.nstmt; i++) {
-		path_net(rt, &ne, &rt->b.stmt[i]);
+		if (!plane || !strcmp(rt->b.stmt[i].w[0], "on")) {
+			path_net(rt, &ne, &rt->b.stmt[i]);
+			on_out(rt, &ne, &rt->b.stmt[i], out);
+		}
 	}
-	for (size_t i = 0; goes_on(rt, &ne) && i < rt->b.nstmt; i++) {
+	for (size_t i = 0; goes_on(rt, &ne) && !plane && i < rt->b.nstmt;
+	     i++) {
 		if (is_pair(rt, &rt->b.stmt[i], n)) {
 			pair_net(rt, &ne, &rt->b.stmt[i], i);
 		}
 	}
-	while (goes_on(rt, &ne) && nearest_pair(rt, &ne, out, ij)) {
+	while (goes_on(rt, &ne) && !plane &&
+	       nearest_pair(rt, &ne, out, ij)) {
 		ne.held = &why[ij[0]];
 		out[ij[0]] = !join_to(rt, &ne, ij[0], ij[1]);
 		ne.held = NULL;
@@ -3351,13 +3477,14 @@ static long part_of_key(const struct router *rt, int n, const char *key,
 }
 
 // Whether part q is a decoupling capacitor that stands at its supply pin
-// (pcb_decap: no farther from it than its own length), the two on the
-// top and of a plane's net: they are joined by a track of their own.
+// (pcb_decap: no farther from it than its own length), the two on one
+// layer and of a plane's net: they are joined by a track of their own.
 // The capacitor's pad and the pin go to e.
 static int decap_at_pin(const struct router *rt, size_t q, struct pcb_end e[2])
 {
 	struct pcb_decap dc;
 	struct pcb_spot s;
+	int lay = -1;
 
 	memset(&dc, 0, sizeof dc);
 	if (!pcb_decap(&rt->b, q, &dc) || dc.far > dc.len ||
@@ -3369,9 +3496,10 @@ static int decap_at_pin(const struct router *rt, size_t q, struct pcb_end e[2])
 	e[1] = dc.pin;
 	for (int k = 0; k < 2; k++) {
 		pcb_spot(&rt->b, &rt->b.part[e[k].part], e[k].pad, &s);
-		if (s.layer > 0) {
+		if (s.layer >= 0 && lay >= 0 && s.layer != lay) {
 			return 0;
 		}
+		lay = s.layer >= 0 ? s.layer : lay;
 	}
 	return 1;
 }
@@ -3604,56 +3732,157 @@ static void add_via(struct router *rt, const struct via_pad *vp,
 	}
 }
 
-// Tells the via at of the pad of vp that stands in no region of its
-// net's plane: the via joins nothing there.
-static void no_region(struct router *rt, const struct via_pad *vp,
-		      const double at[2])
+// The via of the pad of key of net n, of its own connection to it, or
+// NULL.
+static const struct pcb_via *own_via(const struct router *rt, int n,
+				     const char *key)
 {
-	const char *net = rt->b.net[vp->net].name;
+	for (size_t i = 0; i < rt->b.nvia; i++) {
+		long l = rt->b.via[i].link;
 
-	if (pcb_region_at(&rt->b, vp->net, -1, at[0], at[1],
-			  rt->b.via_dia / 2)) {
-		return;
+		if (l >= 0 && rt->b.link[l].net == n &&
+		    !strcmp(rt->b.link[l].a, key) &&
+		    !strcmp(rt->b.link[l].b, "via")) {
+			return &rt->b.via[i];
+		}
 	}
-	pcb_error(&rt->b, 0,
-		  "net %s: the via of %s.%s (%s) at %.3f %.3f stands in no "
-		  "region of its plane; name a thing there in a statement "
-		  "layer NAME plane %s over THING..., or turn the via: via "
-		  "PIN WAY",
-		  net, vp->q->name, vp->q->fp->pad[vp->e->pad].name,
-		  pcb_ref(vp->q), at[0], at[1], net);
+	return NULL;
 }
 
-// Tells each plated hole of a plane's net that stands in no region of
-// the plane: it needs no via, but joins nothing there.
-static void hole_regions(struct router *rt)
+// The width of the neck from pad k of part q, of key, to its via, of
+// net n: of a plane's net, its neck; of any other, the net's tracks',
+// of a part of more than two pins no wider than the pad, as a plane's
+// neck (pcb_neck_width), so it clears the pads beside it.
+static double via_neck(const struct router *rt, int n, size_t q, size_t k,
+		       const char *key)
 {
+	const struct pcb_part *p = &rt->b.part[q];
+	double w = NAN;
+
+	if (rt->b.net[n].plane >= 0) {
+		return pcb_neck_width(&rt->b, q, k, n);
+	}
+	w = pcb_link_width(&rt->b, n, key, "via");
+	if (p->fp && p->fp->npad != 2) {
+		w = fmin(w, fmin(p->fp->pad[k].w, p->fp->pad[k].h));
+	}
+	return w;
+}
+
+// Where a track of the connection cn ends for pad e, into s: the pad,
+// on the layer of cn or a hole; else the via of the pad, as a round pad
+// of every layer: the one it has, or one made now by the rule of a
+// plane's via (via_spot), on its neck (via_neck).  Returns 0 if the
+// via finds no room, and why says so as the fault of a plane's pad
+// does, into why of STUCK_LEN / 2.
+static int end_spot(struct router *rt, const struct conn *cn,
+		    const struct pcb_end *e, struct pcb_spot *s, char *why)
+{
+	int n = cn->net;
+	struct via_pad vp;
+	const struct pcb_via *v = NULL;
+	char who[PAD_LABEL_LEN] = "";
+	char *key = NULL;
+	double at[2] = { 0, 0 };
+	int ok = 1;
+
+	vp.e = e;
+	vp.q = &rt->b.part[e->part];
+	vp.net = n;
+	pcb_spot(&rt->b, vp.q, e->pad, &vp.s);
+	*s = vp.s;
+	if (vp.s.layer < 0 || vp.s.layer == cn->layer) {
+		return 1;
+	}
+	key = pcb_pad_key(&rt->b, e->part, e->pad);
+	v = own_via(rt, n, key);
+	if (v) {
+		at[0] = v->x;
+		at[1] = v->y;
+	} else {
+		vp.w = via_neck(rt, n, e->part, e->pad, key);
+		vp.want = via_way(rt, &vp);
+		ok = via_spot(rt, &vp, at, who);
+		if (ok) {
+			add_via(rt, &vp, key, at);
+		} else {
+			(void)snprintf(why, STUCK_LEN / 2,
+				       "no room for the via of %s.%s (%s), not "
+				       "on that layer; in the way %s of the "
+				       "pad: %s; try: via %s.%s WAY",
+				       vp.q->name, vp.q->fp->pad[e->pad].name,
+				       pcb_ref(vp.q),
+				       way_name(vp.want >= 0 ? vp.want :
+							       pad_way(&vp)),
+				       who, vp.q->name,
+				       vp.q->fp->pad[e->pad].name);
+		}
+	}
+	free(key);
+	s->x = at[0];
+	s->y = at[1];
+	s->w = s->h = rt->b.via_dia;
+	s->shape = PAD_CIRCLE;
+	s->layer = -1;
+	return ok;
+}
+
+// Tells each via and each plated hole of a plane's net that stands in
+// no region of the plane, and so joins nothing there; but for a pad
+// that the track of an on statement joins (pcb_on_from).
+static void region_faults(struct router *rt)
+{
+	for (size_t i = 0; !rt->scope && i < rt->b.nvia; i++) {
+		const struct pcb_via *v = &rt->b.via[i];
+		const char *net = rt->b.net[v->net].name;
+		size_t k = 0;
+		long q = v->link < 0 ? -1 :
+				       part_of_key(rt, v->net,
+						   rt->b.link[v->link].a, &k);
+
+		if (q < 0 || rt->b.net[v->net].plane < 0 ||
+		    pcb_on_from(&rt->b, (size_t)q, k) ||
+		    pcb_region_at(&rt->b, v->net, -1, v->x, v->y,
+				  (v->dia / 2) - SNAP)) {
+			continue;
+		}
+		pcb_error(&rt->b, 0,
+			  "net %s: the via of %s.%s (%s) at %.3f %.3f stands "
+			  "in no region of its plane; name a thing there in a "
+			  "statement layer NAME plane %s over THING..., turn "
+			  "the via (via PIN WAY), or join the pin by a track "
+			  "to one that has a region: on LAYER PIN PIN",
+			  net, rt->b.part[q].name, rt->b.part[q].fp->pad[k].name,
+			  pcb_ref(&rt->b.part[q]), v->x, v->y, net);
+	}
 	for (size_t q = 0; !rt->scope && q < rt->b.npart; q++) {
 		const struct pcb_part *p = &rt->b.part[q];
 
 		for (size_t k = 0; p->placed && p->fp && k < p->fp->npad; k++) {
 			int n = rt->padnet[q][k];
-			struct pcb_spot s;
+			struct pcb_spot sp;
 
-			pcb_spot(&rt->b, p, k, &s);
-			if (n < 0 || rt->b.net[n].plane < 0 || s.layer >= 0 ||
-			    pcb_region_at(&rt->b, n, -1, s.x, s.y,
-					  (s.w / 2) - SNAP)) {
+			pcb_spot(&rt->b, p, k, &sp);
+			if (n < 0 || rt->b.net[n].plane < 0 || sp.layer >= 0 ||
+			    pcb_on_from(&rt->b, q, k) ||
+			    pcb_region_at(&rt->b, n, -1, sp.x, sp.y,
+					  (sp.w / 2) - SNAP)) {
 				continue;
 			}
 			pcb_error(&rt->b, 0,
 				  "net %s: the hole of %s.%s (%s) at %.3f %.3f "
 				  "stands in no region of its plane; name its "
 				  "part in a statement layer NAME plane %s "
-				  "over THING...",
+				  "over THING..., or join the pin by a track "
+				  "to one that has a region: on LAYER PIN PIN",
 				  rt->b.net[n].name, p->name,
-				  p->fp->pad[k].name, pcb_ref(p), s.x, s.y,
+				  p->fp->pad[k].name, pcb_ref(p), sp.x, sp.y,
 				  rt->b.net[n].name);
 		}
 	}
 }
 
-// Joins the pad of vp, of key, on the top, by a track as wide as its
+// Joins the pad of vp, of key, on its layer, by a track as wide as its
 // neck, to the nearest copper of its net that reaches the plane: a pad
 // with a via or a hole, or the copper of a via's connection, as a
 // connection to the copper of a net is routed (connect_to); returns 0
@@ -3663,12 +3892,9 @@ static int join_plane(struct router *rt, const struct via_pad *vp,
 {
 	int n = vp->net;
 	struct aims am = { NULL, 0, 0, vp->e };
-	struct conn cn = { n, vp->w };
+	struct conn cn = { n, vp->w, vp->s.layer };
 	int ok = 0;
 
-	if (vp->s.layer != 0) {
-		return 0;
-	}
 	for (size_t j = 0; j < rt->b.net[n].nend; j++) {
 		const struct pcb_end *e = &rt->b.net[n].end[j];
 		struct aim a = new_aim(AIM_PAD, -1);
@@ -3682,14 +3908,14 @@ static int join_plane(struct router *rt, const struct via_pad *vp,
 		pcb_spot(&rt->b, &rt->b.part[e->part], e->pad, &a.s);
 		if (strcmp(k, key) != 0 &&
 		    (a.s.layer < 0 ||
-		     (a.s.layer == 0 && has_link(rt, n, k, 0)))) {
+		     (a.s.layer == cn.layer && has_link(rt, n, k, 0)))) {
 			add_aim(&am, a);
 		}
 		free(k);
 	}
 	for (size_t l = 0; l < rt->b.nlink; l++) {
 		if (rt->b.link[l].net == n && !decap_link(rt, l)) {
-			link_aims(rt, (long)l, &am);
+			link_aims(rt, (long)l, &am, cn.layer);
 		}
 	}
 	if (am.n) {
@@ -3718,8 +3944,10 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 		return 1;
 	}
 	pcb_spot(&rt->b, vp.q, e->pad, &vp.s);
-	if (vp.s.layer < 0) {
-		return 1; // A hole is on the plane already.
+	if (vp.s.layer < 0 || pcb_on_from(&rt->b, e->part, e->pad)) {
+		// A hole is on the plane already; the first pin of an on
+		// statement is joined by its track.
+		return 1;
 	}
 	key = pcb_pad_key(&rt->b, e->part, e->pad);
 	vp.w = pcb_neck_width(&rt->b, e->part, e->pad, n);
@@ -3740,7 +3968,6 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 		vp.want = via_way(rt, &vp);
 		if (via_spot(rt, &vp, at, who)) {
 			add_via(rt, &vp, key, at);
-			no_region(rt, &vp, at);
 		} else if (has_link(rt, n, key, 1) ||
 			   (join && decap_way(rt, n, key))) {
 			// The track of a capacitor to its pin is the way of
@@ -3905,9 +4132,10 @@ static int link_closed(const struct router *rt, long l)
 	for (size_t i = 0; rt->b.nclosed && i < rt->b.ntrack; i++) {
 		const struct pcb_track *t = &rt->b.track_[i];
 
-		for (size_t j = 1; t->link == l && !t->layer && j < t->n; j++) {
-			if (pcb_in_closed(&rt->b, t->net, &t->xy[(2 * j) - 2],
-					  t->w / 2, NULL)) {
+		for (size_t j = 1; t->link == l && j < t->n; j++) {
+			if (pcb_in_closed(&rt->b, t->net, t->layer,
+					  &t->xy[(2 * j) - 2], t->w / 2,
+					  NULL)) {
 				return 1;
 			}
 		}
@@ -3935,13 +4163,20 @@ static int link_via_room(const struct router *rt, long l)
 }
 
 // Whether the vias of connection l, of a plane's net, each stand in a
-// region of the plane still.
+// region of the plane still; the via of a pad that the track of an on
+// statement joins need not.
 static int link_in_region(const struct router *rt, long l)
 {
 	for (size_t i = 0; i < rt->b.nvia; i++) {
 		const struct pcb_via *v = &rt->b.via[i];
 
-		if (v->link == l && rt->b.net[v->net].plane >= 0 &&
+		size_t k = 0;
+		long q = v->link == l ?
+				 part_of_key(rt, v->net, rt->b.link[l].a, &k) :
+				 -1;
+
+		if (q >= 0 && rt->b.net[v->net].plane >= 0 &&
+		    !pcb_on_from(&rt->b, (size_t)q, k) &&
 		    !pcb_region_at(&rt->b, v->net, -1, v->x, v->y,
 				   (v->dia / 2) - SNAP)) {
 			return 0;
@@ -3976,9 +4211,12 @@ static int keep_link(struct router *rt, long l, char **now, size_t nnow)
 			return 0;
 		}
 	}
-	// A plane net's pad joins by its neck, to its net's copper too.
+	// A plane net's pad joins by its neck, to its net's copper too;
+	// the via of any other net by its neck (via_neck).
 	if (to_pad && rt->b.net[n].plane < 0) {
 		w = pcb_link_width(&rt->b, n, k->a, k->b);
+	} else if (rt->b.net[n].plane < 0) {
+		w = via_neck(rt, n, (size_t)q, pad, k->a);
 	} else {
 		w = pcb_neck_width(&rt->b, (size_t)q, pad, n);
 	}
@@ -4311,11 +4549,44 @@ static int on_kept(const struct router *rt, size_t l)
 	return 0;
 }
 
-// A tee is kept only with the copper it ends on, a tee of a tee too.
+// Drops each connection kept with a track that ends at a via of another
+// connection of its net that is not kept: the via of a pad not on the
+// track's layer.  Returns whether it dropped any.
+static int via_lost(struct router *rt)
+{
+	int changed = 0;
+
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		const struct pcb_track *t = &rt->b.track_[i];
+
+		if (t->link < 0 || (size_t)t->link >= rt->nkept ||
+		    !rt->kept[t->link] || !t->n) {
+			continue;
+		}
+		for (size_t j = 0; rt->kept[t->link] && j < rt->b.nvia; j++) {
+			const struct pcb_via *v = &rt->b.via[j];
+			const double *p = t->xy;
+			const double *q = t->xy + (2 * t->n) - 2;
+
+			if (v->net == t->net && v->link >= 0 &&
+			    v->link != t->link &&
+			    (size_t)v->link < rt->nkept && !rt->kept[v->link] &&
+			    (hypot(v->x - p[0], v->y - p[1]) < TEE_ON ||
+			     hypot(v->x - q[0], v->y - q[1]) < TEE_ON)) {
+				rt->kept[t->link] = 0;
+				changed = 1;
+			}
+		}
+	}
+	return changed;
+}
+
+// A tee is kept only with the copper it ends on, a tee of a tee too;
+// and a connection that ends at the via of a pad only with that via.
 static void keep_tees(struct router *rt)
 {
 	for (int changed = 1; changed;) {
-		changed = 0;
+		changed = via_lost(rt);
 		for (size_t l = 0; l < rt->nkept; l++) {
 			if (rt->kept[l] && rt->b.link[l].tee &&
 			    rt->b.link[l].net >= 0 && !on_kept(rt, l)) {
@@ -4385,16 +4656,16 @@ static void net_order(const struct router *rt, int *order)
 	}
 }
 
-// Routes the signal nets routed here in order, each once.  Nothing a
-// fault leaves undone stops the rest: every net is routed as far as
-// it has a way.
+// Routes the nets routed here in order, each once: a signal net whole,
+// a plane's net the tracks of its on statements.  Nothing a fault
+// leaves undone stops the rest: every net is routed as far as it has a
+// way.
 static void route_all(struct router *rt, const int *order)
 {
 	for (size_t o = 0; o < rt->b.nnet; o++) {
 		int k = order[o];
 
-		if (rt->b.net[k].plane < 0 && !net_waits(rt, (size_t)k) &&
-		    net_in_scope(rt, (size_t)k)) {
+		if (!net_waits(rt, (size_t)k) && net_in_scope(rt, (size_t)k)) {
 			(void)route_net(rt, k);
 		}
 	}
@@ -4409,7 +4680,7 @@ static void decap_tracks(struct router *rt)
 {
 	for (size_t q = 0; q < rt->b.npart; q++) {
 		struct pcb_end e[2];
-		struct conn cn = { -1, NAN };
+		struct conn cn = { -1, NAN, 0 };
 		char *ka = NULL;
 		char *kb = NULL;
 
@@ -4417,6 +4688,7 @@ static void decap_tracks(struct router *rt)
 			continue;
 		}
 		cn.net = pcb_net_of(&rt->b, q, e[0].pad);
+		cn.layer = pcb_on_layer(&rt->b, cn.net, e[0], e[1]);
 		cn.w = pcb_neck_width(&rt->b, q, e[0].pad, cn.net);
 		ka = pcb_pad_key(&rt->b, e[0].part, e[0].pad);
 		kb = pcb_pad_key(&rt->b, e[1].part, e[1].pad);
@@ -4529,7 +4801,7 @@ static int pass(const struct pcb_run *r)
 	decap_tracks(rt);
 	route_all(rt, order);
 	plane_vias(rt, order);
-	hole_regions(rt);
+	region_faults(rt);
 	for (size_t l = rt->nkept; l < rt->b.nlink; l++) {
 		nfresh += rt->b.link[l].net >= 0;
 	}

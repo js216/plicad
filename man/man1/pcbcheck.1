@@ -31,8 +31,9 @@ copper joins is in pieces.
 Two regions of two nets on one layer that overlap or come nearer than
 the clearance are a fault naming both statements, as is a statement
 naming no part, group or net; a via of a plane's net that stands in no
-region of the net is a fault (a via of 6V_GND stands in no region of
-its plane at 68.642 18.431).
+region of the net, with no track from it to copper that does, is a
+fault (a via of 6V_GND stands in no region of its plane, and no track
+joins it to one at 68.642 18.431).
 Each net must be one piece and no piece may hold two nets; copper of two
 nets keeps the clearance; copper keeps the edge rule from the outline
 and the cutouts, measured from the copper itself, a track as the
@@ -58,14 +59,20 @@ connection of the lock, of every net, is no narrower than its width
 the width statements, else its class's, else rule track), a neck to a via or plane, or a plane net's pad joined to its net's copper, no narrower than the net's width or, if less, its pad (the narrow side), or
 on a part of two pins than rule track or the copper that joins its
 other pad (one fault a connection);
-no track on the top runs in the strip a pass statement closes to its
-net
+no track of a net runs on another layer than its on LAYER NET
+statement says, but the neck of a pad's via (a track of ps.sw.s runs on
+top where line 131 (on LAYER NET) says bottom), and a track on LAYER
+joins the two pins of each on LAYER PIN PIN (line 133: no track on
+bottom joins ps.mb.j.1 to ps.input.j.3);
+no track runs in the strip a pass statement closes to its
+net, on any layer
 .RI ( pcb (5):
 pass NET WAY of THING), the fault naming the statement and its line, at
 the point of the track nearest the strip, one fault a track (a track of
 ref10m.ocxo.ref runs where line 167 (pass ref10m.ocxo.ref up of cutout)
-lets none at 71.844 \-130.251), nor in the courtyard of a part a clear
-statement names, unless its net has a pad on the part (a track of
+lets none at 71.844 \-130.251), nor, on the layer of its side, in the
+courtyard of a part a clear statement names, unless its net has a pad
+on the part (a track of
 ref10m.inv.out runs where line 169 (clear ref10m.fctl.sel.sw) lets
 none at 121.892 \-53.940); a pass or clear statement naming no net,
 way, thing or part is a fault;

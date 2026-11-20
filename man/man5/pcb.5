@@ -57,7 +57,10 @@ pair NET NET [GAP]                   the second net laid beside the
                                      first, their copper GAP apart
 pass NET WAY of THING                its tracks pass the cutout, part or
                                      group on that side, not the other
-via PIN WAY                          the way its plane via goes
+via PIN WAY                          the way its via goes
+on LAYER NET                         its tracks run on that layer
+on LAYER PIN PIN                     the two pins joined by a track
+                                     on that layer
 clear PART|GROUP                     no track of another net under it
 unplaced GROUP			   its parts not on the board yet
 ref PART|GROUP SIDE [ALIGN] [rot 90] [size H]
@@ -372,10 +375,74 @@ silkscreen, or the bottom's (reading from below), in the stroke font of
 the left end of its baseline at X Y and its capitals H mm high (0.8 by
 default).
 .PP
-A clear statement keeps the tracks of other nets out from under a part
-on the top, or each part of a group (clear PART|GROUP): no track on the
-top of a net with no pad on the part enters its courtyard, the track's
-edge too, nor the neck of a via.
+An on statement says the layer copper runs on.
+Tracks run on the signal layers: the top, the bottom, or an inner layer
+declared signal.
+A part fixed or placed on the bottom has its pads on the bottom, the
+last layer (its footprint as it then stands, seen from the top), and a
+plated hole is on every layer.
+Without a statement a connection runs on the layer of its pads: on the
+layer of its first pad, or, that one a hole, of its second, or, both
+holes, on the top; so top pads are joined on the top and bottom pads
+on the bottom.
+on LAYER NET puts every track of the net on LAYER.
+on LAYER PIN PIN joins the two pins, of one net, by one connection on
+LAYER, pad to pad, made before the net's other connections, as that of
+a width statement is; it holds over an on LAYER NET.
+A pad not on the layer its connection runs on gets a via: found by the
+rule of a plane's via
+.RI ( pcbroute (1);
+via PIN WAY turns it), on a neck on the pad's own layer as wide as the
+net's tracks (of a part of more than two pins no wider than the pad, as
+a plane's neck), and the track runs from the via on the layer said.
+A pad has one such via for all its connections; a hole needs none.
+A connection to the copper of its net laid already ends on that
+copper where it lies on the connection's layer, a pad, a hole or a
+track, or on a via of it; with none there, at the other pad, by its via.
+Each layer is routed among its own obstacles: the pads on it, the
+holes, its tracks, and the vias, which stand on every layer.
+No layer is ever chosen for a connection: one that finds no way on its
+layer is a fault that names what is in the way and the statement that
+moves it, for each other signal layer, the pins by the numbers of
+their pads:
+.PP
+.nf
+ps.pcb: net ps.ctl.g2: no way from ps.ctl.rg2.2 (R103) to
+    ps.sw.q2.1 (Q102) on top, stuck at 31.560 6.530; in the way:
+    ps.sw.s; on bottom ps.ctl.rg2.2 ps.sw.q2.1 moves it to that
+    layer
+.fi
+.PP
+(on one line).
+The other statements keep their meaning on every layer: a width is of
+the copper wherever it runs; a path's and a fork's connections each run
+on their layer, the fork's stem on the layer of the copper it meets;
+pass closes its strip to the net on every layer; clear closes the
+courtyard of a part on the layer of the part's side.
+The run of a pair statement is laid on the top alone.
+A net of a plane takes no on LAYER NET, a fault; on LAYER PIN PIN of
+two of its pins lays a track between them, as wide as the neck of
+the first (above: the net's width, but no wider than rule track on a
+part of two pins).
+The first pin is then joined by that track: it gets no via to the
+plane, and it is no fault that it, a hole or its via, stands in no
+region of its net.
+So a pin outside every region of its net is joined to one inside:
+.PP
+.nf
+on bottom ps.mb.j.1 ps.input.j.3
+.fi
+.PP
+An on statement naming no signal layer, no net, or not two pins of
+one net is a fault.
+The lock tells the layer of every track, and the on statements of a
+net among the statements its copper was made from: a change makes the
+net's copper anew.
+.PP
+A clear statement keeps the tracks of other nets out from under a part,
+or each part of a group (clear PART|GROUP), on the layer of the part's
+side: no track there of a net with no pad on the part enters its
+courtyard, the track's edge too, nor the neck of a via.
 The tracks of the part's own nets run under it as they will, and vias
 stand where they find room.
 So no signal runs between the two rows of leads of an SO-8, or between

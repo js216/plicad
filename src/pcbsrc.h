@@ -155,14 +155,16 @@ struct pcb_copy {
 	int *dup_line;
 };
 
-// A box of the board closed to tracks on the top by a statement, its
-// line and words: to the tracks of the net (pass); or, net -1, to those
-// of every net with no pad on the part (clear).
+// A box of the board closed to tracks by a statement, its line and
+// words: to the tracks of the net, on every layer (pass, layer -1); or,
+// net -1, to those of every net with no pad on the part, on the layer
+// of the part's side (clear).
 struct pcb_closed {
 	double box[4];
 	int net, line;
 	char *by;
 	size_t part;
+	int layer;
 };
 
 struct pcb {
@@ -337,7 +339,7 @@ double pcb_edge_dist(const struct pcb *b, int box, const double s[4], double r,
 // of THING (cutout [N]; a part's courtyard; a group's, the box of its
 // parts' courtyards) straight out, the way opposite WAY, past the
 // board's edge; of clear PART|GROUP, the courtyard of the part, or of
-// each part of the group, placed on the top.  A statement that names no
+// each part of the group, on the layer of its side.  A statement that names no
 // net, way, thing or part is a fault, told for the board; one of a
 // thing not placed here, or of a cutout for a group alone, closes
 // nothing.
@@ -361,12 +363,22 @@ int pcb_closed_to(const struct pcb *b, const struct pcb_closed *c, int n);
 // 2 left, 3 down) may not take: from its side away from the way
 // straight out, past the edge of any board.
 void pcb_strip(double box[4], int way);
-// The box closed to the tracks of net n that the segment s (x0 y0 x1
-// y1) of one, r from its middle to its edge, comes into, or NULL; the
-// point of the segment nearest the box goes to at, unless NULL.
-const struct pcb_closed *pcb_in_closed(const struct pcb *b, int n,
+// The box closed to the tracks of net n on layer l that the segment s
+// (x0 y0 x1 y1) of one, r from its middle to its edge, comes into, or
+// NULL; the point of the segment nearest the box goes to at, unless
+// NULL.
+const struct pcb_closed *pcb_in_closed(const struct pcb *b, int n, int l,
 				       const double s[4], double r,
 				       double at[2]);
+// The layer the copper between pads a and c of net n runs on: of a
+// statement on LAYER PIN PIN naming their pins, either first; else of on
+// LAYER NET; else the layer of pad a, or, a a hole, of pad c, or, both
+// holes, the top.
+int pcb_on_layer(const struct pcb *b, int n, struct pcb_end a,
+		 struct pcb_end c);
+// The statement on LAYER PIN PIN whose first pin is the pin of pad k of
+// part q, or NULL: the pad is joined by the track of that statement.
+const struct pcb_stmt *pcb_on_from(const struct pcb *b, size_t q, size_t k);
 // The keep-out of pad k of part q, a hole a screw goes through: its
 // center and radius on the board; returns 0 if it has none.
 int pcb_keepout(const struct pcb *b, const struct pcb_part *q, size_t k,
@@ -403,7 +415,7 @@ char *pcb_by(const struct pcb *b, size_t k, const struct pcb_stmt *st);
 // in the order of the net, those placed alone (a group laid out alone
 // places only its own).  The count goes to *n.
 char **pcb_net_pads(const struct pcb *b, size_t k, size_t *n);
-// The statements about net k as a whole (path, fork, via), joined by " ; ":
+// The statements about net k as a whole (path, fork, via, on), joined by " ; ":
 // what its copper is made from.  The widths are each connection's.
 char *pcb_net_words(const struct pcb *b, size_t k);
 // The name of pad k of part q as the lock and the links name it:
