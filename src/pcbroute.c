@@ -1976,11 +1976,13 @@ struct net_ends {
 	size_t m;
 	size_t *g;
 	int lost; // Its connections that found no way.
+	char **held; // Where the next fault is kept, not told, or NULL.
 };
 
 // Tells the fault of a connection of the net of ne that found no way
 // (ok 0): its pads, where it got stuck (stuck) and, routed in sections,
-// the cells its way was looked for in; counts it.  Returns ok.
+// the cells its way was looked for in; counts it.  A fault held is kept
+// for its pad, neither told nor counted yet, but on trial.  Returns ok.
 static int told_way(struct router *rt, struct net_ends *ne, int ok)
 {
 	char cells[STUCK_LEN] = "";
@@ -1988,8 +1990,8 @@ static int told_way(struct router *rt, struct net_ends *ne, int ok)
 	if (ok) {
 		return 1;
 	}
-	ne->lost++;
 	if (rt->trial) {
+		ne->lost++;
 		return 0;
 	}
 	if (rt->stuck_cell > 0) {
@@ -1999,6 +2001,15 @@ static int told_way(struct router *rt, struct net_ends *ne, int ok)
 			       "only by chance",
 			       rt->stuck_cell);
 	}
+	if (ne->held) {
+		size_t len = strlen(rt->stuck) + strlen(cells) + 1;
+
+		free(*ne->held);
+		*ne->held = pcb_alloc(len);
+		(void)snprintf(*ne->held, len, "%s%s", rt->stuck, cells);
+		return 0;
+	}
+	ne->lost++;
 	pcb_error(&rt->b, 0, "net %s: no way from %s%s",
 		  rt->b.net[ne->net].name, rt->stuck, cells);
 	return 0;
@@ -2406,6 +2417,63 @@ static int nearest_pair(const struct router *rt, const struct net_ends *ne,
 		}
 	}
 	return ij[0] != m;
+}
+
+// The nearest pad to end i of ne of a group neither its own nor the
+// first's, or m.
+static size_t nearest_other(const struct router *rt, const struct net_ends *ne,
+			    size_t i)
+{
+	struct pcb_spot a;
+	size_t best = ne->m;
+	double bd = FAR;
+
+	pcb_spot(&rt->b, &rt->b.part[ne->e[i].part], ne->e[i].pad, &a);
+	for (size_t j = 0; j < ne->m; j++) {
+		struct pcb_spot o;
+
+		if (ne->g[j] == ne->g[i] || ne->g[j] == ne->g[0]) {
+			continue;
+		}
+		pcb_spot(&rt->b, &rt->b.part[ne->e[j].part], ne->e[j].pad, &o);
+		if (hypot(a.x - o.x, a.y - o.y) < bd - TOUCH) {
+			bd = hypot(a.x - o.x, a.y - o.y);
+			best = j;
+		}
+	}
+	return best;
+}
+
+// The pads of ne left out, the n of left in their order, join each
+// other where they can: each is tried once toward the copper of the
+// nearest group that is neither its own nor the first's, and no fault
+// is told of it.  Then one fault is told for each group still apart
+// from the first's (a pad left out may have joined it since, by
+// another of its group), that of its first pad left out (why, by end),
+// and counted.
+static void join_left(struct router *rt, struct net_ends *ne,
+		      const size_t *left, size_t n, char **why)
+{
+	char *scrap = NULL;
+
+	ne->held = &scrap;
+	for (size_t k = 0; k < n; k++) {
+		(void)join_to(rt, ne, left[k], nearest_other(rt, ne, left[k]));
+	}
+	ne->held = NULL;
+	free(scrap);
+	for (size_t k = 0; k < n; k++) {
+		size_t first = 0;
+
+		while (ne->g[left[first]] != ne->g[left[k]]) {
+			first++;
+		}
+		if (first == k && ne->g[left[k]] != ne->g[0]) {
+			ne->lost++;
+			pcb_error(&rt->b, 0, "net %s: no way from %s",
+				  rt->b.net[ne->net].name, why[left[k]]);
+		}
+	}
 }
 
 // Whether statement st is a pair with net n its second: pair NET NET
@@ -3061,13 +3129,17 @@ static int goes_on(const struct router *rt, const struct net_ends *ne)
 // widths, then that of a pair it is the second of, then the nearest pad
 // not joined to the nearest joined.  A connection with no way is a
 // fault (told_way) and the others are made all the same: a pad that
-// found no way is left out, and the rest of the net is joined; then
-// each pass statement of the net is named.  Returns 0 if a connection
-// found no way.
+// found no way is left out, and the rest of the net is joined; then the
+// pads left out join each other where they can, and a fault is told
+// for each piece still apart (join_left); then each pass statement of
+// the net is named.  Returns 0 if a connection found no way.
 static int route_net(struct router *rt, int n)
 {
-	struct net_ends ne = { n, NULL, 0, NULL, 0 };
+	struct net_ends ne = { n, NULL, 0, NULL, 0, NULL };
 	unsigned char *out = NULL;
+	size_t *left = NULL;
+	size_t nleft = 0;
+	char **why = NULL;
 	size_t ij[2] = { 0, 0 };
 
 	if (rt->done[n]) {
@@ -3076,6 +3148,8 @@ static int route_net(struct router *rt, int n)
 	ne.m = top_ends(rt, n, &ne.e);
 	ne.g = pcb_alloc((ne.m + 1) * sizeof *ne.g);
 	out = pcb_alloc(ne.m + 1);
+	left = pcb_alloc((ne.m + 1) * sizeof *left);
+	why = (char **)pcb_alloc((ne.m + 1) * sizeof *why);
 	groups(rt, &ne);
 	for (size_t i = 0; goes_on(rt, &ne) && i < rt->b.nstmt; i++) {
 		if (is_fork(rt, &rt->b.stmt[i], n)) {
@@ -3091,7 +3165,15 @@ static int route_net(struct router *rt, int n)
 		}
 	}
 	while (goes_on(rt, &ne) && nearest_pair(rt, &ne, out, ij)) {
+		ne.held = &why[ij[0]];
 		out[ij[0]] = !join_to(rt, &ne, ij[0], ij[1]);
+		ne.held = NULL;
+		if (out[ij[0]]) {
+			left[nleft++] = ij[0];
+		}
+	}
+	if (!rt->trial) {
+		join_left(rt, &ne, left, nleft, why);
 	}
 	for (size_t i = 0; ne.lost && !rt->trial && i < rt->b.nclosed; i++) {
 		const struct pcb_closed *c = &rt->b.closed[i];
@@ -3104,6 +3186,11 @@ static int route_net(struct router *rt, int n)
 	if (goes_on(rt, &ne)) {
 		rt->done[n] = ne.lost ? 2 : 1;
 	}
+	for (size_t j = 0; j < ne.m; j++) {
+		free(why[j]);
+	}
+	free((void *)why);
+	free(left);
 	free(ne.e);
 	free(ne.g);
 	free(out);

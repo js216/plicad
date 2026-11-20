@@ -194,11 +194,19 @@ the other (as
 notes them), is made anew whole.
 The nets are routed once, in one order (the fewest and nearest pads
 first), and nothing laid is moved for a later net.
-A fault throws away nothing and stops nothing: a connection that finds
-no way is a fault naming its net, its pads and where it got stuck, its
-pad is left out, and the rest of its net and every net after it are
-routed all the same; so is every via made that has room, and each pad
-without is a fault of its own.
+A fault throws away nothing and stops nothing: a pad whose connection
+toward the first pad's group finds no way is left out, and the rest of
+its net and every net after it are routed all the same.
+After that pass the pads left out are tried once toward each other, in
+the order they were left out: each toward the copper of the nearest
+group of the pads left out that is not its own (no other retry, no
+other order).
+A connection still missing at the end is a fault, one for each group
+still apart from the first pad's, naming its net and, of the first of
+its pads left out, the connection that found no way and where it got
+stuck.
+Every via that has room is made all the same, and each pad without is
+a fault of its own.
 The lock written holds all the copper made, the exit status is 1, and
 one run tells every net and pad that was not served; the source is
 what changes (pcb-howto(7), FAULTS), and the next run keeps the copper
