@@ -223,3 +223,22 @@ net that cannot be routed; each fault of the check on one line.
 A fault of the source leaves out what it touches, and the rest is
 drawn: a part that finds no place is not drawn, nor its wires.
 Exit status 1 on any fault.
+.PP
+A line that starts FILE: warning: or FILE:LINE: warning: is no fault
+and leaves the exit status alone.
+One tells that the drawing does not fit the room of the sheet template:
+.PP
+.nf
+x.sch: warning: page 1: the drawing with its margin is 92 units tall and the room of the sheet 84, so it reaches 4.0 units past the room at the top and the bottom; a larger sheet, a smaller scale or fewer blocks one above another give it room
+.fi
+.PP
+The drawing is measured over its parts, labels and wires, the row at
+the bottom left out, with a margin of three units of the grid at
+either side and two at the top and the bottom, in units of the grid at
+the scale of the page.
+It stands in the middle of the room, so one longer than the room
+reaches past it by half the difference at each end: into the border
+of the sheet, or down beside the title block, where the row at the
+bottom stands.
+Nothing need be wrong: what stands out of the frame, or too near
+another thing, is a fault of its own.

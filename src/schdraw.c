@@ -2628,6 +2628,29 @@ static void write_part(struct draw *dr, const struct sch_part *q,
 
 static void to_foot(struct draw *dr);
 
+// Warns if the drawing, with the margin extent gives it, is longer on
+// axis a than the room of the sheet, both in points: it is centered in
+// the room and so reaches past it at both ends, toward the frame.  No
+// fault: what stands out of the frame is told by the check.
+static void over_room(const struct draw *dr, size_t a, double len, double room)
+{
+	double unit = GRID * dr->sc;
+
+	if (len <= room) {
+		return;
+	}
+	(void)fprintf(stderr,
+		      "%s: warning: page %d: the drawing with its margin is "
+		      "%.0f units %s and the room of the sheet %.0f, so it "
+		      "reaches %.1f units past the room %s; a larger sheet, "
+		      "a smaller scale or fewer blocks %s give it room\n",
+		      dr->sch.file, dr->sch.page, len / unit,
+		      a ? "tall" : "wide", room / unit,
+		      (len - room) / (2 * unit),
+		      a ? "at the top and the bottom" : "on either side",
+		      a ? "one above another" : "side by side");
+}
+
 // Writes the sheet as vec(5): the template, then each net's wires and
 // dots, then each part, its symbol and its text, and the flags.
 static void write_vec(struct draw *dr)
@@ -2639,12 +2662,9 @@ static void write_vec(struct draw *dr)
 	sheet(dr, room, paper, 1);
 	extent(dr, e);
 	dr->sc = dr->sch.scale;
-	if ((e[2] - e[0]) * GRID * dr->sc > room[2] - room[0] ||
-	    (e[3] - e[1]) * GRID * dr->sc > room[3] - room[1]) {
-		(void)fprintf(stderr,
-			      "%s: the drawing is larger than the room of "
-			      "the sheet\n",
-			      dr->sch.file);
+	for (size_t a = 0; a < 2; a++) {
+		over_room(dr, a, (e[a + 2] - e[a]) * GRID * dr->sc,
+			  room[a + 2] - room[a]);
 	}
 	dr->ox = (room[0] + room[2]) / 2 - (e[0] + e[2]) / 2 * GRID * dr->sc;
 	dr->oy = (room[1] + room[3]) / 2 - (e[1] + e[3]) / 2 * GRID * dr->sc;
