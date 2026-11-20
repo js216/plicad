@@ -40,6 +40,7 @@ pin REF.PIN X Y         a pin of a part: its end, or its pad's center
 flag NET X Y port|global
                         the end of the pin of a flag of a net
 note X Y GROUP TEXT     a note of a sheet, for the viewers
+about GROUP PART...     parts outside the group its notes speak of
 # TEXT                  a comment
 .fi
 .RE
@@ -123,5 +124,8 @@ A note record is a note of the source of a sheet: the middle of its
 box, a square of 10 units, the group it is said in by its full path
 (- outside any group) and its text, to the end of the line; it draws
 nothing on paper, and a viewer shows it as a box that tells the text.
+An about record names, by their full names, the parts outside the
+group (its full path) that the group's notes speak of, by the about
+statement of the source; a viewer lights them with the group's notes.
 .SH SEE ALSO
 gbrvec(1), vecps(1), pcbview(1), schview(1)

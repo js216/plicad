@@ -2075,14 +2075,22 @@ static int meets_part(struct draw *dr, size_t i, const double b[4])
 
 // Whether a note's box, in points of the drawing, is clear of all that
 // is drawn, a point apart, and inside the room (r, in points of the
-// drawing): the wires and dots, the bodies of the parts and the flags,
+// drawing), or the foot of the sheet if foot is set: the wires and dots, the bodies of the parts and the flags,
 // all their text, and the other notes' boxes.
-static int note_clear(struct draw *dr, const double nb[4], const double r[4])
+static int note_clear(struct draw *dr, const double nb[4], const double r[4],
+		      int foot)
 {
 	double b[4] = { nb[0] - NOTE_ROOM, nb[1] - NOTE_ROOM, nb[2] + NOTE_ROOM,
 			nb[3] + NOTE_ROOM };
+	// The foot of the sheet, in points of the drawing: the row's room.
+	double f[4] = { (dr->foot[0] - dr->ox) / dr->sc,
+			(dr->foot[1] - dr->oy) / dr->sc,
+			(dr->foot[2] - dr->ox) / dr->sc,
+			(dr->foot[3] - dr->oy) / dr->sc };
 
-	if (nb[0] < r[0] || nb[1] < r[1] || nb[2] > r[2] || nb[3] > r[3]) {
+	if ((nb[0] < r[0] || nb[1] < r[1] || nb[2] > r[2] || nb[3] > r[3]) &&
+	    (!foot || nb[0] < f[0] || nb[1] < f[1] || nb[2] > f[2] ||
+	     nb[3] > f[3])) {
 		return 0;
 	}
 	if (meets_wires(dr, b)) {
@@ -2138,6 +2146,27 @@ static void group_box(struct draw *dr, const char *g, const double r[4],
 	}
 }
 
+// Whether group g has parts, and all of them stand in the row at the
+// bottom.
+static int all_in_row(const struct draw *dr, const char *g)
+{
+	size_t gl = g ? strlen(g) : 0;
+	int any = 0;
+
+	for (size_t k = 0; g && k < dr->sch.npart; k++) {
+		if (dr->sch.part[k].dev->shape->flag ||
+		    strncmp(dr->sch.part[k].name, g, gl) != 0 ||
+		    dr->sch.part[k].name[gl] != '.') {
+			continue;
+		}
+		if (!in_row(dr, 0, k)) {
+			return 0;
+		}
+		any = 1;
+	}
+	return any;
+}
+
 // A row of note boxes being placed: the room, the box of the group, the
 // first box of the row among those placed, the boxes, and their side.
 struct note_row {
@@ -2145,6 +2174,7 @@ struct note_row {
 	double e[4];
 	size_t first, n;
 	double side;
+	int foot; // Whether all the group's parts stand in the row at the foot.
 };
 
 // A corner of the box of a group, k, and the steps out along its
@@ -2176,7 +2206,7 @@ static int row_at(struct draw *dr, const struct note_row *nr, struct corner co)
 		nb[1] = y;
 		nb[2] = bx + side;
 		nb[3] = y + side;
-		ok = note_clear(dr, nb, nr->r);
+		ok = note_clear(dr, nb, nr->r, nr->foot);
 		dr->nnote_box += ok ? 1 : 0;
 	}
 	return ok;
@@ -2211,6 +2241,30 @@ static void no_room(struct draw *dr, size_t i, const char *g, char *done)
 				      dr->sch.file, dr->sch.note[j].line,
 				      g ? g : "-");
 		}
+	}
+}
+
+// Writes an about record for each group with about statements: about
+// GROUP PART..., the parts outside it that its notes speak of.
+static void about_records(const struct draw *dr)
+{
+	for (size_t i = 0; i < dr->sch.nabout; i++) {
+		const char *g = dr->sch.about[i].group;
+		int first = 1;
+
+		for (size_t j = 0; j < i && first; j++) {
+			first = strcmp(dr->sch.about[j].group, g) != 0;
+		}
+		if (!first) {
+			continue;
+		}
+		printf("about %s", g);
+		for (size_t j = i; j < dr->sch.nabout; j++) {
+			if (!strcmp(dr->sch.about[j].group, g)) {
+				printf(" %s", dr->sch.about[j].part);
+			}
+		}
+		printf("\n");
 	}
 }
 
@@ -2257,14 +2311,14 @@ static void write_notes(struct draw *dr, const double room[4])
 	dr->note_of = sch_alloc((dr->sch.nnote + 1) * sizeof *dr->note_of);
 	for (size_t i = 0; i < dr->sch.nnote; i++) {
 		const char *g = dr->sch.note[i].group;
-		struct note_row nr = {
-			r, { 0, 0, 0, 0 }, dr->nnote_box, 0, NOTE_BOX / dr->sc
-		};
+		struct note_row nr = { r, { 0, 0, 0, 0 },    dr->nnote_box,
+				       0, NOTE_BOX / dr->sc, 0 };
 
 		if (done[i]) {
 			continue;
 		}
 		group_box(dr, g, r, nr.e);
+		nr.foot = all_in_row(dr, g);
 		for (size_t j = i; j < dr->sch.nnote; j++) {
 			nr.n += !done[j] &&
 				same_group(g, dr->sch.note[j].group);
@@ -2277,6 +2331,7 @@ static void write_notes(struct draw *dr, const double room[4])
 		put_notes(dr, i, nr.first, done);
 	}
 	free(done);
+	about_records(dr);
 }
 
 // Opens the records of the net of the name: net NAME, and the class the

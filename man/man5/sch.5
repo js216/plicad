@@ -27,6 +27,7 @@ group NAME
 end
 port NAME PIN
 note TEXT
+about PART...
 KIND NAME [VALUE] [rating R] [mpn M] [side WAY] [flip] [PLACE]
 wire PIN to PIN [WAY]
 ground at PIN
@@ -102,6 +103,13 @@ is for the reader ("keep this loop small"); schdraw writes it for the
 viewers by the group it is said in, and the printed sheet leaves it
 out.
 Notes never name designators.
+.B about
+.I PART...
+in a group names parts outside it that its notes speak of, by their
+names as seen from the group (a pin names its part: about sel.sw);
+schdraw passes them to the viewers, which light them with the notes,
+and nothing else changes.
+A name that is no part or pin is a fault.
 .SS Parts
 A part statement starts with its kind, the name of a symbol (resistor,
 capacitor, inductor, ferrite, diode, tvs, opamp, bnc, ...), and the

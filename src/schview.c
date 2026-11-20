@@ -22,7 +22,8 @@
 // the upper right corner, after its class and a colon if it has one
 // (power:outputs.ch1.gain.vp).  A note is a khaki box with an N; the pointer
 // over it opens it: its text shows, wrapped, at the upper left, and its
-// badge and its group's parts are lit magenta.  The texts over the
+// badge and its group's parts are lit magenta, the parts outside it its
+// notes speak of (about) orange.  The texts over the
 // drawing and the help are in the stroke font, at one size whatever
 // the zoom.  The selected part is drawn in light cyan, and its page
 // shows when it is newly selected; c centers it (centered, or none
@@ -77,9 +78,11 @@ enum {
 #define TYPING_GRAY 0.8 // The page number typed.
 
 // Khaki (#BBBB99) for the text, the frame and the notes; magenta
-// (#FF80FF) for the note open and its group.
+// (#FF80FF) for the note open and its group; orange (#FFB060) for the
+// parts outside the group its notes speak of.
 static const double khaki[3] = { 0xbb / 255.0, 0xbb / 255.0, 0x99 / 255.0 };
 static const double magenta[3] = { 1, 0x80 / 255.0, 1 };
+static const double orange[3] = { 1, 0xb0 / 255.0, 0x60 / 255.0 };
 
 static const char *const help[] = {
 	"right drag      move (or middle drag)",
@@ -138,6 +141,12 @@ struct note {
 	size_t page;
 };
 
+// A part outside a group that the group's notes speak of (vec(5) about
+// GROUP PART...): the group and the part's full name.
+struct about {
+	char *group, *part;
+};
+
 // The sheet shown: the viewer; its file; the pages, each read from its
 // page record to the next, the one shown, its number (that of its page
 // record, or else its place), and a page number being typed after g;
@@ -160,6 +169,8 @@ struct schv {
 	int sel_net;
 	struct note *notes;
 	size_t nnotes;
+	struct about *abouts;
+	size_t nabouts;
 	struct vg_file **note_files;
 	long hover;
 	struct vg_file *open_file;
@@ -185,8 +196,28 @@ static int in_hover_group(struct schv *sv, int k)
 	       (!name[n] || name[n] == '.');
 }
 
+// Whether part k is one that the group of the note under the pointer
+// speaks of, outside it.
+static int about_hover(struct schv *sv, int k)
+{
+	const char *name = NULL;
+
+	if (sv->hover < 0 || k < 0) {
+		return 0;
+	}
+	name = vg_part_name(&sv->vg, k);
+	for (size_t i = 0; i < sv->nabouts; i++) {
+		if (!strcmp(sv->abouts[i].group, sv->notes[sv->hover].group) &&
+		    !strcmp(sv->abouts[i].part, name)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // The parts of the group of the note under the pointer magenta
-// (#FF80FF); else the text
+// (#FF80FF), those it speaks of outside it orange (#FFB060); else the
+// text
 // rest of the drawing a whiter gray (#D4D4D0), light cyan (#A0FFFF) for
 // the part or the net selected (its wires, dots and flags), or black
 // for what clears.
@@ -204,6 +235,8 @@ static void color(struct vg *vg, const struct vg_run *r)
 		c = black;
 	} else if (in_hover_group(sv, r->part)) {
 		c = magenta;
+	} else if (about_hover(sv, r->part)) {
+		c = orange;
 	} else if (vg_selected(&sv->vg, r->part) ||
 		   (r->net >= 0 && r->net == sv->sel_net)) {
 		c = cyan;
@@ -725,6 +758,24 @@ static void note_record(struct schv *sv, const char *line, size_t pg)
 	}
 }
 
+// An about record: about GROUP PART..., one about for each part.
+static void about_record(struct schv *sv, const char *line)
+{
+	char *s = xstrdup(line + strlen("about "));
+	char *save = NULL;
+	char *g = strtok_r(s, " \t", &save);
+
+	for (char *p = g ? strtok_r(NULL, " \t", &save) : NULL; p;
+	     p = strtok_r(NULL, " \t", &save)) {
+		struct about ab = { xstrdup(g), xstrdup(p) };
+
+		sv->abouts = grow(sv->abouts,
+				  (sv->nabouts + 1) * sizeof *sv->abouts);
+		sv->abouts[sv->nabouts++] = ab;
+	}
+	free(s);
+}
+
 // A flag record: flag NET X Y KIND, its spans the text records before.
 static void flag_record(struct schv *sv, const char *line,
 			const struct page_reader *pr)
@@ -828,6 +879,9 @@ static void page_record(struct schv *sv, struct page_reader *pr, char *line)
 
 	if (starts(line, "note ")) {
 		note_record(sv, line, pr->pg);
+	}
+	if (starts(line, "about ")) {
+		about_record(sv, line);
 	}
 	if (starts(line, "flag ")) {
 		flag_record(sv, line, pr);
@@ -989,6 +1043,11 @@ static void load(struct schv *sv)
 		free(sv->notes[i].text);
 	}
 	sv->nnotes = 0;
+	for (size_t i = 0; i < sv->nabouts; i++) {
+		free(sv->abouts[i].group);
+		free(sv->abouts[i].part);
+	}
+	sv->nabouts = 0;
 	sv->hover = -1;
 	sv->sel_net = -1;
 	if (!in) {

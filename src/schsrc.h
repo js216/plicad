@@ -135,6 +135,12 @@ struct sch_note {
 	int line;
 };
 
+// A part outside a group that the group's notes speak of: the group by
+// its path and the part by its full name.
+struct sch_about {
+	char *group, *part;
+};
+
 // A page of the source, read: its number and name, and the pages of the
 // whole file.
 struct sch {
@@ -155,6 +161,8 @@ struct sch {
 	size_t nhint;
 	struct sch_note *note;
 	size_t nnote;
+	struct sch_about *about;
+	size_t nabout;
 	char **lib;
 	size_t nlib;
 	// The room the drawing keeps, in points at scale 1, from the clear

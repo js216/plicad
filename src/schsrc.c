@@ -680,7 +680,7 @@ struct later {
 	long pid; // Of a class, its pin once known, or -1.
 };
 
-enum { WIRE, FLAG, NC, CLASS };
+enum { WIRE, FLAG, NC, CLASS, ABOUT };
 
 static const int way_dx[4] = { 1, 0, -1, 0 };
 static const int way_dy[4] = { 0, 1, 0, -1 };
@@ -3573,6 +3573,22 @@ static void read_symbol(struct reader *rd, char **w, int n)
 	}
 }
 
+// An about statement: about PART..., the parts outside the group open
+// that its notes speak of, each looked up once all are read.
+static void read_about(struct reader *rd, char **w, int n)
+{
+	if (!rd->depth) {
+		fault(rd->faults, "%s: about is said in a group", rd->where);
+		return;
+	}
+	for (int i = 1; i < n; i++) {
+		struct later l = new_later(rd, ABOUT);
+
+		l.ref[0] = sch_strdup(w[i]);
+		push_later(rd, &l);
+	}
+}
+
 static void read_statement(struct reader *rd, char **w, int n)
 {
 	if (!strcmp(w[0], "group") && n == 2) {
@@ -3591,6 +3607,8 @@ static void read_statement(struct reader *rd, char **w, int n)
 		push_later(rd, &l);
 	} else if (!strcmp(w[0], "class") && n >= 3) {
 		read_class(rd, w, n);
+	} else if (!strcmp(w[0], "about") && n >= 2) {
+		read_about(rd, w, n);
 	} else if (!strcmp(w[0], "wire") && (n == 4 || n == WIRE_WORDS) &&
 		   !strcmp(w[2], "to")) {
 		read_wire(rd, w, n);
@@ -3752,6 +3770,55 @@ static void resolve_anchor(struct reader *rd, size_t k)
 
 // Carries out the wire or flag i; one whose pins are not found is left
 // out.
+// The part named sn, as seen from its scope, or the part of the pin so
+// named; -1 (told) if there is neither.
+static long part_or_pin(struct reader *rd, struct scoped sn)
+{
+	char prefix[LINE];
+	long p = 0;
+
+	(void)snprintf(prefix, sizeof prefix, "%s", sn.scope);
+	for (;;) {
+		char full[2 * LINE];
+		char *dot = NULL;
+		long q = 0;
+
+		(void)snprintf(full, sizeof full, "%s%s%s", prefix,
+			       *prefix ? "." : "", sn.name);
+		q = part_named(rd, full);
+		if (q >= 0) {
+			return q;
+		}
+		if (!*prefix) {
+			break;
+		}
+		dot = strrchr(prefix, '.');
+		if (dot) {
+			*dot = 0;
+		} else {
+			*prefix = 0;
+		}
+	}
+	p = pin_of(rd, sn);
+	return p < 0 ? -1 : (long)rd->pins[p].part;
+}
+
+// Records the part of the about statement l, of the group it is said
+// in.
+static void resolve_about(struct reader *rd, const struct later *l)
+{
+	long q = part_or_pin(rd, (struct scoped){ l->ref[0], l->scope });
+	struct sch_about ab = { NULL, NULL };
+
+	if (q < 0) {
+		return;
+	}
+	ab.group = sch_strdup(l->scope);
+	ab.part = sch_strdup(rd->s->part[q].name);
+	rd->s->about = grow(rd->s->about, rd->s->nabout, sizeof *rd->s->about);
+	rd->s->about[rd->s->nabout++] = ab;
+}
+
 static void resolve_later(struct reader *rd, size_t i)
 {
 	const struct later *l = &rd->laters[i];
@@ -3760,6 +3827,10 @@ static void resolve_later(struct reader *rd, size_t i)
 
 	at_line(rd, l->line);
 	rd->line_no = l->line;
+	if (l->kind == ABOUT) {
+		resolve_about(rd, l);
+		return;
+	}
 	a = pin_of(rd, (struct scoped){ l->ref[0], l->scope });
 	if (l->kind == WIRE) {
 		b = pin_of(rd, (struct scoped){ l->ref[1], l->scope });
