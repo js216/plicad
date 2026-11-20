@@ -374,7 +374,7 @@ int main(int argc, char **argv)
 		"usage: pcbvec [-L LIB]... -o DIR board.pcb < board.lock";
 	struct pcb b;
 	struct vec_out v = { &b, NULL, NULL, 1, 0, NULL, NULL, 0, 0, NULL };
-	struct pcb_lib lib = { NULL, 0, NULL, 0 };
+	struct pcb_lib lib = { NULL, 0, NULL, 0, 0 };
 	int i = 1;
 
 	for (; i < argc && argv[i][0] == '-'; i++) {

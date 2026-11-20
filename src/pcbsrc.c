@@ -105,6 +105,10 @@ void pcb_error(struct pcb *b, int line, const char *fmt, ...)
 {
 	va_list ap;
 
+	b->failed = 1;
+	if (b->mute) {
+		return;
+	}
 	(void)fflush(stdout);
 	if (line) {
 		(void)fprintf(stderr, "%s:%d: ", b->file, line);
@@ -115,7 +119,6 @@ void pcb_error(struct pcb *b, int line, const char *fmt, ...)
 	(void)vfprintf(stderr, fmt, ap);
 	va_end(ap);
 	(void)fputc('\n', stderr);
-	b->failed = 1;
 }
 
 // Splits a line into words at blanks, up to a #.
@@ -2214,6 +2217,7 @@ static void read_copies(struct pcb *b)
 {
 	size_t n0 = b->nstmt;
 
+	b->nown = n0;
 	for (size_t i = 0; i < n0; i++) {
 		struct pcb_stmt *st = &b->stmt[i];
 		struct pcb_copy cp;
@@ -2367,15 +2371,15 @@ void pcb_closed(struct pcb *b)
 {
 	for (size_t i = 0; i < b->nstmt; i++) {
 		const struct pcb_stmt *st = &b->stmt[i];
+		int tell = !b->group && i < b->nown;
 
-		if (!strcmp(st->w[0], "pass") && !st_pass(b, st) && !b->group) {
+		if (!strcmp(st->w[0], "pass") && !st_pass(b, st) && tell) {
 			pcb_error(b, st->line,
 				  "pass NET WAY of THING: a net, up, down, "
 				  "left or right, and cutout [N], a part or "
 				  "a group");
 		}
-		if (!strcmp(st->w[0], "clear") && !st_clear(b, st) &&
-		    !b->group) {
+		if (!strcmp(st->w[0], "clear") && !st_clear(b, st) && tell) {
 			pcb_error(b, st->line,
 				  "clear PART|GROUP: a part or a group");
 		}
@@ -2850,7 +2854,7 @@ static void read_widths(struct pcb *b)
 		}
 		if (st->n == 4) {
 			// The copper between two pins of one net.
-			if (!pins_width_ok(b, st)) {
+			if (i < b->nown && !pins_width_ok(b, st)) {
 				pcb_error(
 					b, st->line,
 					"width PIN PIN W, of two pins of one net");
@@ -2859,6 +2863,9 @@ static void read_widths(struct pcb *b)
 		}
 		k = st->n == 3 ? net_named(b, st->w[1]) : -1;
 		if (k < 0 || !number(st->w[2], &v)) {
+			if (i >= b->nown) {
+				continue;
+			}
 			pcb_error(
 				b, st->line,
 				"width NET W, of a net of the netlist; or width "
@@ -2891,6 +2898,9 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	memset(b, 0, sizeof *b);
 	b->file = file;
 	b->group = group;
+	// Every pass reads the source anew: the first read tells its faults.
+	b->mute = lib->told;
+	lib->told = 1;
 	b->clearance = CLEARANCE;
 	b->track = TRACK;
 	b->via_dia = VIA_DIA;
@@ -2925,6 +2935,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	read_copies(b);
 	net_widths(b);
 	read_widths(b);
+	b->mute = 0;
 	if (lock) {
 		read_section(b, lock, group);
 	}

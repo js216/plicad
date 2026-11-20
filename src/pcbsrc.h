@@ -177,7 +177,9 @@ struct pcb {
 	struct pcb_link *link;
 	size_t nlink;
 	struct pcb_stmt *stmt;
-	size_t nstmt;
+	// The first nown are the source's own; a copy's, after them, are
+	// told no fault of: the statement it was taken from is.
+	size_t nstmt, nown;
 	// The copies: the statements of each source's parts and nets, renamed,
 	// are among the statements, so each program reads a copy's parts as
 	// placed and routed like its source's.
@@ -191,6 +193,7 @@ struct pcb {
 	char **netby, ***netpad;
 	size_t *nnetpad;
 	int failed; // Set by pcb_error.
+	int mute; // A read after the first: pcb_error prints nothing.
 	// The section of the lock read and written (a group laid out alone,
 	// or NULL for the board), and the other sections as they were read,
 	// by name ("" the board's), passed on unchanged.
@@ -209,12 +212,14 @@ struct pcb_spot {
 
 // The footprint library of a run: the directories of the footprints of
 // each library (-L LIB, LIB/footprints), and the footprints read so far,
-// by name, which every board read shares.
+// by name, which every board read shares; and whether a read has told
+// the faults of the source, which each pass reads anew.
 struct pcb_lib {
 	char **dir;
 	size_t ndir;
 	struct fp **fp;
 	size_t nfp;
+	int told;
 };
 // Adds the footprints of the library at path to l.
 void pcb_add_lib(struct pcb_lib *l, const char *path);
