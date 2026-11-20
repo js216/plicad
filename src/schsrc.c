@@ -2306,9 +2306,43 @@ static int branches_fit(struct reader *rd, size_t k)
 	return ok;
 }
 
+// Whether the flag of pin r, if it has one, is of a supply or a ground:
+// its net is of class power without a word.
+static int power_flag(const struct pinrec *r)
+{
+	return r->flag && r->flag->flag &&
+	       (!strcmp(r->flag->flag, "supply") ||
+		!strcmp(r->flag->flag, "ground"));
+}
+
+// Whether the net of pin i is of class power: a supply or ground flag
+// is on it, or a class statement says so.
+static int power_net(struct reader *rd, size_t i)
+{
+	size_t r = root(rd, i);
+
+	for (size_t j = 0; j < rd->npins; j++) {
+		if (power_flag(&rd->pins[j]) && root(rd, j) == r) {
+			return 1;
+		}
+	}
+	for (size_t j = 0; j < rd->nlaters; j++) {
+		const struct later *l = &rd->laters[j];
+
+		if (l->kind == CLASS && l->pid >= 0 &&
+		    !strcmp(l->name, "power") &&
+		    root(rd, (size_t)l->pid) == r) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Moves where part k stands on part o, op, so that the first pin of k
 // on a net of o lines up with o's pin across the way, and the wire
-// between them runs straight.
+// between them runs straight: on a net not of class power if they
+// share one, so a signal runs straight and not a supply or the ground
+// that the two happen to share; else on one of class power.
 static void shared_pins(struct reader *rd, size_t k, size_t o,
 			struct of_place *op)
 {
@@ -2316,22 +2350,22 @@ static void shared_pins(struct reader *rd, size_t k, size_t o,
 	size_t nk = q->dev->shape->npin;
 	size_t no = rd->s->part[o].dev->shape->npin;
 
-	for (size_t p = 0; p < nk; p++) {
-		for (size_t r = 0; r < no; r++) {
-			struct sch_at a = { 0, 0, 0 };
-			struct sch_at b = { 0, 0, 0 };
+	for (size_t n = 0; n < 2 * nk * no; n++) {
+		size_t p = (n / no) % nk;
+		size_t r = n % no;
+		struct sch_at a = { 0, 0, 0 };
+		struct sch_at b = { 0, 0, 0 };
 
-			if (root(rd, rd->base[k] + p) !=
-			    root(rd, rd->base[o] + r)) {
-				continue;
-			}
-			q->x = q->y = 0;
-			a = sch_pin_at(q, p);
-			b = sch_pin_at(&rd->s->part[o], r);
-			op->ox = b.x - a.x;
-			op->oy = b.y - a.y;
-			return;
+		if (root(rd, rd->base[k] + p) != root(rd, rd->base[o] + r) ||
+		    (n < nk * no && power_net(rd, rd->base[k] + p))) {
+			continue;
 		}
+		q->x = q->y = 0;
+		a = sch_pin_at(q, p);
+		b = sch_pin_at(&rd->s->part[o], r);
+		op->ox = b.x - a.x;
+		op->oy = b.y - a.y;
+		return;
 	}
 }
 
@@ -4338,9 +4372,7 @@ static void add_net_pin(struct reader *rd, struct net_draft *nd, size_t j,
 
 	nd->n++;
 	nd->flagged = nd->flagged || pj->flag != NULL;
-	nd->power = nd->power || (pj->flag && pj->flag->flag &&
-				  (!strcmp(pj->flag->flag, "supply") ||
-				   !strcmp(pj->flag->flag, "ground")));
+	nd->power = nd->power || power_flag(pj);
 	name_by_pin(rd, nd, j);
 	if (rd->s->part[pj->part].dev->shape->flag) {
 		return; // With the pin it flags, below.

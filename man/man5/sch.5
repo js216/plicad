@@ -185,6 +185,9 @@ places a part next to another without joining them, at the first place
 out the way said where it, its flags and their text are clear; if the
 two share a net, the first pin of the part on one stands in line with
 the other's across the way, so the wire between them runs straight.
+A net of class power (a supply's or the ground's, which most parts
+share) lines them up only if they share no other: a signal runs
+straight before a supply does.
 It keeps off the first step out of each pin of the other that points
 its way, where that pin's wire turns.
 A part placed of a group, or of a part of another group, starts a
