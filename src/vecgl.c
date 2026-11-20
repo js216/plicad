@@ -488,7 +488,9 @@ static void drawing(struct vg *vg, const char *line, double via, double **xy,
 static void keep(struct vg *vg, struct vg_file *f)
 {
 	f->tri = more(NULL, (vg->npt + 1) * sizeof *f->tri);
-	memcpy(f->tri, vg->pt, vg->npt * sizeof *f->tri);
+	if (vg->npt) { // None, and there is no room yet to copy from.
+		memcpy(f->tri, vg->pt, vg->npt * sizeof *f->tri);
+	}
 	f->seg = more(NULL, (f->nseg * SEG_KEPT + 1) * sizeof *f->seg);
 	for (size_t k = 0; k < f->nseg; k++) {
 		size_t c = k * SEG_CORNERS;
