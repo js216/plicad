@@ -69,9 +69,14 @@ font of
 which so fits a unit of the grid; the template's text is
 set in it too, its capitals at 0.9 of their height there.
 .PP
-The pins of a net are wired in groups: a pin with a flag of its own
-and the flag are a group, and the other pins of the net are one group
-with the first of them.
+The pins of a net are wired in groups.
+The pins that the statements of the source join (a part placed from,
+beside or between pins, a wire) are a set; where flags of one name join
+several sets on a page, each set is wired by itself, to its own flag,
+and no wire runs from one to another, wherever they stand and in
+whatever order the source has them.
+Within a set a pin with a flag of its own and the flag are a group, and
+the other pins of the set are one group with the first of them.
 A group is routed as a tree on the grid, 0.1 in at scale 1: first the
 wires the source names, on their sides; then the two pins that face
 each other on one line farthest apart, so the signal runs straight;

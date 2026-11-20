@@ -212,6 +212,11 @@ and
 put a flag on a pin, which joins it to the global net of the flag: GND,
 CHASSIS, or the name of the supply or of the global.
 Flags of one name join, whatever their kind and on whatever page.
+They join by name alone: no wire is drawn from one to another.
+The pins that statements join (a part placed from, beside or between
+pins, a wire) are wired together and to the flag among them, so rows of
+capacitors hung from several pins, each pin with a supply flag of one
+name, are so many rails, each drawn to its own flag.
 A ground hangs under its pin; a supply, a global or a port stands at
 the end of its line, past the branches; on a pin a wire is said to,
 either stands a unit farther out, past the wire's junction.

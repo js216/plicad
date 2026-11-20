@@ -667,9 +667,14 @@ struct place {
 };
 
 // A pin: the root of its net (union-find), how far along its lead its
-// branches reach, whether its line goes on, and its flag.
+// branches reach, whether its line goes on, and its flag.  The pins a
+// statement joins (a placement, a wire, a flag to its pin) are a set
+// of their own within the net (set, union-find), which flags of one
+// name join to others; at the root of each, the group of its pins
+// without a flag, or -1, and whether a pin with a flag has joined it.
 struct pinrec {
-	size_t part, pin, up;
+	size_t part, pin, up, set;
+	int rest, rflag;
 	int reach, series, used, line;
 	struct sch_shape *flag;
 	const char *global; // The global name the pin is on, if any.
@@ -788,10 +793,28 @@ static size_t root(struct reader *rd, size_t i)
 	return i;
 }
 
-static void join_pins(struct reader *rd, size_t a, size_t b)
+// The set of pin i: the root of the pins the statements join it to.
+static size_t set_of(struct reader *rd, size_t i)
+{
+	while (rd->pins[i].set != i) {
+		rd->pins[i].set = rd->pins[rd->pins[i].set].set;
+		i = rd->pins[i].set;
+	}
+	return i;
+}
+
+// Puts the pins a and b on one net, as flags of one name do.
+static void join_nets(struct reader *rd, size_t a, size_t b)
 {
 	rd->pins[a].used = rd->pins[b].used = 1;
 	rd->pins[root(rd, a)].up = root(rd, b);
+}
+
+// Joins the pins a and b, as a statement does: one net and one set.
+static void join_pins(struct reader *rd, size_t a, size_t b)
+{
+	join_nets(rd, a, b);
+	rd->pins[set_of(rd, a)].set = set_of(rd, b);
 }
 
 // The full name of name in the group open now.
@@ -1009,7 +1032,8 @@ static size_t add_part(struct reader *rd, const struct sch_part *q,
 		memset(&r, 0, sizeof r);
 		r.part = k;
 		r.pin = p;
-		r.up = rd->npins;
+		r.up = r.set = rd->npins;
+		r.rest = -1;
 		r.line = q->line;
 		r.flagpart = -1;
 		rd->pins = grow(rd->pins, rd->npins, sizeof *rd->pins);
@@ -3669,7 +3693,7 @@ static void flag_pin(struct reader *rd, size_t pid, struct flag_of fo)
 		if (i != pid && rd->pins[i].global &&
 		    !strcmp(rd->pins[i].global, name) &&
 		    rd->pins[i].flagpart >= 0) {
-			join_pins(rd, pid, i);
+			join_nets(rd, pid, i);
 			break;
 		}
 	}
@@ -3977,20 +4001,20 @@ static void net_class(struct reader *rd, struct sch_net *t, size_t r,
 
 // Makes the nets: the pins joined, each set that has two pins or a flag.
 // A net takes its global name, or the name of its outermost port, or the
-// name of its first pin.  Each pin with a flag and the flag make a group
-// of their own; the other pins make one group with the first of them,
-// wherever it stands among them.
+// name of its first pin.  Its pins are wired by the sets the statements
+// join them in: where flags of one name join several sets, each is
+// wired by itself, to its own flag.  In a set, each pin with a flag and
+// the flag make a group of their own; the other pins make one group
+// with the first of them, wherever it stands among them.
 // A net being made: the net, its name so far, the depth of the port it
-// is named after, its pins, whether a flag is on it and one of supply or
-// ground, and the group of its pins without a flag, and whether a pin
-// with a flag has joined that.
+// is named after, its pins, and whether a flag is on it and one of
+// supply or ground.
 struct net_draft {
 	struct sch_net t;
 	const char *name;
 	int best;
 	size_t n;
 	int flagged, power;
-	int rest, rflag;
 };
 
 // Adds an end to the net t.
@@ -4028,6 +4052,7 @@ static void add_net_pin(struct reader *rd, struct net_draft *nd, size_t j,
 			int *group)
 {
 	const struct pinrec *pj = &rd->pins[j];
+	struct pinrec *set = &rd->pins[set_of(rd, j)];
 	int g = 0;
 
 	nd->n++;
@@ -4039,16 +4064,16 @@ static void add_net_pin(struct reader *rd, struct net_draft *nd, size_t j,
 	if (rd->s->part[pj->part].dev->shape->flag) {
 		return; // With the pin it flags, below.
 	}
-	if (pj->flag && nd->rflag) {
+	if (pj->flag && set->rflag) {
 		g = (*group)++;
 	} else {
-		// The first pin with a flag joins the other pins, those
-		// before it too.
-		if (nd->rest < 0) {
-			nd->rest = (*group)++;
+		// The first pin with a flag joins the other pins of its
+		// set, those before it too.
+		if (set->rest < 0) {
+			set->rest = (*group)++;
 		}
-		g = nd->rest;
-		nd->rflag = nd->rflag || pj->flag;
+		g = set->rest;
+		set->rflag = set->rflag || pj->flag;
 	}
 	add_end(&nd->t, (struct sch_end){ pj->part, pj->pin, pj->flag, g });
 	if (pj->flagpart >= 0) {
@@ -4084,7 +4109,6 @@ static void make_nets(struct reader *rd)
 		done[r] = 1;
 		memset(&nd, 0, sizeof nd);
 		nd.best = DEPTH_NONE;
-		nd.rest = -1;
 		nd.t.line = rd->pins[i].line;
 		for (size_t j = 0; j < rd->npins; j++) {
 			if (rd->pins[j].used && root(rd, j) == r) {
