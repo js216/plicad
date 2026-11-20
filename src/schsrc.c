@@ -1675,11 +1675,12 @@ static void grow_box(double b[4], const double c[4])
 	b[3] = fmax(b[3], c[3]);
 }
 
-// The lead of a part placed: the point it comes from, and whether the
-// part hangs as a branch from it.
+// The lead of a part placed: the point it comes from, whether the part
+// hangs as a branch from it, and the way the lead runs out to the point.
 struct lead {
 	int x, y;
 	int branch;
+	int way;
 };
 
 // The room a part keeps from the loops: that of a body, and for a
@@ -1764,13 +1765,30 @@ static int closes_loop(const struct reader *rd, const struct sch_hint *h)
 	return n == group_len(b) && !strncmp(a, b, n);
 }
 
+// Whether the lead ld, run on its way, meets the body of part o: then no
+// longer lead takes what hangs from it past o.
+static int faces_part(const struct sch_part *o, struct lead ld)
+{
+	double b[4];
+
+	sch_box(o, b);
+	if (ld.way % 2) {
+		return ld.x >= b[0] && ld.x <= b[2] &&
+		       (ld.way == SCH_U ? b[3] >= ld.y : b[1] <= ld.y);
+	}
+	return ld.y >= b[1] && ld.y <= b[3] &&
+	       (ld.way == SCH_R ? b[2] >= ld.x : b[0] <= ld.x);
+}
+
 // Whether part k, standing with its lead ld, keeps out of the loops by
 // the room of a body (a branch, by more): each wire said in the source
 // between two parts of one group closes a loop through the parts it
 // joins, and the box round its two pins, one unit out from each, and
 // round the parts of its net and their labels, is kept for that net.  A
 // part joined to the net of the wire may stand in it; a wire of another
-// net may cross it.
+// net may cross it.  So may a part whose lead points at one of the two
+// parts the wire joins: it stands between the two, where a longer lead
+// would only run into that part, never out of the loop.
 static int out_of_loops(struct reader *rd, size_t k, struct lead ld)
 {
 	const struct sch_part *q = &rd->s->part[k];
@@ -1788,7 +1806,9 @@ static int out_of_loops(struct reader *rd, size_t k, struct lead ld)
 		double b[4];
 
 		if (!rd->placed[h->part[0]] || !rd->placed[h->part[1]] ||
-		    !closes_loop(rd, h) || part_on_net(rd, k, net)) {
+		    !closes_loop(rd, h) || part_on_net(rd, k, net) ||
+		    faces_part(&rd->s->part[h->part[0]], ld) ||
+		    faces_part(&rd->s->part[h->part[1]], ld)) {
 			continue;
 		}
 		loop_box(rd, h, net, b);
@@ -1965,7 +1985,7 @@ static int place_from(struct reader *rd, size_t k)
 		int tx = 0;
 		int ty = 0;
 		struct lead ld = { px + (way_dx[pd] * off),
-				   py + (way_dy[pd] * off), dir != pd };
+				   py + (way_dy[pd] * off), dir != pd, pd };
 
 		if (off > a->reach + FAR) {
 			fault(rd->faults, "%s: no room for %s", rd->where,
