@@ -136,6 +136,14 @@ struct pcb_copy {
 	int *dup_line;
 };
 
+// A box of the board closed to tracks on the top by a statement, its
+// line and words: to the tracks of the net.
+struct pcb_closed {
+	double box[4];
+	int net, line;
+	char *by;
+};
+
 struct pcb {
 	const char *file;
 	double board[4]; // The outline, a rectangle.
@@ -173,6 +181,9 @@ struct pcb {
 	// placed and routed like its source's.
 	struct pcb_copy *copy;
 	size_t ncopy;
+	// The boxes closed to tracks, once pcb_closed has made them.
+	struct pcb_closed *closed;
+	size_t nclosed;
 	// For each net, the words its copper was made from, and its pads as
 	// they stood then, a line each (pcb_net_pads).
 	char **netby, ***netpad;
@@ -279,6 +290,24 @@ void pcb_court(const struct pcb_part *q, double c[4]);
 // point of the piece nearest the edge goes to at, unless NULL.
 double pcb_edge_dist(const struct pcb *b, int box, const double s[4], double r,
 		     double at[2]);
+// Makes the boxes the pass statements close to tracks, of the parts as
+// they stand: of pass NET WAY of THING, the strip from the box of THING
+// (cutout [N]; a part's courtyard; a group's, the box of its parts'
+// courtyards) straight out, the way opposite WAY, past the board's
+// edge.  A statement that names no net, way or thing is a fault, told
+// for the board; one of a thing not placed here, or of a cutout for a
+// group alone, closes nothing.
+void pcb_closed(struct pcb *b);
+// Makes of a box the strip a net passing it on the way (0 right, 1 up,
+// 2 left, 3 down) may not take: from its side away from the way
+// straight out, past the edge of any board.
+void pcb_strip(double box[4], int way);
+// The box closed to the tracks of net n that the segment s (x0 y0 x1
+// y1) of one, r from its middle to its edge, comes into, or NULL; the
+// point of the segment nearest the box goes to at, unless NULL.
+const struct pcb_closed *pcb_in_closed(const struct pcb *b, int n,
+				       const double s[4], double r,
+				       double at[2]);
 // The keep-out of pad k of part q, a hole a screw goes through: its
 // center and radius on the board; returns 0 if it has none.
 int pcb_keepout(const struct pcb *b, const struct pcb_part *q, size_t k,

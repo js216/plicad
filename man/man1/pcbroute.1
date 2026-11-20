@@ -121,6 +121,21 @@ is, and searched the same way; the corners of the way found, and the
 cells that keep two joints no more than 7.4 mm apart, are the joints.
 So the track goes round a cutout, the edge or a field of parts between
 its ends, and makes no jog to meet a joint.
+With no way in that window, it is laid as far up, down, left and right
+of the middle of the ends as keeps both 24 cells inside it, then made
+of 2 and of 4 times the room, its cells coarser, and the first with a
+way gives the joints: a way round the far side of a cutout is found
+too.
+The strip a
+.B pass
+statement closes to a net
+.RI ( pcb (5):
+pass NET WAY of THING, from the box of THING out to the edge, away from
+WAY) is taken by no track of the net, as if it were copper of another
+net with no clearance to keep; a connection of the lock with a track in
+it is made anew.
+A net with no way is a fault, and each pass statement of the net is
+named after it.
 The copper is the sections', on the grid; where a gap the coarse cells
 saw is none, a section fails.
 Then, or with no way found, the joints are points of the straight line
@@ -173,6 +188,13 @@ from 1 mm further in, up to 4 times, while it finds no way.
 With no such stretch at least 1 mm long and half the way between the
 two points, or no way to a pad, on either side, it is a fault, told
 once, the net is routed as any other, and the exit status is 1.
+Before the fault, while the lock keeps not all of the first net's
+copper, that net is routed again, 4 times at most, with the place the
+second failed at closed to it: the box of the run's points with no
+room, next to its longest stretch, grown by the pair's offset; or, of a
+pad its piece found no way to, the strip from the pad out on the side
+the first net passed it.
+If the first net finds no way so, it is routed as it was.
 Its copper is kept only while all the first net's is.
 With
 .B \-v

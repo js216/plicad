@@ -50,6 +50,8 @@ fork NET PIN to PIN PIN              the pin fed to the middle of the
                                      copper between the two
 pair NET NET [GAP]                   the second net laid beside the
                                      first, their copper GAP apart
+pass NET WAY of THING                its tracks pass the cutout, part or
+                                     group on that side, not the other
 via PIN WAY                          the way its plane via goes
 unplaced GROUP			   its parts not on the board yet
 block GROUP                          the group laid out alone
@@ -182,8 +184,14 @@ outputs.pcb:167: pair: ref10m.fctl.sel.s2 beside ref10m.ocxo.ref:
     on its other side: no room at 60.387 -89.030, in the way: the edge
 .fi
 .PP
-Make room where it says, or pair the nets the other way round: the
-first named is the one routed freely.
+Before it is a fault, the first net makes room: while the lock keeps
+not all of its copper, it is routed again, 4 times at most, clear of
+where the second failed: of a place with no room for the run, by the
+pair's offset; of a pad no piece found a way to, on the pad's other
+side.
+Make room where the fault says, say with a pass statement on which side
+the first net passes what is in the way, or pair the nets the other way
+round: the first named is the one routed freely.
 A pair statement makes the second net's copper, not the first's: the
 lock keeps the second net's copper only while it keeps all of the
 first's, and makes it anew with it.
@@ -191,6 +199,41 @@ The other pads of the second net are joined as before; both nets must
 be routed in the same layout round (of the board, or of one block).
 .RI ( pcbcheck (1)
 notes a pair that runs apart.)
+.PP
+A pass statement says on which side of a thing the tracks of a net
+pass: pass NET WAY of THING, WAY up, down, left or right, THING a
+cutout (cutout N, the Nth of the source, the first if N is not said), a
+part (its courtyard) or a group (the box of its parts' courtyards).
+No track of the net then passes THING on the opposite side: the strip
+from THING's box straight out to the board's edge, away from WAY, as
+wide as the box, is closed to the net's tracks, their edges too.
+So a net that would take the short way under a cutout goes over its top:
+.PP
+.nf
+pass ref10m.ocxo.ref up of cutout
+.fi
+.PP
+The statement names no coordinates and promises no path: the net takes
+any way the strip leaves it, round either end of the box on the side
+named.
+Several statements of one net add up, each closing its strip.
+The box itself is not closed, so a net may pass a part it has a pad on.
+A connection kept in the lock with a track in a strip is made anew, and
+.IR pcbcheck (1)
+faults such a track.
+If the net finds no way, the fault of the net is followed by one naming
+each pass statement of the net:
+.PP
+.nf
+outputs.pcb: net ref10m.ocxo.ref: no way from ref10m.fctl.trim.tr.1
+    (TP102) to ref10m.ocxo.j.8 (J101), stuck at 63.839 -108.892
+outputs.pcb:167: pass ref10m.ocxo.ref up of cutout: the net finds no
+    way with it
+.fi
+.PP
+A statement naming no net, way or thing is a fault.
+In the layout of a block alone, a statement of a cutout, or of a thing
+not of the block, closes nothing; it holds on the board.
 .PP
 A ref statement puts a part's designator on a SIDE of its courtyard
 (above, below, left or right, at the gap the placer leaves), at the
@@ -298,7 +341,7 @@ Nothing of the copy is placed or routed: its sections are copied anew
 from SOURCE's in each run, after SOURCE is laid out.
 The statements of SOURCE about its parts and nets (its blocks, the
 place statements against its own parts, and its ref (of a part, of a
-group in it or of itself), width, path, fork, pair
+group in it or of itself), width, path, fork, pair, pass
 and via statements naming none outside it) hold for the copy, renamed;
 so the copy's parts need no statements of their own, and a statement
 of the copy placing what one of SOURCE's places is a fault, naming the

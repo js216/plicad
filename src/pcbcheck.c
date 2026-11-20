@@ -1515,6 +1515,32 @@ static void link_width(struct check *ck, const struct pcb_track *t, char *done)
 	fault(ck, msg, t->xy[0], t->xy[1]);
 }
 
+// Faults each track on the top that runs in a box a statement closes to
+// its net (pcb_closed: the strip of a pass statement), once, at its
+// point nearest the box, naming the statement and its line.
+static void check_closed(struct check *ck)
+{
+	pcb_closed(&ck->b);
+	for (size_t i = 0; ck->b.nclosed && i < ck->b.ntrack; i++) {
+		const struct pcb_track *t = &ck->b.track_[i];
+		const struct pcb_closed *c = NULL;
+		double at[2];
+		char msg[MSG_LEN];
+
+		for (size_t j = 1; !c && !t->layer && j < t->n; j++) {
+			c = pcb_in_closed(&ck->b, t->net, &t->xy[(2 * j) - 2],
+					  t->w / 2, at);
+		}
+		if (c) {
+			(void)snprintf(msg, sizeof msg,
+				       "a track of %s runs where line %d (%s) "
+				       "lets none",
+				       ck->b.net[t->net].name, c->line, c->by);
+			fault(ck, msg, at[0], at[1]);
+		}
+	}
+}
+
 // The width of each connection as stated: between the two pins of each
 // width PIN PIN W, the copper from one to the other (the fewest pieces
 // that join them) no narrower than W; and each connection of the lock,
@@ -2380,6 +2406,7 @@ int main(int argc, char **argv)
 	check_thermal(&ctx);
 	check_ends(&ctx);
 	check_widths(&ctx);
+	check_closed(&ctx);
 	check_silk(&ctx);
 	check_parts(&ctx);
 	check_lock(&ctx);

@@ -32,7 +32,9 @@ enum {
 	TEE_WORDS = 8,
 	TRACK_WORDS = 8, // the least of a track record;
 	VIA_WORDS = 6, // of a via record.
-	PLACE_OF_WORDS = 5, // The words of place PART WAY of PART.
+	PLACE_OF_WORDS = 5, // The words of place PART WAY of PART,
+	PASS_WORDS = 5, // and of pass NET WAY of THING, a cutout's N more.
+	DECIMAL = 10, // The base of a count.
 	WHY_LEN = 2048, // Room for a fault of a copy.
 	PAD_REC_WORDS = 7, // The words of a pad record of a footprint,
 	HOLE_REC_WORDS = 6, // of a hole record,
@@ -51,6 +53,7 @@ enum {
 #define REF_MAX 0.8 // and the most.
 #define MASK_GROW 0.05 // The mask's growth round a pad.
 #define FAR 1e300 // Beyond any box, for a box of nothing yet.
+#define OUT 1e4 // Past the edge of any board, in mm.
 #define PARALLEL 0.05 // The sine of the angle of two segments run parallel.
 #define GROUND "GND" // A net whose name holds this is a ground.
 #define POWER "power" // The class of a supply net.
@@ -2142,7 +2145,7 @@ static int copy_alike(struct pcb *b, struct pcb_copy *cp, int tell)
 // Whether statement st of the source is the copy's too, renamed: a
 // block statement of a group in the source; a place statement of a
 // part or group of the source against one of it; a ref, width, path,
-// fork or via statement naming a part, pin or net of the source (a net
+// fork, pair, pass or via statement naming a part, pin or net of the source (a net
 // the copy has another of) and no part or pin outside it.
 static int copied(const struct pcb *b, const struct pcb_copy *cp,
 		  const struct pcb_stmt *st)
@@ -2166,7 +2169,8 @@ static int copied(const struct pcb *b, const struct pcb_copy *cp,
 	}
 	if (strcmp(k, "ref") != 0 && strcmp(k, "width") != 0 &&
 	    strcmp(k, "path") != 0 && strcmp(k, "fork") != 0 &&
-	    strcmp(k, "pair") != 0 && strcmp(k, "via") != 0) {
+	    strcmp(k, "pair") != 0 && strcmp(k, "pass") != 0 &&
+	    strcmp(k, "via") != 0) {
 		return 0;
 	}
 	for (int i = 1; i < st->n; i++) {
@@ -2265,6 +2269,104 @@ static void read_copies(struct pcb *b)
 			b->stmt[b->nstmt++] = st;
 		}
 	}
+}
+
+void pcb_strip(double box[4], int way)
+{
+	box[(way + 2) % 4] = box[way];
+	box[way] = way < 2 ? -OUT : OUT;
+}
+
+// The statement pass NET WAY of THING: closes to the net the strip from
+// the box of THING out, the way opposite WAY.  Returns 0 if it names no
+// net, way or thing.
+static int st_pass(struct pcb *b, const struct pcb_stmt *st)
+{
+	static const char *const ways[] = { "right", "up", "left", "down" };
+	struct pcb_closed c = { { FAR, FAR, -FAR, -FAR }, -1, st->line, NULL };
+	int way = 0;
+	int any = 0;
+
+	if (st->n < PASS_WORDS || st->n > PASS_WORDS + 1 ||
+	    strcmp(st->w[3], "of") != 0) {
+		return 0;
+	}
+	c.net = (int)net_named(b, st->w[1]);
+	while (way < 4 && strcmp(st->w[2], ways[way]) != 0) {
+		way++;
+	}
+	if (!strcmp(st->w[4], "cutout")) {
+		long k = st->n > PASS_WORDS ?
+				 strtol(st->w[PASS_WORDS], NULL, DECIMAL) :
+				 1;
+
+		any = k >= 1 && (size_t)k <= b->ncut;
+		if (any && !b->group) {
+			memcpy(c.box, b->cut[k - 1], sizeof c.box);
+		}
+	}
+	for (size_t q = 0; st->n == PASS_WORDS && q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+		double t[4];
+
+		if (strcmp(p->name, st->w[4]) != 0 &&
+		    !of_group(p->name, st->w[4])) {
+			continue;
+		}
+		any = 1;
+		if (p->placed && p->fp) {
+			pcb_court(p, t);
+			c.box[0] = fmin(c.box[0], t[0]);
+			c.box[1] = fmin(c.box[1], t[1]);
+			c.box[2] = fmax(c.box[2], t[2]);
+			c.box[3] = fmax(c.box[3], t[3]);
+		}
+	}
+	if (c.net < 0 || way == 4 || !any) {
+		return 0;
+	}
+	if (c.box[2] < c.box[0]) {
+		return 1;
+	}
+	pcb_strip(c.box, way);
+	c.by = pcb_words(st->w, st->n);
+	b->closed = pcb_grow(b->closed, b->nclosed, sizeof *b->closed);
+	b->closed[b->nclosed++] = c;
+	return 1;
+}
+
+void pcb_closed(struct pcb *b)
+{
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+
+		if (!strcmp(st->w[0], "pass") && !st_pass(b, st) && !b->group) {
+			pcb_error(b, st->line,
+				  "pass NET WAY of THING: a net, up, down, "
+				  "left or right, and cutout [N], a part or "
+				  "a group");
+		}
+	}
+}
+
+const struct pcb_closed *pcb_in_closed(const struct pcb *b, int n,
+				       const double s[4], double r,
+				       double at[2])
+{
+	double here[2];
+
+	for (size_t i = 0; i < b->nclosed; i++) {
+		const struct pcb_closed *c = &b->closed[i];
+		const double *x = c->box;
+		const double box[2 * BOX_PTS] = { x[0], x[1], x[2], x[1],
+						  x[2], x[3], x[0], x[3] };
+
+		if (c->net == n &&
+		    shapes_dist(s, 2, box, BOX_PTS, at ? at : here) < r - EPS) {
+			return c;
+		}
+	}
+	return NULL;
 }
 
 void pcb_tell_copies(struct pcb *b)
@@ -2855,6 +2957,10 @@ void pcb_free(struct pcb *b)
 		free(b->copy[i].dup_line);
 	}
 	free(b->copy);
+	for (size_t i = 0; i < b->nclosed; i++) {
+		free(b->closed[i].by);
+	}
+	free(b->closed);
 	for (size_t i = 0; i < b->nsec; i++) {
 		free(b->sec_name[i]);
 		free(b->sec_text[i]);
