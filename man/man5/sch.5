@@ -219,7 +219,15 @@ moves.
 places the part in one row along the bottom of the sheet, in the order
 of the source from left to right, level with the title block and left
 of it, clear of the drawing: mounting holes, fiducials, test points.
-Such a part is joined by its flags alone.
+A part placed from, beside or between pins of a part of the row is of
+the row too, placed right after that part as it would be in a block,
+and the next part of the row stands clear of it: frame g down from
+h.1 hangs a ground drawing on a mounting hole h.
+The row is joined to the drawing by its flags alone: a statement that
+joins a pin of a part of the row to a pin of a part out of it is a
+fault that names both, and the part of the row is left out.
+A row taller than the foot of the sheet is a fault of
+.IR schdraw (1).
 A symbol may have no pins (a fiducial), be marked as of the bill of
 materials alone and not on the board (a label, the bare board), or be
 only a drawing, with no designator and not in the netlist
@@ -354,7 +362,8 @@ where its first part's statement put it.
 So a change to a statement changes the layout of its own block, and
 may move that block and the blocks placed after it, each whole;
 nothing else changes in the placement.
-Last the row at the bottom is placed, and
+Last the row at the bottom is placed, each part with what hangs
+from it, and
 .IR schdraw (1)
 spreads the blocks that stand side by side over the sheet.
 .SS Wires and flags

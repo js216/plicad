@@ -3053,7 +3053,7 @@ static long best_ready(struct reader *rd, int between)
 	long best = -1;
 
 	for (size_t k = 0; k < rd->s->npart; k++) {
-		if (rd->placed[k] || rd->dead[k] ||
+		if (rd->placed[k] || rd->dead[k] || rd->laid[k] ||
 		    (rd->block >= 0 && unit_of(rd, k) != (size_t)rd->block) ||
 		    rd->s->part[k].dev->shape->flag || !ready(rd, k) ||
 		    rd->places[k].kind == BOTTOM ||
@@ -3418,15 +3418,48 @@ static int only_flags(const struct reader *rd, size_t k)
 	return 1;
 }
 
-// Whether part k, said to be at the bottom, is joined by its flags
-// alone; if not, it is told and left out.
+// Whether part i is of the row at the bottom by its statement: placed
+// there, or from, beside or between pins of a part that is.
+static int row_part(const struct reader *rd, size_t i)
+{
+	for (size_t n = 0; n <= rd->s->npart; n++) {
+		const struct place *pl = &rd->places[i];
+
+		if (pl->kind == BOTTOM) {
+			return 1;
+		}
+		if (pl->kind == FROM || pl->kind == BETWEEN) {
+			i = rd->pins[pl->pid[0]].part;
+		} else if (pl->kind == BESIDE) {
+			i = pl->part;
+		} else {
+			return 0;
+		}
+	}
+	return 0;
+}
+
+// Whether part k of the row at the bottom is joined to the drawing by
+// its flags alone: no statement joins a pin of it to a pin of a part
+// out of the row.  If not, it is told and left out.
 static int flags_alone(struct reader *rd, size_t k)
 {
-	if (!only_flags(rd, k)) {
+	size_t np = rd->s->part[k].dev->shape->npin;
+
+	for (size_t n = 0; n < np * rd->npins; n++) {
+		size_t p = rd->base[k] + (n / rd->npins);
+		size_t j = n % rd->npins;
+		size_t o = rd->pins[j].part;
+
+		if (set_of(rd, j) != set_of(rd, p) ||
+		    rd->s->part[o].dev->shape->flag || row_part(rd, o)) {
+			continue;
+		}
 		at_line(rd, rd->places[k].line);
 		fault(rd->faults,
-		      "%s: a part at the bottom is joined by its flags alone",
-		      rd->where);
+		      "%s: the row at the bottom is joined to the drawing by "
+		      "its flags alone, and %s is wired to %s",
+		      rd->where, rd->s->part[k].name, rd->s->part[o].name);
 		rd->dead[k] = 1;
 		return 0;
 	}
@@ -3450,18 +3483,29 @@ static void tie_flag_parts(struct reader *rd)
 
 // Places the parts said to be at the bottom in one row, in the order of
 // the source, from the left of all there is and BOTTOM_GAP under it; the
-// drawer moves the row to the foot of the sheet.  Such a part is joined
-// by its flags alone.
+// drawer moves the row to the foot of the sheet.  The parts placed from,
+// beside or between the pins of one are placed right after it, as they
+// are in a block, and are of the row with their flags: the next part of
+// the row keeps clear of them.  The row is joined to the drawing by its
+// flags alone.
 static void place_bottom(struct reader *rd)
 {
+	size_t n = rd->s->npart;
+	int *was = sch_alloc((n + 1) * sizeof *was);
 	double c[2];
 
+	memcpy(was, rd->placed, n * sizeof *was);
 	lower_left(rd, c);
-	for (size_t k = 0; k < rd->s->npart; k++) {
+	for (size_t k = 0; k < n; k++) {
+		if (!rd->s->part[k].dev->shape->flag && !rd->dead[k] &&
+		    row_part(rd, k)) {
+			(void)flags_alone(rd, k);
+		}
+	}
+	for (size_t k = 0; k < n; k++) {
 		struct sch_part *q = &rd->s->part[k];
 
-		if (rd->places[k].kind != BOTTOM || rd->dead[k] ||
-		    !flags_alone(rd, k)) {
+		if (rd->places[k].kind != BOTTOM || rd->dead[k]) {
 			continue;
 		}
 		at_line(rd, rd->places[k].line);
@@ -3477,14 +3521,15 @@ static void place_bottom(struct reader *rd)
 		}
 		commit(rd, k);
 		c[0] = q->x;
-		q->bottom = 1;
-		for (size_t p = rd->base[k];
-		     p < rd->base[k] + q->dev->shape->npin; p++) {
-			if (rd->pins[p].flagpart >= 0) {
-				rd->s->part[rd->pins[p].flagpart].bottom = 1;
-			}
-		}
+		place_ready(rd, 0);
+		place_flags(rd);
+		place_ready(rd, 1);
 	}
+	place_flags(rd);
+	for (size_t i = 0; i < n; i++) {
+		rd->s->part[i].bottom = rd->placed[i] && !was[i];
+	}
+	free(was);
 }
 
 // Whether the box a, room out, meets the box of part o or its label
@@ -3878,7 +3923,6 @@ static void place_all(struct reader *rd)
 	tie_flag_parts(rd);
 	place_blocks(rd);
 	place_bottom(rd);
-	place_flags(rd);
 	near_leads(rd);
 	for (size_t k = 0; k < rd->s->npart; k++) {
 		if (!rd->placed[k] && !rd->dead[k] &&
