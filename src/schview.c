@@ -1121,6 +1121,9 @@ static void reload(struct vg *vg)
 	}
 	sv->badge_of = -2; // The notes are new: the badge open is made anew.
 	load(sv);
+	if (sv->now < sv->npages) {
+		vg_box(&sv->vg, sv->pages[sv->now]->box);
+	}
 }
 
 int main(int argc, char **argv)

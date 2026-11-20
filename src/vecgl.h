@@ -176,6 +176,9 @@ struct vg_point vg_point_at(const struct vg *vg, int px, int py);
 void vg_loop(struct vg *vg, const double box[4]);
 // Fits the view to box, which Space fits from then on (a new page).
 void vg_fit(struct vg *vg, const double box[4]);
+// Makes box the one Space fits from then on, the view as it is (a
+// reload).
+void vg_box(struct vg *vg, const double box[4]);
 // Draws the runs of f that want takes, each in the color each sets.
 void vg_draw(struct vg *vg, const struct vg_file *f,
 	     int (*want)(struct vg *vg, const struct vg_run *),

@@ -646,6 +646,11 @@ void vg_fit(struct vg *vg, const double box[4])
 	fit(vg);
 }
 
+void vg_box(struct vg *vg, const double box[4])
+{
+	memcpy(vg->fit_box, box, sizeof vg->fit_box);
+}
+
 // Whether the point (x, y) of the drawing is within a pixel of the
 // middle of the window.
 static int centered(const struct vg *vg, double x, double y)

@@ -1244,9 +1244,23 @@ static int shows(struct vg *vg, const struct vg_file *f)
 }
 
 // F5: every layer read again, shown and ordered as it was.
+// The box of all the layers.
+static void layers_box(const struct pcbv *pv, double box[4])
+{
+	box[0] = box[1] = NONE_YET;
+	box[2] = box[3] = -NONE_YET;
+	for (size_t i = 0; i < pv->nls; i++) {
+		for (int j = 0; j < 4; j++) {
+			box[j] = j < 2 ? fmin(box[j], pv->ls[i].f.box[j]) :
+					 fmax(box[j], pv->ls[i].f.box[j]);
+		}
+	}
+}
+
 static void reload(struct vg *vg)
 {
 	struct pcbv *pv = vg->user;
+	double box[4] = { 0 };
 
 	for (size_t i = 0; i < pv->nls; i++) {
 		vg_free(&pv->vg, &pv->ls[i].f);
@@ -1265,6 +1279,8 @@ static void reload(struct vg *vg)
 		load_layer(pv, i);
 	}
 	pv->sel_layer = -1;
+	layers_box(pv, box);
+	vg_box(&pv->vg, box);
 }
 
 int main(int argc, char **argv)
@@ -1285,7 +1301,7 @@ int main(int argc, char **argv)
 					    .move = move };
 	struct pcbv ctx;
 	int a = 0;
-	double box[4] = { NONE_YET, NONE_YET, -NONE_YET, -NONE_YET };
+	double box[4] = { 0 };
 
 	memset(&ctx, 0, sizeof ctx);
 	vg_setup(&ctx.vg, &ctx);
@@ -1305,11 +1321,8 @@ int main(int argc, char **argv)
 		ctx.ls[i].rank = i;
 		ctx.ls[i].shown = 1;
 		load_layer(&ctx, i);
-		for (int j = 0; j < 4; j++) {
-			box[j] = j < 2 ? fmin(box[j], ctx.ls[i].f.box[j]) :
-					 fmax(box[j], ctx.ls[i].f.box[j]);
-		}
 	}
+	layers_box(&ctx, box);
 	vg_loop(&ctx.vg, box);
 	return 0;
 }
