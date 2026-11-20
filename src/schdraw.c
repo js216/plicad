@@ -1342,8 +1342,8 @@ static int pin_number_at(const struct sch_part *q, size_t p, struct text_at *ta)
 	struct sch_at pin_at = sch_pin_at(q, p);
 	int d = pin_at.dir;
 
-	if (q->dev->pnum[0] == q->dev->shape->pin[0].name &&
-	    !q->dev->shape->numbers) {
+	if (!q->dev->shape->numbers &&
+	    q->dev->pnum[0] == q->dev->shape->pin[0].name) {
 		return 0;
 	}
 	ta->x = pin_at.x * GRID - way_dx[d] * PINNUM_IN * GRID;
@@ -1626,7 +1626,7 @@ static void labels_all(struct draw *dr)
 		struct label *b = &dr->labels[i];
 
 		b->side = -1;
-		if (q->dev->shape->flag) {
+		if (q->dev->shape->flag || q->dev->shape->drawing) {
 			continue;
 		}
 		add_run(b, b->nline++, q->ref, TEXT);
@@ -2054,6 +2054,9 @@ static void pin_ends(struct draw *dr, const struct sch_part *q)
 			       !strcmp(q->dev->shape->flag, "port") ? "port" :
 								      "global");
 			continue;
+		}
+		if (q->dev->shape->drawing) {
+			continue; // No part: no pin of the netlist.
 		}
 		printf("pin %s.%s", q->ref, sch_pnum(q->dev, p));
 
@@ -2540,8 +2543,9 @@ static void write_part(struct draw *dr, const struct sch_part *q,
 		return;
 	}
 	sch_box(q, bx);
-	printf("part %s %s\nname %s %.3f %.3f %.3f %.3f\n", q->name, q->ref,
-	       q->name, dr->ox + ((bx[0] * GRID - 2) * dr->sc),
+	printf("part %s%s%s\nname %s %.3f %.3f %.3f %.3f\n", q->name,
+	       q->ref ? " " : "", q->ref ? q->ref : "", q->name,
+	       dr->ox + ((bx[0] * GRID - 2) * dr->sc),
 	       dr->oy + ((bx[1] * GRID - 2) * dr->sc),
 	       dr->ox + ((bx[2] * GRID + 2) * dr->sc),
 	       dr->oy + ((bx[3] * GRID + 2) * dr->sc));
@@ -2968,7 +2972,7 @@ static void mark_name(const struct draw *dr, const struct mark *m, char *s,
 				       q->name);
 		} else {
 			(void)snprintf(s, n, "the body of %s (%s)", q->name,
-				       q->ref);
+				       q->ref ? q->ref : q->dev->shape->name);
 		}
 		break;
 	case MARK_LABEL:

@@ -25,6 +25,8 @@ flip NAME NAME
 flag ground|chassis|supply|port|global
 numbers
 names
+board no
+drawing
 width W                 the weight of the lines after it (0.5)
 line X Y X Y ...        a line
 loop X Y X Y ...        a closed line
@@ -52,6 +54,25 @@ A flag names a net instead of being a part.
 .B numbers
 draws the number of each pin by its lead, as a part with a pin table
 has them, for a shape whose pin names are its numbers: a connector.
+A shape that is not a flag may have no pin at all: a fiducial, on the
+board and on no net; its part gets a designator and is in the netlist
+as a part with no pins.
+.B board no
+marks a shape of the bill of materials alone, not on the board: a
+label with a serial number, the bare board itself.
+Its part is drawn and gets a designator, and the netlist marks it so
+.RI ( netlist (5)).
+.B drawing
+makes a shape of one pin a drawing and no part: it is placed by a part
+statement as any shape (common g down from c.2) and wired to the pin it
+is placed from, but has no designator and no label and is not in the
+netlist.
+It names no net, as a flag does: the net has its name from a supply or
+a global said elsewhere on it, on the same pin too.
+The library has three, the grounds of IEEE 315, each with its pin on
+top: earth (three bars, each shorter than the one above), frame (the
+rake of a chassis ground) and common (an open triangle that points
+down).
 .B names
 draws the name of each pin, as its pin record has it, inside the box of
 the body where the lead of the pin meets it, in the size of the pin

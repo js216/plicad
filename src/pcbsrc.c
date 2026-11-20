@@ -410,10 +410,12 @@ static void set_word(char **field, char *v)
 	*field = v;
 }
 
-// Reads a part record of the netlist, of the n words w.
+// Reads a part record of the netlist, of the n words w; a part marked
+// board no is left out.
 static void netlist_part(struct pcb *b, char **w, int n)
 {
 	struct pcb_part q;
+	int off = 0;
 
 	memset(&q, 0, sizeof q);
 	q.ref = pcb_strdup(w[1]);
@@ -434,8 +436,22 @@ static void netlist_part(struct pcb *b, char **w, int n)
 		} else if (!strcmp(w[i], "pins")) {
 			set_word(&q.pins, v);
 		} else {
+			// A part of the bill of materials alone is not on
+			// the board.
+			off = off || (!strcmp(w[i], "board") && !strcmp(v, "no"));
 			free(v);
 		}
+	}
+	if (off) {
+		free(q.ref);
+		if (q.name != q.ref) {
+			free(q.name);
+		}
+		free(q.type);
+		free(q.value);
+		free(q.mpn);
+		free(q.pins);
+		return;
 	}
 	b->part = pcb_grow(b->part, b->npart, sizeof *b->part);
 	b->part[b->npart++] = q;

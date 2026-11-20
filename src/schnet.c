@@ -10,7 +10,8 @@
 // its pins by their numbers and its class (power for the net of a
 // supply or ground flag); a global net of several pages is one net.  A
 // net of two classes is a fault, and then no netlist is written.
-// Flags are not parts; each pin on no net is a pin record of its own,
+// Flags are not parts, nor are the symbols that are only drawings; a
+// part of the bill of materials alone is marked board no; each pin on no net is a pin record of its own,
 // after the nets, nc if the source leaves it unconnected on purpose, -
 // if not.  The parts and the pins of a net are sorted by designator and
 // pin, the nets by name, so the output of a source is always the same.
@@ -94,6 +95,13 @@ static int by_name(const void *lhs, const void *rhs)
 	return strcmp(n->t->name, m->t->name);
 }
 
+// Whether q is a part: not a flag, and not a symbol that is only a
+// drawing.
+static int is_part(const struct sch_part *q)
+{
+	return !q->dev->shape->flag && !q->dev->shape->drawing;
+}
+
 // Writes the part record of a part.
 static void write_part(const struct sch_part *q)
 {
@@ -128,12 +136,16 @@ static void write_part(const struct sch_part *q)
 		free(buf);
 	}
 	// The names of the pins of a part with a pin table.
-	if (q->dev->pnum[0] != q->dev->shape->pin[0].name) {
+	if (q->dev->shape->npin &&
+	    q->dev->pnum[0] != q->dev->shape->pin[0].name) {
 		printf(" pins ");
 		for (size_t p = 0; p < q->dev->shape->npin; p++) {
 			printf("%s%s:%s", p ? "," : "",
 			       q->dev->shape->pin[p].name, sch_pnum(q->dev, p));
 		}
+	}
+	if (q->dev->shape->offboard) {
+		printf(" board no");
 	}
 	printf(" name %s\n", q->name);
 }
@@ -187,7 +199,7 @@ static void write_net(const struct net_at *n, size_t m)
 		for (size_t j = 0; j < n[i].t->nend; j++) {
 			const struct sch_end *e = &n[i].t->end[j];
 
-			if (!n[i].s->part[e->part].dev->shape->flag) {
+			if (is_part(&n[i].s->part[e->part])) {
 				pin[k++] =
 					(struct at){ n[i].s, e->part, e->pin };
 			}
@@ -339,7 +351,7 @@ int main(int argc, char **argv)
 	npart = nnet = 0;
 	for (size_t k = 0; k < npage; k++) {
 		for (size_t j = 0; j < page[k].npart; j++) {
-			if (!page[k].part[j].dev->shape->flag) {
+			if (is_part(&page[k].part[j])) {
 				part[npart++] = (struct at){ &page[k], j, 0 };
 			}
 		}

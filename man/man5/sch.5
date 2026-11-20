@@ -195,6 +195,16 @@ places the part in one row along the bottom of the sheet, in the order
 of the source from left to right, level with the title block and left
 of it, clear of the drawing: mounting holes, fiducials, test points.
 Such a part is joined by its flags alone.
+A symbol may have no pins (a fiducial), be marked as of the bill of
+materials alone and not on the board (a label, the bare board), or be
+only a drawing, with no designator and not in the netlist
+.RI ( schsym (5));
+each is placed by a part statement as any other.
+The grounds drawn by the standards are such drawings, earth, frame and
+common: common g down from c.2 hangs the open triangle on the pin c.2,
+of whatever net, and names no net; the net has its name from a supply
+or a global on it, as global SIG_GND at c.2, and nets so named on
+several pins or pages join by that name.
 .B between
 places a part of two pins along the line of the two pins, out the way
 said past everything that stands across that span; its pin 1 joins the

@@ -57,6 +57,10 @@ struct sch_shape {
 	int flip[2];
 	int numbers; // Whether its pins' numbers are drawn without a table.
 	int names; // Whether its pins' names are drawn in its box.
+	int offboard; // Whether it is of the bill of materials alone.
+	// Whether it is only a drawing, hung by its one pin: no part, so
+	// no designator, no label, and not in the netlist.
+	int drawing;
 };
 
 // A device: a shape with a table of pin numbers, or a generic shape whose

@@ -377,6 +377,11 @@ static void sym_record(struct sym_read *sr, char **w, int n)
 		s->numbers = 1;
 	} else if (strcmp(w[0], "names") == 0 && n == 1) {
 		s->names = 1;
+	} else if (strcmp(w[0], "board") == 0 && n == 2 &&
+		   strcmp(w[1], "no") == 0) {
+		s->offboard = 1;
+	} else if (strcmp(w[0], "drawing") == 0 && n == 1) {
+		s->drawing = 1;
 	} else if (strcmp(w[0], "width") == 0 && n == 2) {
 		sr->width = strtod(w[1], NULL);
 	} else {
@@ -445,8 +450,8 @@ static struct sch_shape *shape(struct reader *rd, char **lib, size_t nlib,
 		}
 	}
 	(void)fclose(f);
-	if (!sr.s->npin) {
-		sch_die("%s: the symbol has no pins", path);
+	if (sr.s->flag ? sr.s->npin != 1 : sr.s->drawing && sr.s->npin != 1) {
+		sch_die("%s: a flag or a drawing has one pin", path);
 	}
 	free(path);
 	free(file);
@@ -1129,6 +1134,9 @@ static int label_box_at(const struct sch *s, const struct sch_part *q, int want,
 	if (q->dev->shape->flag) {
 		return flag_label_box(s, q, b);
 	}
+	if (q->dev->shape->drawing) {
+		return 0;
+	}
 	d = sch_label_size(q);
 	w = d.w / g;
 	h = d.h / g;
@@ -1208,7 +1216,7 @@ static int label_side(struct reader *rd, const struct sch_part *q, long skip)
 {
 	int own = 0;
 
-	if (q->side >= 0 || q->dev->shape->flag) {
+	if (q->side >= 0 || q->dev->shape->flag || q->dev->shape->drawing) {
 		return q->side;
 	}
 	own = sch_own_side(q);
@@ -4264,14 +4272,14 @@ static void designate(struct reader *rd, struct sch *s)
 		int k = 1;
 		size_t n = 0;
 
-		if (q->dev->shape->flag) {
-			continue;
+		if (q->dev->shape->flag || q->dev->shape->drawing) {
+			continue; // No part: no designator.
 		}
 		for (size_t j = 0; j < i; j++) {
-			const struct sch_part *o = &s->part[j];
+			const struct sch_shape *o = s->part[j].dev->shape;
 
-			k += !o->dev->shape->flag &&
-			     !strcmp(o->dev->prefix, q->dev->prefix);
+			k += !o->flag && !o->drawing &&
+			     !strcmp(s->part[j].dev->prefix, q->dev->prefix);
 		}
 		if (k > refs - 1) {
 			fault(rd->faults, "%s: more than %d parts of prefix %s",
@@ -4381,7 +4389,7 @@ static void count_part(struct reader *rd, char **w, int n)
 		return;
 	}
 	sh = shape(rd, rd->s->lib, rd->s->nlib, w[0], rd->where);
-	if (sh->flag) {
+	if (sh->flag || sh->drawing) {
 		return;
 	}
 	value = value_word(w, n);

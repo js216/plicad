@@ -29,9 +29,17 @@ pairs of a key and a word:
 .B swap
 (the pins that may trade places, by number, as 1,2),
 .B pins
-(the names of the pins of a part with a pin table, as in+:3,out:6) and
+(the names of the pins of a part with a pin table, as in+:3,out:6),
+.B board
+(of the one value no: a part of the bill of materials alone, as a label
+or the bare board, which is not on the board) and
 .B name
 (the name of the part in its source).
+The programs of the board
+.RI ( pcbplace (1)
+and the rest, which read the netlist alike) leave out a part marked
+board no; a list of materials has it.
+A part may have no pins: a fiducial.
 A net record names the net and lists its pins by designator and pin
 number.
 A global net is a rail or a port, the same net wherever its name is

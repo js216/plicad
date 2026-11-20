@@ -1,0 +1,10 @@
+# frame.sym -- a chassis or frame ground as a drawing, IEEE 315: a rake,
+# a bar with three strokes slanting down from it.  It names no net: the
+# net of the pin it hangs on has its name from a flag.
+drawing
+pin 1 0 0 u
+box -1.05 -1.05 0.75 -0.3
+line -4.94 0 4.94 0
+line -4.94 0 -7.44 -3
+line 0 0 -2.5 -3
+line 4.94 0 2.44 -3
