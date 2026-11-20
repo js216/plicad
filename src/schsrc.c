@@ -2982,25 +2982,49 @@ static void lower_left(struct reader *rd, double c[2])
 	}
 }
 
-// Whether part k, said to be at the bottom, is joined by its flags
-// alone; if not, it is told and left out.
-static int flags_alone(struct reader *rd, size_t k)
+// Whether part k is joined by its flags alone: each pin of it in use
+// has a flag.
+static int only_flags(const struct reader *rd, size_t k)
 {
 	const struct sch_part *q = &rd->s->part[k];
 
 	for (size_t p = rd->base[k]; p < rd->base[k] + q->dev->shape->npin;
 	     p++) {
 		if (rd->pins[p].used && rd->pins[p].flagpart < 0) {
-			at_line(rd, rd->places[k].line);
-			fault(rd->faults,
-			      "%s: a part at the bottom is joined by its "
-			      "flags alone",
-			      rd->where);
-			rd->dead[k] = 1;
 			return 0;
 		}
 	}
 	return 1;
+}
+
+// Whether part k, said to be at the bottom, is joined by its flags
+// alone; if not, it is told and left out.
+static int flags_alone(struct reader *rd, size_t k)
+{
+	if (!only_flags(rd, k)) {
+		at_line(rd, rd->places[k].line);
+		fault(rd->faults,
+		      "%s: a part at the bottom is joined by its flags alone",
+		      rd->where);
+		rd->dead[k] = 1;
+		return 0;
+	}
+	return 1;
+}
+
+// Ties each part joined by its flags alone and placed of a part to that
+// part, for the drawing: no wire holds it to the part's block, and the
+// spread of the blocks would leave it behind.
+static void tie_flag_parts(struct reader *rd)
+{
+	for (size_t k = 0; k < rd->s->npart; k++) {
+		const struct place *pl = &rd->places[k];
+
+		if (rd->placed[k] && pl->kind == OF && !pl->group &&
+		    !rd->s->part[k].dev->shape->flag && only_flags(rd, k)) {
+			rd->s->part[k].tie = (long)pl->part;
+		}
+	}
 }
 
 // Places the parts said to be at the bottom in one row, in the order of
@@ -3059,12 +3083,27 @@ static size_t group_len(const char *name)
 	return dot ? (size_t)(dot - name) : 0;
 }
 
+// Whether the group of the part named outer is round that of the part
+// named name: its path starts the other's.
+static int group_round(const char *outer, const char *name)
+{
+	size_t n = group_len(outer);
+
+	return n < group_len(name) && !strncmp(outer, name, n) &&
+	       name[n] == '.';
+}
+
 // Joins part k to the unit of the part it is placed against, if it is
-// placed from a pin, beside a part or between two pins; of and bottom
-// join nothing.
+// placed from a pin, beside a part or between two pins, or of a part of
+// a group round its own; any other of, and bottom, join nothing.
 static void join_placed(struct reader *rd, size_t k)
 {
 	const struct place *pl = &rd->places[k];
+
+	if (pl->kind == OF && !pl->group &&
+	    group_round(rd->s->part[pl->part].name, rd->s->part[k].name)) {
+		join_units(rd, k, pl->part);
+	}
 
 	if (pl->kind == FROM || pl->kind == BETWEEN) {
 		join_units(rd, k, rd->pins[pl->pid[0]].part);
@@ -3347,6 +3386,7 @@ static void place_all(struct reader *rd)
 	place_ready(rd, 1);
 	place_flags(rd);
 	center_besides(rd);
+	tie_flag_parts(rd);
 	units_apart(rd);
 	place_bottom(rd);
 	place_flags(rd);
