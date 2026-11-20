@@ -126,6 +126,12 @@ of the middle of the ends as keeps both 24 cells inside it, then made
 of 2 and of 4 times the room, its cells coarser, and the first with a
 way gives the joints: a way round the far side of a cutout is found
 too.
+A gap is seen only where the center of a cell falls in it: one wide
+enough for the track, but with less room to spare than a cell (0.45 mm
+for ends 70 mm apart), is found by chance, as the cells, laid through
+the first end, happen to lie.
+Past a gap missed the track takes another way round, however long, or
+the net finds none.
 The strip a
 .B pass
 statement closes to a net
@@ -135,7 +141,11 @@ WAY) is taken by no track of the net, as if it were copper of another
 net with no clearance to keep; a connection of the lock with a track in
 it is made anew.
 A net with no way is a fault, and each pass statement of the net is
-named after it.
+named after it; the net named is the one whose connection got stuck,
+the first net of a pair too when it is routed for its second.
+Of a connection routed in sections the fault tells the cells its way
+was looked for in: the gap it should take wants that much room to
+spare, or the net another way left open.
 The copper is the sections', on the grid; where a gap the coarse cells
 saw is none, a section fails.
 Then, or with no way found, the joints are points of the straight line
@@ -236,5 +246,7 @@ pcb(5), pcbplace(1), pcbcheck(1), pcbgerber(1)
 .SH DIAGNOSTICS
 FILE: net NAME: and what failed: no way from PAD to PAD, stuck at X Y
 (the point of the search nearest the target, in the last section tried,
-or the joint on the straight line that found no clear place), or no room for the via of PAD, with what is in the way;
-exit status 1.
+or the joint on the straight line that found no clear place), of a
+connection routed in sections also: its way was looked for in cells of
+C mm, and a gap with less room to spare is found only by chance; or no
+room for the via of PAD, with what is in the way; exit status 1.

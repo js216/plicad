@@ -230,7 +230,9 @@ struct router {
 	unsigned char stamp[NS];
 	unsigned char search; // Set anew when search wraps.
 	int tb[4]; // The box of the target's cells, for the estimate.
-	char stuck[STUCK_LEN]; // Where the last connection found no way.
+	char stuck[STUCK_LEN]; // Where the last connection found no way,
+	int stuck_net; // its net, and the cells its way round was looked
+	double stuck_cell; // for in, in mm (0: it fit one window).
 	int *kept; // Of each connection: read from the lock and kept.
 	size_t nkept;
 	// The way the search must leave its start by, plus 1, turning no
@@ -1642,12 +1644,22 @@ static void joints(const struct router *rt, struct sections *sn, struct path p)
 	sn->k = (int)nj + 1;
 }
 
+// The cells of the way round of ends far apart along x or y, in a
+// window of room times that: as coarse as makes it fit, in mm.
+static double coarse_cell(double far, double room)
+{
+	return ceil(far * room / ((WIN - 1) * CELL)) * CELL;
+}
+
 // The way of the connection cn of sn, too long for one window, round
 // whatever lies between its ends: one window laid over both, with room
 // round them, its cells as coarse as makes it fit, searched from pa to
 // pb as any window is.  A cell need only be clear itself, as a cell of
 // the grid is: the sections find the way from one to the next, and
 // fail where a wall thinner than the cells let the search through.
+// A gap is seen only where the center of a cell falls in it: one with
+// less room to spare than a cell is found by chance, and the way goes
+// round it or is none (the fault says so, route_all).
 // With no way in that window (a cutout to go round the far way, as a
 // pass statement asks) it is looked for in the window laid as far up,
 // down, left and right of there as keeps both ends MARGIN cells in it,
@@ -1671,7 +1683,7 @@ static int way_round(struct router *rt, const struct conn *cn,
 		double slack = NAN;
 		struct pcb_pt mid;
 
-		rt->cell = ceil(far * room / ((WIN - 1) * CELL)) * CELL;
+		rt->cell = coarse_cell(far, room);
 		slack = (((WIN / 2) - MARGIN) * rt->cell) - (far / 2);
 		mid.x = ((sn->pa[0] + sn->pb[0]) / 2) + (lay[k][0] * slack);
 		mid.y = ((sn->pa[1] + sn->pb[1]) / 2) + (lay[k][1] * slack);
@@ -1732,14 +1744,16 @@ static int straight_way(struct router *rt, const struct conn *cn,
 // one window along the way round (way_round), whose joints lie on a
 // way that is there; if that finds none (it wants more room than the
 // sections), or of a short one, along the straight line between its
-// ends (straight_way).  Returns 0 if there is no way.
+// ends (straight_way).  Returns 0 if there is no way, and notes whose
+// it was and how coarse the cells of its way round.
 static int run_sections(struct router *rt, const struct conn *cn,
 			struct sections *sn)
 {
+	double far = apart(sn->pa, sn->pb);
+
 	for (int line = 0; line < 2; line++) {
 		int ok = line ? straight_way(rt, cn, sn) :
-				apart(sn->pa, sn->pb) > SPAN * CELL &&
-					way_round(rt, cn, sn);
+				far > SPAN * CELL && way_round(rt, cn, sn);
 
 		sn->all.n = 0;
 		for (int i = 0; ok && i < sn->k; i++) {
@@ -1751,6 +1765,8 @@ static int run_sections(struct router *rt, const struct conn *cn,
 			return 1;
 		}
 	}
+	rt->stuck_net = cn->net;
+	rt->stuck_cell = far > SPAN * CELL ? coarse_cell(far, ROOM) : 0;
 	return 0;
 }
 
@@ -4152,12 +4168,25 @@ static void route_all(struct router *rt, int *order)
 			break;
 		}
 		if (tries == TRIES - 1) {
-			pcb_error(&rt->b, 0, "net %s: no way from %s",
-				  rt->b.net[failed].name, who);
+			// The net of the connection stuck: the first net
+			// of a pair, routed for its second, is not failed.
+			int lost = rt->stuck_net;
+			char cells[STUCK_LEN] = "";
+
+			if (rt->stuck_cell > 0) {
+				(void)snprintf(
+					cells, sizeof cells,
+					"; its way was looked for in cells of "
+					"%.2f mm, and a gap with less room to "
+					"spare is found only by chance",
+					rt->stuck_cell);
+			}
+			pcb_error(&rt->b, 0, "net %s: no way from %s%s",
+				  rt->b.net[lost].name, who, cells);
 			for (size_t i = 0; i < rt->b.nclosed; i++) {
 				const struct pcb_closed *c = &rt->b.closed[i];
 
-				if (c->net == failed) {
+				if (c->net == lost) {
 					pcb_error(&rt->b, c->line,
 						  "%s: the net finds no way "
 						  "with it",

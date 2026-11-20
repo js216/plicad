@@ -227,11 +227,18 @@ each pass statement of the net:
 .PP
 .nf
 outputs.pcb: net ref10m.ocxo.ref: no way from ref10m.fctl.trim.tr.1
-    (TP102) to ref10m.ocxo.j.8 (J101), stuck at 63.839 -108.892
+    (TP102) to ref10m.ocxo.j.8 (J101), stuck at 63.839 -108.892; its
+    way was looked for in cells of 0.45 mm, and a gap with less room
+    to spare is found only by chance
 outputs.pcb:167: pass ref10m.ocxo.ref up of cutout: the net finds no
     way with it
 .fi
 .PP
+The way of a long connection is looked for in coarse cells
+.RI ( pcbroute (1)),
+so the strips may leave a gap wide enough for the track that the
+router does not find: give the gap the room of a cell to spare, or
+leave the net another way.
 A statement naming no net, way or thing is a fault.
 In the layout of a block alone, a statement of a cutout, or of a thing
 not of the block, closes nothing; it holds on the board.

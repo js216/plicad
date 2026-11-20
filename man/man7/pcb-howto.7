@@ -149,6 +149,14 @@ not clear of, what blocks a plane via.
 A net with no way names its two pads and the point where the search
 stopped; no room for a part WAY of its anchor means it ran off the
 board that way.
+The router is plain: the way of a connection longer than 7.4 mm is
+looked for in coarse cells (about 0.06 mm for each 10 mm between its
+ends; the fault tells them), and a gap that fits the track with less
+room to spare than a cell is found only by chance.
+A net that finds no way, or takes a long way round past such a gap,
+is helped by the source, not by another run: move a part to open the
+gap by a cell, or take away or turn the pass statement that closes the
+other ways.
 Move or turn the part named, or edit the statement of the line, and
 run again.
 .SH SEE ALSO
