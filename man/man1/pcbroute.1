@@ -104,24 +104,23 @@ about the middle of what it joins, allocated once and never grown, the
 obstacles marked only inside it; so a board of any size routes in a
 few megabytes.
 A connection whose ends lie more than 7.4 mm apart along x or y (what
-fits the window with room round its ends and for the slide) is routed
-in sections along the straight line between its pads, as few as keep
-each that short, each in the window laid about it, each joint a point of the line
-on the grid, or slid across the line by up to 1.5 mm off copper and out
-of cutouts; the sections make one track.
-A connection that finds no way along the line (a cutout, the edge or a
-field of parts lies across it) goes round: one window is laid over both
-its ends, with a quarter of their distance round them, its cells as
-coarse as makes it fit (a multiple of the grid; 0.5 mm for ends 80 mm
-apart), and searched the same way; a coarse cell keeps off copper and
-the edge by what a run between two cells takes, so the way is clear and
-stands off the pads, but within 16 cells of an end, where a pad stands
-among others no such way goes between, a cell need only be clear itself.
-The points of the way found, its corners and the cells that keep two no
-more than 7.4 mm apart, are the joints of the sections, which are
-routed as before, so the copper is on the grid; a joint the track runs
-straight on through is no corner of it.
-A way that needs a gap narrower than the coarse cells see is not found.
+fits the window with room round its ends) is routed in sections, each
+in the window laid about it, from joint to joint; the sections make one
+track, and a joint the track runs straight on through is no corner of
+it.
+The joints are points of a way found first, as a whole: one window is
+laid over both ends, with a quarter of their distance round them, its
+cells as coarse as makes it fit (a multiple of the grid: 0.15 mm for
+ends 20 mm apart, 0.5 mm for 80), each cell clear as a cell of the grid
+is, and searched the same way; the corners of the way found, and the
+cells that keep two joints no more than 7.4 mm apart, are the joints.
+So the track goes round a cutout, the edge or a field of parts between
+its ends, and makes no jog to meet a joint.
+The copper is the sections', on the grid; where a gap the coarse cells
+saw is none, a section fails.
+Then, or with no way found, the joints are points of the straight line
+between the ends instead, as few as keep each section that short, each
+slid across the line by up to 1.5 mm off copper and out of cutouts.
 A track leaves and enters a pad any of the eight ways, whatever its
 shape, the way of the cheapest path, and turns only outside it; pads in
 line are joined by one straight track through their centers.
@@ -182,6 +181,6 @@ a block in it is its lock's, moved with its parts and kept.
 pcb(5), pcbplace(1), pcbcheck(1), pcbgerber(1)
 .SH DIAGNOSTICS
 FILE: net NAME: and what failed: no way from PAD to PAD, stuck at X Y
-(the point of the search nearest the target, of the last made: of a
-section, or of the way round), or no room for the via of PAD, with what is in the way;
+(the point of the search nearest the target, in the last section tried,
+or the joint on the straight line that found no clear place), or no room for the via of PAD, with what is in the way;
 exit status 1.
