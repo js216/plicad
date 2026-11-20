@@ -728,6 +728,9 @@ static const int way_dy[4] = { 0, 1, 0, -1 };
 // pushed to find room.
 enum { FIRST = 2, HANG = 3, STEP = 2, BESIDE_OFF = 3, OF_GAP = 2, FAR = 80 };
 enum { PAIR_GAP = 2 }; // Between parts in parallel, in grid units.
+// The gap out from the line of two pins past which a thing is not one
+// that stands between them, in grid units.
+enum { BETWEEN_ROOM = 4 };
 enum { ROOT_GAP = 6 }; // Right of all placed, a part against nothing.
 enum { BOTTOM_GAP = 6 }; // From the drawing down to the row at the bottom.
 enum { UNIT_PASSES = 8 }; // The most passes that stand the units apart.
@@ -1322,9 +1325,44 @@ static int clear(struct reader *rd, const struct sch_part *q, long skip)
 	return 1;
 }
 
-// Whether a wire said in the source ends at pin p of part k.
-static int wired_pin(const struct reader *rd, size_t k, size_t p)
+// Whether a wire leaves pin i, which has a flag, for another pin: it is
+// the first pin with a flag of its set, which the pins without one are
+// wired to (make_nets), and there is one.
+static int leads(struct reader *rd, size_t i)
 {
+	int others = 0;
+
+	if (rd->pins[i].flagpart < 0) {
+		return 0;
+	}
+	for (size_t j = 0; j < rd->npins; j++) {
+		if (set_of(rd, j) != set_of(rd, i)) {
+			continue;
+		}
+		if (rd->pins[j].flagpart >= 0 && j < i) {
+			return 0;
+		}
+		others = others ||
+			 (rd->pins[j].flagpart < 0 &&
+			  !rd->s->part[rd->pins[j].part].dev->shape->flag);
+	}
+	return others;
+}
+
+// Whether a wire said in the source ends at pin p of part k, or the
+// bar of a row will: a part stands beside part k, or it beside one, and
+// a wire leaves the pin; so a flag on the pin leaves room for the
+// junction.
+static int wired_pin(struct reader *rd, size_t k, size_t p)
+{
+	for (size_t i = 0; i < rd->s->npart; i++) {
+		if (!rd->dead[i] && !rd->dead[k] &&
+		    ((rd->places[i].kind == BESIDE && rd->places[i].part == k) ||
+		     (i == k && rd->places[k].kind == BESIDE)) &&
+		    leads(rd, rd->base[k] + p)) {
+			return 1;
+		}
+	}
 	for (size_t i = 0; i < rd->s->nhint; i++) {
 		const struct sch_hint *h = &rd->s->hint[i];
 
@@ -1393,26 +1431,12 @@ static int grounds(struct reader *rd, size_t i)
 // Whether the way out of pin i is taken, so that its supply, global or
 // port stands aside, on a stub off its wire: a part placed from it goes
 // on in line, or its own part was placed by it, and a wire leaves it
-// for another pin: it is the first pin with a flag of its set, which
-// the other pins are wired to (make_nets), and there is one.
+// for another pin.
 static int taken(struct reader *rd, size_t i)
 {
 	const struct pinrec *r = &rd->pins[i];
-	int others = 0;
 
-	if (r->flagpart < 0 || !(r->series || r->led)) {
-		return 0;
-	}
-	for (size_t j = 0; j < rd->npins; j++) {
-		if (rd->pins[j].flagpart < 0 && set_of(rd, j) == set_of(rd, i) &&
-		    !rd->s->part[rd->pins[j].part].dev->shape->flag) {
-			others = 1;
-		} else if (j < i && rd->pins[j].flagpart >= 0 &&
-			   set_of(rd, j) == set_of(rd, i)) {
-			return 0;
-		}
-	}
-	return others;
+	return (r->series || r->led) && leads(rd, i);
 }
 
 // Stands the flag of pin i off units out from the pin, facing it.
@@ -2439,6 +2463,42 @@ static double part_edge(const struct sch *pg, const struct sch_part *o,
 	return edge;
 }
 
+// The farthest out of what lies across the span bt, its labels too, as
+// far as it stands in a row out from the line of the two pins: what
+// stands out past a gap of BETWEEN_ROOM is another thing, which the part
+// stays this side of, not one that stands between the pins.
+static double span_edge(struct reader *rd, const struct between *bt)
+{
+	int out = bt->dir == SCH_U || bt->dir == SCH_R;
+	int flat = bt->dir == SCH_R || bt->dir == SCH_L;
+	struct between back = *bt;
+	double edge = flat ? bt->x[0] : bt->y[0];
+
+	back.dir = (bt->dir + 2) % 4;
+	further(bt->dir, &edge, flat ? bt->x[1] : bt->y[1]);
+	for (int more = 1; more;) {
+		more = 0;
+		for (size_t i = 0; i < rd->s->npart; i++) {
+			const struct sch_part *o = &rd->s->part[i];
+			double far = edge;
+			double near = out ? BIG : -BIG;
+
+			if (!rd->placed[i]) {
+				continue;
+			}
+			far = part_edge(rd->s, o, bt, edge);
+			near = part_edge(rd->s, o, &back, near);
+			if (far != edge &&
+			    (out ? near <= edge + BETWEEN_ROOM :
+				   near >= edge - BETWEEN_ROOM)) {
+				edge = far;
+				more = 1;
+			}
+		}
+	}
+	return edge;
+}
+
 static int place_between(struct reader *rd, size_t k)
 {
 	struct sch_part *q = &rd->s->part[k];
@@ -2454,17 +2514,12 @@ static int place_between(struct reader *rd, size_t k)
 		return 0;
 	}
 	bt = between_span(rd, pl);
-	// The farthest out of what lies across the span, its labels too.
-	for (size_t i = 0; i < rd->s->npart; i++) {
-		if (rd->placed[i]) {
-			edge = part_edge(rd->s, &rd->s->part[i], &bt, edge);
-		}
-	}
+	edge = span_edge(rd, &bt);
 	if (bt.along == SCH_R) {
 		first = bt.x[0] <= bt.x[1] ? 0 : 1;
 		q->rot = 1; // Pin 1 left,
 	} else {
-		first = bt.y[0] <= bt.y[1] ? 0 : 1;
+		first = bt.y[0] >= bt.y[1] ? 0 : 1;
 		q->rot = 0; // or on top.
 	}
 	for (int off = 2;; off++) {
