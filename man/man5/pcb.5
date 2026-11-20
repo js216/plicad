@@ -61,6 +61,9 @@ via PIN WAY                          the way its via goes
 on LAYER NET                         its tracks run on that layer
 on LAYER PIN PIN                     the two pins joined by a track
                                      on that layer
+area NET on LAYER over THING... [GAP]
+                                     copper of the net filling the box
+                                     of the things on a signal layer
 clear PART|GROUP                     no track of another net under it
 unplaced GROUP			   its parts not on the board yet
 ref PART|GROUP SIDE [ALIGN] [rot 90] [size H]
@@ -184,7 +187,7 @@ ps.pcb:9: layer in1 plane 15V_GND over ps.pos ps.neg: its region
     (of it ps.pos there) overlaps that of line 8 (layer in1 plane
     SMPS_GND over ps.sw ps.ctl ps.xfmr) (of it ps.ctl there),
     0.000 mm off; name fewer things in one of them, or set rule
-    planemargin (now 0.500)
+    planemargin (now 0.500), or an area's GAP
 .fi
 .PP
 (on one line).
@@ -438,6 +441,44 @@ one net is a fault.
 The lock tells the layer of every track, and the on statements of a
 net among the statements its copper was made from: a change makes the
 net's copper anew.
+.PP
+An area statement fills a box of a signal layer with copper of a net,
+for current and for heat: the ground round a controller, the wide
+copper at a rectifier's pads.
+area NET on LAYER over THING... [GAP] fills, on LAYER, the box of the
+things named, each a pin (its pads), a part (its courtyard) or a group
+(the box of its parts' courtyards), grown by GAP mm on each side (rule
+planemargin if GAP is not said; 0 fills the box itself):
+.PP
+.nf
+area SMPS_GND on top over ps.ctl.u ps.ctl.css
+area +19V_RECT on top over ps.bridge.dap.2 ps.bridge.dbp.2 1
+.fi
+.PP
+The layers are declared before it.
+The area is laid after the tracks and moves none: it is cut by rule
+clearance round every pad, hole, track and via of another net on its
+layer, and by rule edge from the outline and the cutouts.
+The pads of its net that it covers lie in it solid, with no thermal
+relief, and so do the tracks and vias of its net.
+A piece of it cut off from the rest that holds no pad, hole or via of
+its net is dropped, which
+.IR pcbcheck (1)
+notes.
+The area joins the copper of its net that stands on one piece of it,
+and
+.IR pcbcheck (1)
+counts it so; the router does not know it, and joins the pads of the
+net by tracks as before, so an area is copper more, never the only
+way.
+It makes its net no plane's: no pad gets a via for it.
+Two areas of two nets on one layer nearer than rule clearance are a
+fault naming both statements, as two regions of a plane are; so is an
+area naming no signal layer, no net, or a thing that is no pin, part
+or group.
+A block's round, and pcbvec -g of it, lays an area whose things all
+stand in that round; one naming a thing of another block is laid on
+the board alone.
 .PP
 A clear statement keeps the tracks of other nets out from under a part,
 or each part of a group (clear PART|GROUP), on the layer of the part's

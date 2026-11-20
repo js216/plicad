@@ -102,13 +102,32 @@ struct pcb_layer {
 // part placed has box[2] < box[0].  Open, a region of things not all
 // placed in a block's round, not laid there: its box is the whole layer
 // and it is drawn by no plot.
+// An area (area NET on LAYER over THING... [GAP]) is a region too, of a
+// signal layer: the box of its things (a pin's pads too), grown by its
+// gap, filled with copper of its net, which is no plane's for it.
 struct pcb_region {
 	int layer, net, line, whole, open;
 	char *name, *by;
 	char **thing;
 	size_t nthing;
 	double box[4];
+	int area;
+	double gap;
 };
+
+// The copper of an area as cells: nx by ny of them, cell wide, the
+// first centered at (x0, y0); piece[j * nx + i] is 0 where the area is
+// cut (within the clearance of copper of another net on its layer, or
+// the edge rule of the edge), else the number, from 1, of the piece of
+// copper the cell is of; kept[p] tells whether piece p holds a pad, a
+// hole or a via of the net: a piece that holds none is dropped.
+struct pcb_area {
+	double x0, y0, cell;
+	int nx, ny, npiece;
+	int *piece;
+	char *kept;
+};
+
 
 // A connection of a net: the copper from one pad to another (a and b,
 // each PART.PAD), or from a pad to its via (b "via"), of width w; or,
@@ -354,9 +373,14 @@ void pcb_closed(struct pcb *b);
 // on one layer nearer than the clearance, naming both statements.
 void pcb_regions(struct pcb *b, int tell);
 // The region of the plane of net n on layer l (on any layer, for l < 0)
-// that holds the disk at (x, y) of radius r, or NULL.
+// that holds the disk at (x, y) of radius r, or NULL; an area is none.
 const struct pcb_region *pcb_region_at(const struct pcb *b, int n, int l,
 				       double x, double y, double r);
+// The cells of area r (pcb_regions made its box); freed by the caller,
+// piece and kept.
+struct pcb_area pcb_area(const struct pcb *b, const struct pcb_region *r);
+// The piece of the area at (x, y), 0 for none.
+int pcb_area_at(const struct pcb_area *a, double x, double y);
 // Whether box c is closed to the tracks of net n.
 int pcb_closed_to(const struct pcb *b, const struct pcb_closed *c, int n);
 // Makes of a box the strip a net passing it on the way (0 right, 1 up,

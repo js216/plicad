@@ -758,13 +758,83 @@ static void join_planes(struct check *ck, size_t i, size_t base)
 	for (size_t l = 0; l < ck->b.nregion; l++) {
 		const struct pcb_region *r = &ck->b.region[l];
 
-		if (a->net >= 0 && r->net == a->net &&
+		if (a->net >= 0 && r->net == a->net && !r->area &&
 		    (a->layer < 0 || a->layer == r->layer) &&
 		    in_region(a, r) &&
 		    !(a->part >= 0 &&
 		      pcb_relieved(&ck->b, (size_t)a->part, (size_t)a->pad))) {
 			ck->up[find(ck, i)] = find(ck, base + l);
 		}
+	}
+}
+
+// Joins the copper of the net of area r, of the cells a, that stands on
+// one piece of it (its nodes from base): a pad by its middle, a via or
+// hole by its center, a track by either end; and notes each piece
+// dropped, which holds no pad, hole or via of the net.
+static void join_area(struct check *ck, const struct pcb_region *r,
+		      const struct pcb_area *a, size_t base)
+{
+	char *told = pcb_alloc((size_t)a->npiece + 1);
+
+	memset(told, 0, (size_t)a->npiece + 1);
+	for (size_t i = 0; i < ck->nitems; i++) {
+		const struct item *it = &ck->items[i];
+		int p = pcb_area_at(a, (it->ax + it->bx) / 2,
+				    (it->ay + it->by) / 2);
+		int q = pcb_area_at(a, it->bx, it->by);
+
+		if (it->net != r->net || r->net < 0 ||
+		    (it->layer >= 0 && it->layer != r->layer)) {
+			continue;
+		}
+		if (!it->rect && it->layer >= 0) {
+			p = pcb_area_at(a, it->ax, it->ay);
+			if (q) {
+				ck->up[find(ck, i)] =
+					find(ck, base + (size_t)q);
+			}
+		}
+		if (p) {
+			ck->up[find(ck, i)] = find(ck, base + (size_t)p);
+		}
+	}
+	for (long k = 0; k < (long)a->nx * a->ny; k++) {
+		int p = a->piece[k];
+
+		if (p > 0 && !a->kept[p] && !told[p]) {
+			told[p] = 1;
+			printf("%s:%d: note: %s: a piece of it at %.3f %.3f "
+			       "holds no pad of its net, and is dropped\n",
+			       ck->b.file, r->line, r->by,
+			       a->x0 + ((double)(k % a->nx) * a->cell),
+			       a->y0 + ((double)(k / a->nx) * a->cell));
+		}
+	}
+	free(told);
+}
+
+// Joins the copper each area joins, its nodes after those of ck->up
+// so far, n of them.
+static void join_areas(struct check *ck, size_t n)
+{
+	for (size_t l = 0; l < ck->b.nregion; l++) {
+		const struct pcb_region *r = &ck->b.region[l];
+		struct pcb_area a;
+
+		if (!r->area) {
+			continue;
+		}
+		a = pcb_area(&ck->b, r);
+		ck->up = pcb_grow(ck->up, n + (size_t)a.npiece + 1,
+				  sizeof *ck->up);
+		for (size_t k = n; k <= n + (size_t)a.npiece; k++) {
+			ck->up[k] = k;
+		}
+		join_area(ck, r, &a, n);
+		n += (size_t)a.npiece + 1;
+		free(a.piece);
+		free(a.kept);
 	}
 }
 
@@ -970,6 +1040,7 @@ static void check_copper(struct check *ck)
 		join_planes(ck, i, base);
 		edge_gap(ck, &ck->items[i]);
 	}
+	join_areas(ck, ck->nitems + nplane);
 	lost_vias(ck, base);
 	check_pieces(ck);
 	check_shorts(ck);

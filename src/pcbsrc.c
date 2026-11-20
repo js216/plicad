@@ -37,6 +37,7 @@ enum {
 	FIX_AT_WORDS = 5, // of fix PART at X Y, before rot and bottom.
 	OVER_WORDS = 5, // The words of layer NAME plane NET over, things more.
 	ON_WORDS = 4, // The words of on LAYER PIN PIN; of on LAYER NET, one less.
+	AREA_WORDS = 6, // The least words of area NET on LAYER over THING.
 	DECIMAL = 10, // The base of a count.
 	WHY_LEN = 2048, // Room for a fault of a copy.
 	PAD_REC_WORDS = 7, // The words of a pad record of a footprint,
@@ -1559,7 +1560,7 @@ static void st_layer(struct pcb *b, const struct pcb_stmt *st)
 	int l = pcb_layer(b, w[1]);
 	struct pcb_layer ly = { NULL, plane ? LAYER_PLANE : LAYER_SIGNAL };
 	struct pcb_region r = { 0, -1, st->line, !over, 0, NULL, NULL, NULL, 0,
-				{ 0 } };
+				{ 0 }, 0, 0 };
 
 	if ((!plane && strcmp(w[2], "signal") != 0) ||
 	    (plane && st->n >= OVER_WORDS && !over)) {
@@ -1591,6 +1592,41 @@ static void st_layer(struct pcb *b, const struct pcb_stmt *st)
 	r.by = pcb_words(w, st->n);
 	r.thing = (char **)pcb_alloc((size_t)st->n * sizeof *r.thing);
 	for (int i = OVER_WORDS; i < st->n; i++) {
+		r.thing[r.nthing++] = pcb_strdup(w[i]);
+	}
+	b->region = pcb_grow(b->region, b->nregion, sizeof *b->region);
+	b->region[b->nregion++] = r;
+}
+
+// The statement area NET on LAYER over THING... [GAP]: a region of a
+// signal layer filled with copper of the net.
+static void st_area(struct pcb *b, const struct pcb_stmt *st)
+{
+	char **w = st->w;
+	int n = st->n;
+	struct pcb_region r = { 0, -1, st->line, 0, 0, NULL, NULL, NULL, 0,
+				{ 0 }, 1, -1 };
+
+	if (n > AREA_WORDS && number(w[n - 1], &r.gap)) {
+		n--;
+	}
+	r.layer = n > AREA_WORDS - 1 ? pcb_layer(b, w[3]) : -1;
+	if (n < AREA_WORDS || strcmp(w[2], "on") != 0 ||
+	    strcmp(w[4], "over") != 0) {
+		pcb_error(b, st->line,
+			  "area NET on LAYER over THING... [GAP]");
+		return;
+	}
+	if (r.layer < 0 || b->layer[r.layer].kind != LAYER_SIGNAL) {
+		pcb_error(b, st->line,
+			  "area: no signal layer %s (the layers come first)",
+			  w[3]);
+		return;
+	}
+	r.name = pcb_strdup(w[1]);
+	r.by = pcb_words(w, st->n);
+	r.thing = (char **)pcb_alloc((size_t)n * sizeof *r.thing);
+	for (int i = AREA_WORDS - 1; i < n; i++) {
 		r.thing[r.nthing++] = pcb_strdup(w[i]);
 	}
 	b->region = pcb_grow(b->region, b->nregion, sizeof *b->region);
@@ -1748,6 +1784,8 @@ static void statement(struct pcb *b, const struct pcb_stmt *st,
 		st_cutout(b, st);
 	} else if (!strcmp(w[0], "layer") && n >= 3) {
 		st_layer(b, st);
+	} else if (!strcmp(w[0], "area")) {
+		st_area(b, st);
 	} else if (!strcmp(w[0], "rule") && n >= 3) {
 		st_rule(b, st);
 	} else if (!strcmp(w[0], "class")) {
@@ -2839,6 +2877,8 @@ char *pcb_section(const struct pcb *b, const char *group)
 #define VIAGAP 0.3
 #define MASKWEB 0.1
 #define PLANEMARGIN 0.5
+#define AREA_CELL 0.05 // The cells an area's pieces are told by, in mm.
+enum { AREA_WAYS = 9 }; // A cell and the eight round it.
 
 // Reads the statements of the source f, the footprints from fs and the
 // pins of the netlist pending in pd.
@@ -2877,17 +2917,40 @@ static void net_widths(struct pcb *b)
 		struct pcb_region *r = &b->region[i];
 
 		r->net = (int)net_named(b, r->name);
-		if (r->net >= 0 && (r->whole || b->net[r->net].plane < 0)) {
+		if (r->net >= 0 && !r->area &&
+		    (r->whole || b->net[r->net].plane < 0)) {
 			b->net[r->net].plane = r->layer;
 		}
 	}
 }
 
 // The box of the courtyards of the placed parts of thing, a part or a
-// group, taken into box; returns 0 if it names none.
-static int thing_box(const struct pcb *b, const char *thing, double box[4])
+// group, taken into box; or, with pins, of the pads of the pin it
+// names; returns 0 if it names none.
+static int thing_box(const struct pcb *b, const char *thing, double box[4],
+		     int pins)
 {
+	struct pcb_end at = { 0, 0 };
 	int any = 0;
+
+	if (pins && part_named(b, thing) < 0 && pcb_pin(b, thing, &at) &&
+	    b->part[at.part].placed) {
+		const struct fp *f = b->part[at.part].fp;
+
+		for (size_t k = 0; k < f->npad; k++) {
+			struct pcb_spot s;
+
+			if (strcmp(f->pad[k].name, f->pad[at.pad].name) != 0) {
+				continue;
+			}
+			pcb_spot(b, &b->part[at.part], k, &s);
+			box[0] = fmin(box[0], s.x - (s.w / 2));
+			box[1] = fmin(box[1], s.y - (s.h / 2));
+			box[2] = fmax(box[2], s.x + (s.w / 2));
+			box[3] = fmax(box[3], s.y + (s.h / 2));
+		}
+		return 1;
+	}
 
 	for (size_t q = 0; q < b->npart; q++) {
 		const struct pcb_part *p = &b->part[q];
@@ -2908,10 +2971,16 @@ static int thing_box(const struct pcb *b, const char *thing, double box[4])
 	return any;
 }
 
-// Whether a part of thing, a part or a group, is not placed: of a block
-// laid out on the board, one of another block, whose round knows it not.
+// Whether a part of thing, a part, a group or a pin, is not placed: of
+// a block laid out on the board, one of another block, whose round
+// knows it not.
 static int thing_unplaced(const struct pcb *b, const char *thing)
 {
+	struct pcb_end at = { 0, 0 };
+
+	if (part_named(b, thing) < 0 && pcb_pin(b, thing, &at)) {
+		return !b->part[at.part].placed;
+	}
 	for (size_t q = 0; q < b->npart; q++) {
 		const struct pcb_part *p = &b->part[q];
 
@@ -2921,6 +2990,13 @@ static int thing_unplaced(const struct pcb *b, const char *thing)
 		}
 	}
 	return 0;
+}
+
+// How far region r reaches past its things: rule planemargin, or the
+// gap of an area that says one.
+static double margin(const struct pcb *b, const struct pcb_region *r)
+{
+	return r->area && r->gap >= 0 ? r->gap : b->planemargin;
 }
 
 // How far apart boxes a and c are, 0 where they overlap.
@@ -2943,12 +3019,13 @@ static void things_near(const struct pcb *b, const struct pcb_region *r,
 	s[0] = 0;
 	for (size_t k = 0; k < r->nthing && len + 1 < n; k++) {
 		double t[4] = { FAR, FAR, -FAR, -FAR };
+		double g = margin(b, r);
 
-		thing_box(b, r->thing[k], t);
-		t[0] -= b->planemargin;
-		t[1] -= b->planemargin;
-		t[2] += b->planemargin;
-		t[3] += b->planemargin;
+		thing_box(b, r->thing[k], t, r->area);
+		t[0] -= g;
+		t[1] -= g;
+		t[2] += g;
+		t[3] += g;
 		if (t[2] >= t[0] && boxes_apart(t, o->box) < b->clearance) {
 			len += (size_t)snprintf(s + len, n - len, "%s%s",
 						len ? " " : " (of it ",
@@ -2979,7 +3056,7 @@ static void regions_apart(struct pcb *b, const struct pcb_region *r)
 		pcb_error(b, r->line,
 			  "%s: its region%s %s that of line %d (%s)%s, %.3f "
 			  "mm off; name fewer things in one of them, or set "
-			  "rule planemargin (now %.3f)",
+			  "rule planemargin (now %.3f), or an area's GAP",
 			  r->by, mine, d > 0 ? "comes near" : "overlaps",
 			  o->line, o->by, its, d, b->planemargin);
 	}
@@ -2992,11 +3069,11 @@ void pcb_regions(struct pcb *b, int tell)
 		const double all[4] = { -OUT, -OUT, OUT, OUT };
 		const double none[4] = { FAR, FAR, -FAR, -FAR };
 
-		// A block laid out alone knows no region: its vias are
-		// checked against them on the board.  A block laid out on
-		// the board knows the region of things all placed in its
-		// round, its own parts and the parts fixed.
-		int open = b->group && !b->onboard;
+		// A block laid out alone knows no region of a plane: its
+		// vias are checked against them on the board.  A block's
+		// round knows a region of things all placed in it, its own
+		// parts and, on the board, the parts fixed.
+		int open = b->group && !b->onboard && !r->area;
 
 		for (size_t k = 0; !open && b->group && k < r->nthing; k++) {
 			open = thing_unplaced(b, r->thing[k]);
@@ -3006,20 +3083,23 @@ void pcb_regions(struct pcb *b, int tell)
 		if (tell && r->net < 0 && !r->whole) {
 			pcb_error(b, r->line, "%s: no net %s", r->by, r->name);
 		}
-		for (size_t k = 0; !open && k < r->nthing; k++) {
-			if (!thing_box(b, r->thing[k], r->box) && tell) {
-				pcb_error(b, r->line,
-					  "%s: no part or group %s", r->by,
+		for (size_t k = 0; !open && !r->whole && k < r->nthing; k++) {
+			if (!thing_box(b, r->thing[k], r->box, r->area) &&
+			    tell) {
+				pcb_error(b, r->line, "%s: no part%s %s",
+					  r->by,
+					  r->area ? ", group or pin" :
+						    " or group",
 					  r->thing[k]);
 			}
 		}
 		if (r->whole || open || r->box[2] < r->box[0]) {
 			continue;
 		}
-		r->box[0] -= b->planemargin;
-		r->box[1] -= b->planemargin;
-		r->box[2] += b->planemargin;
-		r->box[3] += b->planemargin;
+		r->box[0] -= margin(b, r);
+		r->box[1] -= margin(b, r);
+		r->box[2] += margin(b, r);
+		r->box[3] += margin(b, r);
 		if (tell) {
 			regions_apart(b, r);
 		}
@@ -3032,9 +3112,10 @@ const struct pcb_region *pcb_region_at(const struct pcb *b, int n, int l,
 	for (size_t i = 0; i < b->nregion; i++) {
 		const struct pcb_region *g = &b->region[i];
 
-		if (g->net == n && n >= 0 && (l < 0 || g->layer == l) &&
-		    x - r >= g->box[0] && x + r <= g->box[2] &&
-		    y - r >= g->box[1] && y + r <= g->box[3]) {
+		if (g->net == n && n >= 0 && !g->area &&
+		    (l < 0 || g->layer == l) && x - r >= g->box[0] &&
+		    x + r <= g->box[2] && y - r >= g->box[1] &&
+		    y + r <= g->box[3]) {
 			return g;
 		}
 	}
@@ -3204,6 +3285,184 @@ static void read_ons(struct pcb *b)
 				  "on LAYER PIN PIN, of two pins of one net");
 		}
 	}
+}
+
+// Cuts from area a the cells nearer than d to the segment s, or, with
+// box, to the box s (x0 y0 x1 y1).
+static void area_cut(struct pcb_area *a, const double s[4], double d, int box)
+{
+	double lo = a->x0 - (a->cell / 2);
+	double bo = a->y0 - (a->cell / 2);
+	long i0 = (long)floor((fmin(s[0], s[2]) - d - lo) / a->cell);
+	long i1 = (long)ceil((fmax(s[0], s[2]) + d - lo) / a->cell);
+	long j0 = (long)floor((fmin(s[1], s[3]) - d - bo) / a->cell);
+	long j1 = (long)ceil((fmax(s[1], s[3]) + d - bo) / a->cell);
+	const struct pcb_seg g = { { s[0], s[1] }, { s[2], s[3] } };
+
+	for (long j = j0 < 0 ? 0 : j0; j <= j1 && j < a->ny; j++) {
+		for (long i = i0 < 0 ? 0 : i0; i <= i1 && i < a->nx; i++) {
+			struct pcb_pt p = { a->x0 + ((double)i * a->cell),
+					    a->y0 + ((double)j * a->cell) };
+			int in = box ? p.x > s[0] - d && p.x < s[2] + d &&
+					       p.y > s[1] - d && p.y < s[3] + d :
+				       pcb_seg_dist(p, g) < d;
+
+			if (in) {
+				a->piece[(j * a->nx) + i] = -1;
+			}
+		}
+	}
+}
+
+// Cuts from area a of region r the copper of the other nets on its
+// layer, by the clearance: pads, holes, tracks and vias; and the edge,
+// by the edge rule.
+static void area_cuts(const struct pcb *b, const struct pcb_region *r,
+		      struct pcb_area *a)
+{
+	double c = b->clearance;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+
+		for (size_t k = 0; p->placed && p->fp && k < p->fp->npad; k++) {
+			struct pcb_spot s;
+
+			pcb_spot(b, p, k, &s);
+			if (pcb_net_of(b, q, k) == r->net ||
+			    (s.layer >= 0 && s.layer != r->layer)) {
+				continue;
+			}
+			if (s.shape == PAD_CIRCLE) {
+				const double at[4] = { s.x, s.y, s.x, s.y };
+
+				area_cut(a, at, (s.w / 2) + c, 0);
+			} else {
+				const double bx[4] = { s.x - (s.w / 2),
+						       s.y - (s.h / 2),
+						       s.x + (s.w / 2),
+						       s.y + (s.h / 2) };
+
+				area_cut(a, bx, c, 1);
+			}
+		}
+	}
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+
+		for (size_t j = 1;
+		     t->net != r->net && t->layer == r->layer && j < t->n;
+		     j++) {
+			area_cut(a, &t->xy[(2 * j) - 2], (t->w / 2) + c, 0);
+		}
+	}
+	for (size_t i = 0; i < b->nvia; i++) {
+		const struct pcb_via *v = &b->via[i];
+		const double at[4] = { v->x, v->y, v->x, v->y };
+
+		if (v->net != r->net) {
+			area_cut(a, at, (v->dia / 2) + c, 0);
+		}
+	}
+	for (long k = 0; k < (long)a->nx * a->ny; k++) {
+		double x = a->x0 + ((double)(k % a->nx) * a->cell);
+		double y = a->y0 + ((double)(k / a->nx) * a->cell);
+		const double at[4] = { x, y, x, y };
+
+		if (pcb_edge_dist(b, 0, at, 0, NULL) < b->edge) {
+			a->piece[k] = -1;
+		}
+	}
+}
+
+// Numbers the pieces of area a: the cells that touch, corners too, are
+// one piece.
+static void area_pieces(struct pcb_area *a)
+{
+	long n = (long)a->nx * a->ny;
+	long *stack = pcb_alloc(((size_t)n + 1) * sizeof *stack);
+
+	for (long k = 0; k < n; k++) {
+		long top = 0;
+
+		if (a->piece[k]) {
+			continue;
+		}
+		a->piece[k] = ++a->npiece;
+		stack[top++] = k;
+		while (top) {
+			long c = stack[--top];
+
+			for (int d = 0; d < AREA_WAYS; d++) {
+				long i = (c % a->nx) + (d % 3) - 1;
+				long j = (c / a->nx) + (d / 3) - 1;
+				long o = (j * a->nx) + i;
+
+				if (i >= 0 && j >= 0 && i < a->nx &&
+				    j < a->ny && !a->piece[o]) {
+					a->piece[o] = a->npiece;
+					stack[top++] = o;
+				}
+			}
+		}
+	}
+	free(stack);
+}
+
+int pcb_area_at(const struct pcb_area *a, double x, double y)
+{
+	long i = (long)floor((x - a->x0) / a->cell + 0.5);
+	long j = (long)floor((y - a->y0) / a->cell + 0.5);
+
+	if (i < 0 || j < 0 || i >= a->nx || j >= a->ny ||
+	    a->piece[(j * a->nx) + i] < 0) {
+		return 0;
+	}
+	return a->piece[(j * a->nx) + i];
+}
+
+struct pcb_area pcb_area(const struct pcb *b, const struct pcb_region *r)
+{
+	struct pcb_area a = { 0, 0, AREA_CELL, 0, 0, 0, NULL, NULL };
+	const double c[4] = { fmax(r->box[0], b->board[0]),
+			      fmax(r->box[1], b->board[1]),
+			      fmin(r->box[2], b->board[2]),
+			      fmin(r->box[3], b->board[3]) };
+
+	if (c[2] > c[0] && c[3] > c[1]) {
+		a.nx = (int)ceil((c[2] - c[0]) / a.cell);
+		a.ny = (int)ceil((c[3] - c[1]) / a.cell);
+	}
+	a.x0 = c[0] + (a.cell / 2);
+	a.y0 = c[1] + (a.cell / 2);
+	a.piece = pcb_alloc((((size_t)a.nx * (size_t)a.ny) + 1) *
+			    sizeof *a.piece);
+	memset(a.piece, 0,
+	       (((size_t)a.nx * (size_t)a.ny) + 1) * sizeof *a.piece);
+	area_cuts(b, r, &a);
+	area_pieces(&a);
+	a.kept = pcb_alloc((size_t)a.npiece + 1);
+	memset(a.kept, 0, (size_t)a.npiece + 1);
+	// A piece is kept by a pad or hole of the net it holds, or a via.
+	for (size_t j = 0; r->net >= 0 && j < b->net[r->net].nend; j++) {
+		const struct pcb_end *e = &b->net[r->net].end[j];
+		struct pcb_spot s;
+
+		if (!b->part[e->part].placed) {
+			continue;
+		}
+		pcb_spot(b, &b->part[e->part], e->pad, &s);
+		if (s.layer < 0 || s.layer == r->layer) {
+			a.kept[pcb_area_at(&a, s.x, s.y)] = 1;
+		}
+	}
+	for (size_t i = 0; i < b->nvia; i++) {
+		if (b->via[i].net == r->net) {
+			a.kept[pcb_area_at(&a, b->via[i].x, b->via[i].y)] = 1;
+		}
+	}
+	a.kept[0] = 0;
+	return a;
 }
 
 // Reads the section of the group of the lock into b.

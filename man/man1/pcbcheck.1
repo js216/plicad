@@ -34,6 +34,22 @@ naming no part, group or net; a via of a plane's net that stands in no
 region of the net, with no track from it to copper that does, is a
 fault (a via of 6V_GND stands in no region of its plane, and no track
 joins it to one at 68.642 18.431).
+An area (pcb(5): area NET on LAYER over THING...) joins the pads,
+holes, vias and tracks of its net on its layer that stand on one piece
+of it, a pad by its middle and a track by an end; the area is cut round
+the copper of other nets as
+.IR pcbgerber (1)
+draws it, told in cells of 0.05 mm, and each piece of it that holds no
+pad, hole or via of its net is dropped and noted, at a point of the
+piece:
+.PP
+.RS
+.nf
+ps.pcb:140: note: area SMPS_GND on top over ps.ctl.u: a piece of it
+    at 44.375 12.225 holds no pad of its net, and is dropped
+.fi
+.RE
+.PP
 Each net must be one piece and no piece may hold two nets; copper of two
 nets keeps the clearance; copper keeps the edge rule from the outline
 and the cutouts, measured from the copper itself, a track as the

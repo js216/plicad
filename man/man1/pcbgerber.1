@@ -36,6 +36,10 @@ A plane laid over things (pcb(5): layer NAME plane NET over THING...)
 is its region alone: the box of the things, grown by rule planemargin
 and cut to the outline 0.3 mm in, cleared the same way; a layer of
 several regions draws each, under its net.
+An area (pcb(5): area NET on LAYER over THING...) is drawn on its
+signal layer the same way, before the pads and tracks: its box, cut to
+the outline by rule edge, cleared by the clearance round what is not of
+its net, and cleared of each piece that holds no pad of its net.
 Each pad carries its part's name (TO.C) and each object its net (TO.N);
 a plane, or each region of one, is one region under its net.
 .SH EXAMPLES

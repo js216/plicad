@@ -180,17 +180,51 @@ static void plane_tracks(const struct plotter *pl, const struct pcb_region *r)
 	}
 }
 
+// Clears the pieces of area r that hold no pad, hole or via of its net
+// (pcb_area): each run of their cells along x, a rectangle.
+static void dropped(const struct plotter *pl, const struct pcb_region *r)
+{
+	struct pcb_area a = pcb_area(pl->b, r);
+
+	for (int j = 0; j < a.ny; j++) {
+		for (int i = 0; i < a.nx; i++) {
+			const int *row = a.piece + ((size_t)j * (size_t)a.nx);
+			int i0 = i;
+			double c[4];
+			double xy[2 * RECT_PTS];
+
+			if (row[i] <= 0 || a.kept[row[i]]) {
+				continue;
+			}
+			while (i + 1 < a.nx && row[i + 1] == row[i0]) {
+				i++;
+			}
+			// Out to the cells cut round the piece, on each side.
+			c[0] = a.x0 + ((i0 - 1) * a.cell);
+			c[1] = a.y0 + ((j - 1) * a.cell);
+			c[2] = a.x0 + ((i + 1) * a.cell);
+			c[3] = a.y0 + ((j + 1) * a.cell);
+			box_outline(c, xy);
+			pl->p->region(pl->ctx, xy, RECT_PTS);
+		}
+	}
+	free(a.piece);
+	free(a.kept);
+}
+
 // The region r of a plane, of its net: its box, cut to the outline
 // PLANE_INSET in, cleared round the cutouts by as much and round what
-// is not of its net.
+// is not of its net.  An area is drawn the same, the edge rule in, less
+// its pieces dropped.
 static void plane(const struct plotter *pl, const struct pcb_region *r)
 {
 	const struct pcb *b = pl->b;
 	const struct pcb_plot *p = pl->p;
-	const double inset[4] = { fmax(b->board[0] + PLANE_INSET, r->box[0]),
-				  fmax(b->board[1] + PLANE_INSET, r->box[1]),
-				  fmin(b->board[2] - PLANE_INSET, r->box[2]),
-				  fmin(b->board[3] - PLANE_INSET, r->box[3]) };
+	const double in = r->area ? b->edge : PLANE_INSET;
+	const double inset[4] = { fmax(b->board[0] + in, r->box[0]),
+				  fmax(b->board[1] + in, r->box[1]),
+				  fmin(b->board[2] - in, r->box[2]),
+				  fmin(b->board[3] - in, r->box[3]) };
 	double xy[2 * RECT_PTS];
 
 	if (inset[2] <= inset[0] || inset[3] <= inset[1]) {
@@ -203,10 +237,8 @@ static void plane(const struct plotter *pl, const struct pcb_region *r)
 	// The cutouts cleared, the gap round them as round the board.
 	for (size_t i = 0; i < b->ncut; i++) {
 		const double *c = b->cut[i];
-		const double grown[4] = { c[0] - PLANE_INSET,
-					  c[1] - PLANE_INSET,
-					  c[2] + PLANE_INSET,
-					  c[3] + PLANE_INSET };
+		const double grown[4] = { c[0] - in, c[1] - in, c[2] + in,
+					  c[3] + in };
 		double cx[2 * RECT_PTS];
 
 		if (in_region(r, grown, 0)) {
@@ -225,6 +257,9 @@ static void plane(const struct plotter *pl, const struct pcb_region *r)
 		}
 	}
 	plane_tracks(pl, r);
+	if (r->area) {
+		dropped(pl, r);
+	}
 	p->net(pl->ctx, NULL);
 	p->dark(pl->ctx, 1);
 }
