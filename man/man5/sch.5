@@ -145,8 +145,10 @@ A pin is PART.PIN, as amp.out or rf.2, by name or by number.
 .B from
 .I PIN
 places the part against the pin, its own pin facing back: of a part of
-two pins its first, turned to suit; of any other the pin that faces
-back as its shape stands.
+two pins its first, turned to suit; of a part of one pin that pin,
+the part mirrored if that makes it face back (a test point with its
+lead to the left hangs right from a pin and left from one) and turned
+if not; of any other the pin that faces back as its shape stands.
 .B by
 PIN after it names the pin of the new part that joins instead, by its
 name or number alone, and the part is turned so that this pin faces
@@ -214,6 +216,10 @@ common: common g down from c.2 hangs the open triangle on the pin c.2,
 of whatever net, and names no net; the net has its name from a supply
 or a global on it, as global SIG_GND at c.2, and nets so named on
 several pins or pages join by that name.
+A drawing is neither mirrored nor turned: these grounds point down, so
+each is placed down from its pin, and down from a pin that points left
+or right it stands under the end of a short lead; any other way is a
+fault.
 .B between
 places a part of two pins along the line of the two pins, out the way
 said past what stands across that span in a row out from the line (the

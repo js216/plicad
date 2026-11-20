@@ -1601,8 +1601,9 @@ static const char *facing_name(int dir)
 
 // The pin of part q that joins the pin its placement pl places it
 // against, for the nets and for the drawing alike: the pin said with by
-// PIN; else of a part of two pins its first; else the pin that faces
-// the way back as the part stands, or -1 for none.
+// PIN; else of a part of two pins its first, and of one of one pin
+// that pin, but of a drawing; else the pin that faces the way back as
+// the part stands, or -1 for none.
 static size_t joining_pin(const struct sch_part *q, const struct place *pl,
 			  int back)
 {
@@ -1611,7 +1612,7 @@ static size_t joining_pin(const struct sch_part *q, const struct place *pl,
 	if (pl->by) {
 		return pl->bypin;
 	}
-	if (sh->npin == 2) {
+	if (sh->npin == 2 || (sh->npin == 1 && !sh->drawing && !sh->flag)) {
 		return 0;
 	}
 	for (size_t p = 0; p < sh->npin; p++) {
@@ -1629,8 +1630,25 @@ static void turn_pin(struct sch_part *q, size_t e, int way)
 	}
 }
 
+// Makes the one pin of part q point the way said: as the part stands if
+// it does so, else mirrored if that does it, which keeps the side of
+// its text, else turned.
+static void face_pin(struct sch_part *q, int way)
+{
+	q->rot = 0;
+	if (sch_pin_at(q, 0).dir == way) {
+		return;
+	}
+	q->mirror = !q->mirror;
+	if (sch_pin_at(q, 0).dir != way) {
+		q->mirror = !q->mirror;
+		turn_pin(q, 0, way);
+	}
+}
+
 // The pin of part q that faces back along dir, its joining pin: one
-// said with by PIN, or the first of two, has the part turned to suit.
+// said with by PIN, or the first of two, has the part turned to suit,
+// and the one pin of a part has it mirrored or turned.
 static size_t entry_pin(struct reader *rd, struct sch_part *q, int dir,
 			const struct place *pl)
 {
@@ -1638,11 +1656,16 @@ static size_t entry_pin(struct reader *rd, struct sch_part *q, int dir,
 	size_t e = joining_pin(q, pl, back);
 
 	if (e == (size_t)-1) {
-		fault(rd->faults, "%s: %s has no pin facing %s", rd->where,
-		      q->name, facing_name(dir));
+		fault(rd->faults, "%s: %s%s has no pin facing %s", rd->where,
+		      q->name,
+		      q->dev->shape->drawing ? ", a drawing and not turned," :
+					       "",
+		      facing_name(dir));
 		return e;
 	}
-	if (sch_pin_at(q, e).dir != back) {
+	if (q->dev->shape->npin == 1) {
+		face_pin(q, back);
+	} else if (sch_pin_at(q, e).dir != back) {
 		turn_pin(q, e, back);
 	}
 	return e;
