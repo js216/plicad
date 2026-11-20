@@ -3604,6 +3604,55 @@ static void add_via(struct router *rt, const struct via_pad *vp,
 	}
 }
 
+// Tells the via at of the pad of vp that stands in no region of its
+// net's plane: the via joins nothing there.
+static void no_region(struct router *rt, const struct via_pad *vp,
+		      const double at[2])
+{
+	const char *net = rt->b.net[vp->net].name;
+
+	if (pcb_region_at(&rt->b, vp->net, -1, at[0], at[1],
+			  rt->b.via_dia / 2)) {
+		return;
+	}
+	pcb_error(&rt->b, 0,
+		  "net %s: the via of %s.%s (%s) at %.3f %.3f stands in no "
+		  "region of its plane; name a thing there in a statement "
+		  "layer NAME plane %s over THING..., or turn the via: via "
+		  "PIN WAY",
+		  net, vp->q->name, vp->q->fp->pad[vp->e->pad].name,
+		  pcb_ref(vp->q), at[0], at[1], net);
+}
+
+// Tells each plated hole of a plane's net that stands in no region of
+// the plane: it needs no via, but joins nothing there.
+static void hole_regions(struct router *rt)
+{
+	for (size_t q = 0; !rt->scope && q < rt->b.npart; q++) {
+		const struct pcb_part *p = &rt->b.part[q];
+
+		for (size_t k = 0; p->placed && p->fp && k < p->fp->npad; k++) {
+			int n = rt->padnet[q][k];
+			struct pcb_spot s;
+
+			pcb_spot(&rt->b, p, k, &s);
+			if (n < 0 || rt->b.net[n].plane < 0 || s.layer >= 0 ||
+			    pcb_region_at(&rt->b, n, -1, s.x, s.y,
+					  (s.w / 2) - SNAP)) {
+				continue;
+			}
+			pcb_error(&rt->b, 0,
+				  "net %s: the hole of %s.%s (%s) at %.3f %.3f "
+				  "stands in no region of its plane; name its "
+				  "part in a statement layer NAME plane %s "
+				  "over THING...",
+				  rt->b.net[n].name, p->name,
+				  p->fp->pad[k].name, pcb_ref(p), s.x, s.y,
+				  rt->b.net[n].name);
+		}
+	}
+}
+
 // Joins the pad of vp, of key, on the top, by a track as wide as its
 // neck, to the nearest copper of its net that reaches the plane: a pad
 // with a via or a hole, or the copper of a via's connection, as a
@@ -3678,7 +3727,7 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 		free(key);
 		return 1; // Kept.
 	}
-	if (vp.s.layer == rt->b.net[n].plane) {
+	if (pcb_region_at(&rt->b, n, vp.s.layer, vp.s.x, vp.s.y, 0)) {
 		if (pcb_relieved(&rt->b, e->part, e->pad)) {
 			struct pcb_track t = { 0 };
 
@@ -3691,6 +3740,7 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 		vp.want = via_way(rt, &vp);
 		if (via_spot(rt, &vp, at, who)) {
 			add_via(rt, &vp, key, at);
+			no_region(rt, &vp, at);
 		} else if (has_link(rt, n, key, 1) ||
 			   (join && decap_way(rt, n, key))) {
 			// The track of a capacitor to its pin is the way of
@@ -3878,6 +3928,22 @@ static int link_via_room(const struct router *rt, long l)
 				     v->net };
 
 		if (v->link == l && !via_room(rt, &d, &who)) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Whether the vias of connection l, of a plane's net, each stand in a
+// region of the plane still.
+static int link_in_region(const struct router *rt, long l)
+{
+	for (size_t i = 0; i < rt->b.nvia; i++) {
+		const struct pcb_via *v = &rt->b.via[i];
+
+		if (v->link == l && rt->b.net[v->net].plane >= 0 &&
+		    !pcb_region_at(&rt->b, v->net, -1, v->x, v->y,
+				   (v->dia / 2) - SNAP)) {
 			return 0;
 		}
 	}
@@ -4132,15 +4198,16 @@ static void keep_links(struct router *rt, const int *fresh, size_t ours)
 		now = pcb_net_pads(&rt->b, (size_t)k, &np);
 		// A block's copper is kept as its lock has it, but for what
 		// breaks the edge rule, which a group alone does not know,
-		// a via with no room among the parts round its block, and
-		// a track where a statement closes the way to its net; a
-		// net that waits keeps none.
+		// a via with no room among the parts round its block, a via
+		// in no region of its plane, and a track where a statement
+		// closes the way to its net; a net that waits keeps none.
 		rt->kept[l] =
 			!net_waits(rt, (size_t)k) &&
 			(l >= ours || (!fresh[k] && now &&
 				       keep_link(rt, (long)l, now, np))) &&
 			link_off_edge(rt, (long)l) &&
 			link_via_room(rt, (long)l) &&
+			link_in_region(rt, (long)l) &&
 			!link_closed(rt, (long)l);
 		for (size_t j = 0; now && j < np; j++) {
 			free(now[j]);
@@ -4438,6 +4505,7 @@ static int pass(const struct pcb_run *r)
 		}
 	}
 	pcb_closed(&rt->b);
+	pcb_regions(&rt->b, !rt->scope);
 	rt->told = pcb_alloc((rt->b.nstmt + 1) * sizeof *rt->told);
 	memset(rt->told, 0, (rt->b.nstmt + 1) * sizeof *rt->told);
 	rt->done = pcb_alloc(rt->b.nnet + 1);
@@ -4461,6 +4529,7 @@ static int pass(const struct pcb_run *r)
 	decap_tracks(rt);
 	route_all(rt, order);
 	plane_vias(rt, order);
+	hole_regions(rt);
 	for (size_t l = rt->nkept; l < rt->b.nlink; l++) {
 		nfresh += rt->b.link[l].net >= 0;
 	}

@@ -32,8 +32,12 @@ A plane layer is the outline 0.3 mm in, cleared by the clearance round
 every hole, via, pad and track not of its net, and round each pad of
 its net that it relieves (a small part's of two pins), which joins it by
 its neck.
+A plane laid over things (pcb(5): layer NAME plane NET over THING...)
+is its region alone: the box of the things, grown by rule planemargin
+and cut to the outline 0.3 mm in, cleared the same way; a layer of
+several regions draws each, under its net.
 Each pad carries its part's name (TO.C) and each object its net (TO.N);
-a plane is one region under its net.
+a plane, or each region of one, is one region under its net.
 .SH EXAMPLES
 pcbgerber -o gerber ch1.pcb < ch1.lock
 .SH SEE ALSO

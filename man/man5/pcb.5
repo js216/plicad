@@ -30,8 +30,10 @@ cutout rect X0 Y0 X1 Y1 [round R]  a hole through the board, edge
 					   like the outline, its corners of
 					   radius R (8 at most)
 layer NAME signal | plane NET        the copper layers, top first
+layer NAME plane NET over THING...   the plane only under the parts
+                                     or groups named
 rule clearance D | track W | via DIA DRILL
-rule viagap D | maskweb D
+rule viagap D | maskweb D | planemargin D
 rule edge D [except PART...]
 footprint MPN FP                     the footprint of a part number
                                      (or of a type, for a part without)
@@ -141,7 +143,79 @@ down it; a contact pad, a footprint's pad without paste, is never
 soldered, and a via may stand in it; maskweb, the
 least web of solder mask between two openings, and between the opening
 of a pad soldered and a via, which the mask covers (0.1); edge, from copper to the
-outline and the cutouts (0.5), but for the parts it excepts.
+outline and the cutouts (0.5), but for the parts it excepts;
+planemargin, how far the region of a plane reaches past the courtyards
+it is laid over (0.5).
+.PP
+A plane statement gives a net copper on a layer: layer NAME plane NET
+gives it the whole layer, and no other plane shares that layer.
+With over, layer NAME plane NET over THING..., the plane covers a
+region only: the box of the things named, each a part (its courtyard)
+or a group (the box of its parts' courtyards, every part whose name
+begins with the group and a dot), grown by rule planemargin on each
+side and cut to the outline and the cutouts as a whole plane is.
+The layer is declared by its first statement, and the order of the
+first statements of the layers is the order of the copper, top first;
+further over statements of the same layer add regions to it, of the same
+net (the regions of one net may overlap, and are one copper where they
+do) or of other nets, so four grounds each lie under their own
+circuit on one inner layer:
+.PP
+.nf
+layer top signal
+layer in1 plane SMPS_GND over ps.sw ps.ctl ps.xfmr
+layer in1 plane 15V_GND over ps.pos ps.neg
+layer in2 plane 19V_GND over ps.bridge
+layer bottom signal
+.fi
+.PP
+A region names no coordinates: it follows its parts when they move.
+A net may have regions on several layers.
+Two regions of two nets on one layer that overlap, or come nearer
+than rule clearance, are a fault that names both statements and how
+far apart they are; the answer is fewer things in one of them (a part
+in place of its group), or a smaller rule planemargin:
+.PP
+.nf
+ps.pcb:9: layer in1 plane 15V_GND over ps.pos ps.neg: its region
+    (of it ps.pos there) overlaps that of line 8 (layer in1 plane
+    SMPS_GND over ps.sw ps.ctl ps.xfmr) (of it ps.ctl there),
+    0.000 mm off; name fewer things in one of them, or set rule
+    planemargin (now 0.500)
+.fi
+.PP
+(on one line).
+After each statement stand its things that alone reach the other
+region, the ones to leave out or name by fewer parts; (the box between
+its things) says that none does, only the box that spans them.
+The regions of one net on one layer are one copper where their boxes
+overlap; two that only stand side by side are joined by a statement
+naming a thing of each.
+A statement naming a thing that is no part or group, or a net not of
+the netlist, is a fault.
+Each pad of the net gets its via by the rule of
+.IR pcbroute (1),
+as the pad of a whole plane's net does; the via joins the plane where
+it stands whole in a region of its net, on any layer.
+A via that stands in no region of its net is a fault of
+.IR pcbroute (1)
+and of
+.IR pcbcheck (1),
+which name the pad and the place; the via is laid all the same, to be
+seen.
+The answer is one more thing in the over statement, the part the pad
+is of or one by it, or the via turned into the region (via PIN WAY).
+A pad on the layer of a region of its net, its middle in the region,
+is in the pour and needs no via.
+A via or hole of another net that stands in a region is cleared from
+it by rule clearance, as from a whole plane.
+In the layout of a block with no fixed part (below) the regions are not
+laid: a via joins the plane anywhere, and the board's round checks it
+against them.
+A block with a fixed part, laid out where it stands, lays each region
+whose things all stand in its round (its own parts and the parts fixed)
+as the board does; a region naming a part of another block is not laid
+there, and is drawn by no plot of the block alone.
 .PP
 A fork statement joins the two pins after to, pins of the net on the
 top, by one connection, a straight track for pads in line with a clear

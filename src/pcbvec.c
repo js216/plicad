@@ -396,6 +396,7 @@ int main(int argc, char **argv)
 	memset(&b, 0, sizeof b);
 	// A block alone: its section of the lock, as its round left it.
 	pcb_read(&b, argv[i], &lib, stdin, group);
+	pcb_regions(&b, 0);
 	pcb_plot(&b, &vec, &v);
 	holes(&v);
 	return b.failed;

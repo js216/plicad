@@ -23,6 +23,16 @@ join where they touch on a layer, vias and holes on every layer, and a
 via or hole of a plane's net, or a pad or track of it on the plane's
 layer, joins the plane (but a pad the plane relieves joins by its neck
 alone).
+A plane laid over things (pcb(5): layer NAME plane NET over THING...)
+is a region, and each region is copper of its own: a via or hole joins
+it only where it stands whole in the region's box, a pad where its
+middle does, a track where an end does, so a net whose regions no
+copper joins is in pieces.
+Two regions of two nets on one layer that overlap or come nearer than
+the clearance are a fault naming both statements, as is a statement
+naming no part, group or net; a via of a plane's net that stands in no
+region of the net is a fault (a via of 6V_GND stands in no region of
+its plane at 68.642 18.431).
 Each net must be one piece and no piece may hold two nets; copper of two
 nets keeps the clearance; copper keeps the edge rule from the outline
 and the cutouts, measured from the copper itself, a track as the

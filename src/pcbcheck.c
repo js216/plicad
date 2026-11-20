@@ -728,24 +728,54 @@ static void pair_gap(struct check *ck, size_t i, size_t j)
 	}
 }
 
-// Joins piece i of copper to the planes it joins (their nodes from
-// base): of its net, through a hole or a via, or a pad or track on the
-// plane's layer; but a pad the plane relieves joins it by its neck
-// alone.
+// Whether piece a of copper stands in region r: a pad's middle, an end
+// of a track, or a via or hole whole.
+static int in_region(const struct item *a, const struct pcb_region *r)
+{
+	const double *c = r->box;
+	double g = a->rect ? 0 : a->r - SLACK;
+	double mx = (a->ax + a->bx) / 2;
+	double my = (a->ay + a->by) / 2;
+
+	if (a->rect || a->layer < 0) {
+		return mx - g >= c[0] && mx + g <= c[2] && my - g >= c[1] &&
+		       my + g <= c[3];
+	}
+	return (a->ax >= c[0] && a->ax <= c[2] && a->ay >= c[1] &&
+		a->ay <= c[3]) ||
+	       (a->bx >= c[0] && a->bx <= c[2] && a->by >= c[1] &&
+		a->by <= c[3]);
+}
+
+// Joins piece i of copper to the regions of the planes it joins (their
+// nodes from base): of its net, a hole or a via that stands in the
+// region, or a pad or track in it on its layer; but a pad the plane
+// relieves joins it by its neck alone.  A via of a plane's net that
+// stands in no region of the net is a fault.
 static void join_planes(struct check *ck, size_t i, size_t base)
 {
 	const struct item *a = &ck->items[i];
+	int in = 0;
 
-	for (size_t l = 0; l < ck->b.nlayer; l++) {
-		const struct pcb_layer *ly = &ck->b.layer[l];
+	for (size_t l = 0; l < ck->b.nregion; l++) {
+		const struct pcb_region *r = &ck->b.region[l];
 
-		if (ly->kind == LAYER_PLANE && ly->net && a->net >= 0 &&
-		    !strcmp(ck->b.net[a->net].name, ly->net) &&
-		    (a->layer < 0 || a->layer == (int)l) &&
+		if (a->net >= 0 && r->net == a->net &&
+		    (a->layer < 0 || a->layer == r->layer) &&
+		    in_region(a, r) &&
 		    !(a->part >= 0 &&
 		      pcb_relieved(&ck->b, (size_t)a->part, (size_t)a->pad))) {
 			ck->up[find(ck, i)] = find(ck, base + l);
+			in = 1;
 		}
+	}
+	if (a->via && !in && ck->b.net[a->net].plane >= 0) {
+		char msg[MSG_LEN];
+
+		(void)snprintf(msg, sizeof msg,
+			       "a via of %s stands in no region of its plane",
+			       ck->b.net[a->net].name);
+		fault(ck, msg, a->ax, a->ay);
 	}
 }
 
@@ -833,13 +863,28 @@ static void check_shorts(struct check *ck)
 
 static void check_copper(struct check *ck)
 {
-	size_t nplane = ck->b.nlayer;
+	size_t nplane = ck->b.nregion;
 	size_t base = ck->nitems;
 
-	// The items, then one node for each plane.
+	// The items, then one node for each region of a plane.
 	ck->up = pcb_alloc((ck->nitems + nplane + 1) * sizeof *ck->up);
 	for (size_t i = 0; i < ck->nitems + nplane; i++) {
 		ck->up[i] = i;
+	}
+	// The regions of one net on one layer that overlap are one copper.
+	for (size_t i = 0; i < nplane; i++) {
+		const struct pcb_region *r = &ck->b.region[i];
+
+		for (size_t j = 0; j < i; j++) {
+			const struct pcb_region *o = &ck->b.region[j];
+
+			if (o->net == r->net && o->layer == r->layer &&
+			    o->box[0] < r->box[2] && r->box[0] < o->box[2] &&
+			    o->box[1] < r->box[3] && r->box[1] < o->box[3]) {
+				ck->up[find(ck, base + i)] =
+					find(ck, base + j);
+			}
+		}
 	}
 	for (size_t i = 0; i < ck->nitems; i++) {
 		for (size_t j = i + 1; j < ck->nitems; j++) {
@@ -1301,8 +1346,7 @@ static int end_ok(const struct check *ck, const struct track_end *te)
 {
 	const struct pcb *b = &ck->b;
 
-	if (b->layer[te->layer].kind == LAYER_PLANE &&
-	    b->net[te->net].plane == te->layer) {
+	if (pcb_region_at(b, te->net, te->layer, te->p.x, te->p.y, 0)) {
 		return 1;
 	}
 	for (size_t v = 0; v < b->nvia; v++) {
@@ -2473,6 +2517,7 @@ int main(int argc, char **argv)
 	memset(&ctx, 0, sizeof ctx);
 	pcb_read(&ctx.b, argv[i], &lib, stdin, NULL);
 	pcb_tell_copies(&ctx.b);
+	pcb_regions(&ctx.b, 1);
 	gather(&ctx);
 	check_copper(&ctx);
 	check_viagap(&ctx);

@@ -37,6 +37,26 @@ Routing is best effort
 the same source and lock need not give the same copper, and later
 routers may be stochastic.
 .PP
+A net of a plane has a whole layer, or regions of layers (pcb(5):
+layer NAME plane NET over THING...).
+A via found for a pad by the rule below, as for any plane, joins the
+plane where it stands whole in a region of its net, on any layer; one
+that stands in none is laid where the rule put it and told as a fault,
+with the statement that is the usual answer; nothing is searched for
+in its place:
+.PP
+.nf
+ps.pcb: net 6V_GND: the via of ps.six.cout.2 (C121) at 68.642 18.431
+    stands in no region of its plane; name a thing there in a
+    statement layer NAME plane 6V_GND over THING..., or turn the
+    via: via PIN WAY
+.fi
+.PP
+(on one line).
+A via kept in the lock that stands in no region now (a statement
+changed, a part moved) is made anew.
+A pad on a layer where a region of its net holds its middle is in the
+pour there, and gets no via.
 Each pad of a net of a plane layer gets a via on a neck track, at a
 place clear of all else, its ring the via gap from the pads of
 its net and the mask web from every opening of the mask: the nearest

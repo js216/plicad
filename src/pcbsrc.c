@@ -35,6 +35,7 @@ enum {
 	PLACE_OF_WORDS = 5, // The words of place PART WAY of PART,
 	PASS_WORDS = 5, // and of pass NET WAY of THING, a cutout's N more;
 	FIX_AT_WORDS = 5, // of fix PART at X Y, before rot and bottom.
+	OVER_WORDS = 5, // The words of layer NAME plane NET over, things more.
 	DECIMAL = 10, // The base of a count.
 	WHY_LEN = 2048, // Room for a fault of a copy.
 	PAD_REC_WORDS = 7, // The words of a pad record of a footprint,
@@ -1250,7 +1251,7 @@ int pcb_relieved(const struct pcb *b, size_t q, size_t k)
 		return 0;
 	}
 	pcb_spot(b, &b->part[q], k, &s);
-	return s.layer == b->net[n].plane;
+	return s.layer >= 0 && pcb_region_at(b, n, s.layer, s.x, s.y, 0);
 }
 
 int pcb_ground(const struct pcb *b, int n)
@@ -1539,20 +1540,53 @@ static void st_cutout(struct pcb *b, const struct pcb_stmt *st)
 	b->ncut += b->ncut < PCB_CUTS;
 }
 
-// The statement layer NAME signal|plane [NET].
+// The statement layer NAME signal | plane NET [over THING...]: a copper
+// layer; or, of a plane, a region of the layer, one more of a layer
+// whose planes are all laid over things.
 static void st_layer(struct pcb *b, const struct pcb_stmt *st)
 {
 	char **w = st->w;
-	struct pcb_layer l;
+	int plane = !strcmp(w[2], "plane");
+	int over = st->n > OVER_WORDS && !strcmp(w[OVER_WORDS - 1], "over");
+	int l = pcb_layer(b, w[1]);
+	struct pcb_layer ly = { NULL, plane ? LAYER_PLANE : LAYER_SIGNAL };
+	struct pcb_region r = { 0, -1, st->line, !over, 0, NULL, NULL, NULL, 0,
+				{ 0 } };
 
-	l.name = pcb_strdup(w[1]);
-	l.kind = !strcmp(w[2], "plane") ? LAYER_PLANE : LAYER_SIGNAL;
-	l.net = st->n > 3 ? pcb_strdup(w[3]) : NULL;
-	if (strcmp(w[2], "plane") != 0 && strcmp(w[2], "signal") != 0) {
-		pcb_error(b, st->line, "a layer is signal or plane NET");
+	if ((!plane && strcmp(w[2], "signal") != 0) ||
+	    (plane && st->n >= OVER_WORDS && !over)) {
+		pcb_error(b, st->line,
+			  "layer NAME signal | plane NET [over THING...]");
+		return;
 	}
-	b->layer = pcb_grow(b->layer, b->nlayer, sizeof *b->layer);
-	b->layer[b->nlayer++] = l;
+	for (size_t i = 0; l >= 0 && i < b->nregion; i++) {
+		over = over && !(b->region[i].layer == l && b->region[i].whole);
+	}
+	if (l >= 0 && (!over || b->layer[l].kind != LAYER_PLANE)) {
+		pcb_error(b, st->line,
+			  "layer %s again: only planes laid over things "
+			  "share a layer",
+			  w[1]);
+		return;
+	}
+	if (l < 0) {
+		ly.name = pcb_strdup(w[1]);
+		b->layer = pcb_grow(b->layer, b->nlayer, sizeof *b->layer);
+		l = (int)b->nlayer;
+		b->layer[b->nlayer++] = ly;
+	}
+	if (!plane || st->n < OVER_WORDS - 1) {
+		return;
+	}
+	r.layer = l;
+	r.name = pcb_strdup(w[3]);
+	r.by = pcb_words(w, st->n);
+	r.thing = (char **)pcb_alloc((size_t)st->n * sizeof *r.thing);
+	for (int i = OVER_WORDS; i < st->n; i++) {
+		r.thing[r.nthing++] = pcb_strdup(w[i]);
+	}
+	b->region = pcb_grow(b->region, b->nregion, sizeof *b->region);
+	b->region[b->nregion++] = r;
 }
 
 // The statement rule edge D [except NET]...: the nets the edge rule
@@ -1594,11 +1628,14 @@ static void st_rule(struct pcb *b, const struct pcb_stmt *st)
 		b->viagap = v[0];
 	} else if (!strcmp(w[1], "maskweb") && n == 3) {
 		b->maskweb = v[0];
+	} else if (!strcmp(w[1], "planemargin") && n == 3) {
+		b->planemargin = v[0];
 	} else if (!strcmp(w[1], "edge") && number(w[2], &b->edge)) {
 		rule_except(b, st);
 	} else {
 		pcb_error(b, st->line,
-			  "rule clearance|track|via|viagap|maskweb|edge ...");
+			  "rule clearance|track|via|viagap|maskweb|"
+			  "planemargin|edge ...");
 	}
 }
 
@@ -2790,6 +2827,7 @@ char *pcb_section(const struct pcb *b, const char *group)
 #define EDGE 0.5
 #define VIAGAP 0.3
 #define MASKWEB 0.1
+#define PLANEMARGIN 0.5
 
 // Reads the statements of the source f, the footprints from fs and the
 // pins of the netlist pending in pd.
@@ -2823,14 +2861,173 @@ static void net_widths(struct pcb *b)
 				b->net[k].width = b->class_width[i];
 			}
 		}
-		for (size_t i = 0; i < b->nlayer; i++) {
-			if (b->layer[i].kind == LAYER_PLANE &&
-			    b->layer[i].net &&
-			    !strcmp(b->layer[i].net, b->net[k].name)) {
-				b->net[k].plane = (int)i;
-			}
+	}
+	for (size_t i = 0; i < b->nregion; i++) {
+		struct pcb_region *r = &b->region[i];
+
+		r->net = (int)net_named(b, r->name);
+		if (r->net >= 0 && (r->whole || b->net[r->net].plane < 0)) {
+			b->net[r->net].plane = r->layer;
 		}
 	}
+}
+
+// The box of the courtyards of the placed parts of thing, a part or a
+// group, taken into box; returns 0 if it names none.
+static int thing_box(const struct pcb *b, const char *thing, double box[4])
+{
+	int any = 0;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+		double t[4];
+
+		if (strcmp(p->name, thing) != 0 && !of_group(p->name, thing)) {
+			continue;
+		}
+		any = 1;
+		if (p->placed && p->fp) {
+			pcb_court(p, t);
+			box[0] = fmin(box[0], t[0]);
+			box[1] = fmin(box[1], t[1]);
+			box[2] = fmax(box[2], t[2]);
+			box[3] = fmax(box[3], t[3]);
+		}
+	}
+	return any;
+}
+
+// Whether a part of thing, a part or a group, is not placed: of a block
+// laid out on the board, one of another block, whose round knows it not.
+static int thing_unplaced(const struct pcb *b, const char *thing)
+{
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+
+		if ((!strcmp(p->name, thing) || of_group(p->name, thing)) &&
+		    !p->unplaced && (!p->placed || !p->fp)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// How far apart boxes a and c are, 0 where they overlap.
+static double boxes_apart(const double a[4], const double c[4])
+{
+	double dx = fmax(fmax(a[0] - c[2], c[0] - a[2]), 0);
+	double dy = fmax(fmax(a[1] - c[3], c[1] - a[3]), 0);
+
+	return hypot(dx, dy);
+}
+
+// The things of region r that alone come nearer the box of region o
+// than the clearance, as words into s of room n: " (of it THING THING
+// there)", or that none does: the box between its things does.
+static void things_near(const struct pcb *b, const struct pcb_region *r,
+			const struct pcb_region *o, char *s, size_t n)
+{
+	size_t len = 0;
+
+	s[0] = 0;
+	for (size_t k = 0; k < r->nthing && len + 1 < n; k++) {
+		double t[4] = { FAR, FAR, -FAR, -FAR };
+
+		thing_box(b, r->thing[k], t);
+		t[0] -= b->planemargin;
+		t[1] -= b->planemargin;
+		t[2] += b->planemargin;
+		t[3] += b->planemargin;
+		if (t[2] >= t[0] && boxes_apart(t, o->box) < b->clearance) {
+			len += (size_t)snprintf(s + len, n - len, "%s%s",
+						len ? " " : " (of it ",
+						r->thing[k]);
+		}
+	}
+	(void)snprintf(len < n ? s + len : s, len < n ? n - len : 1, "%s",
+		       len ? " there)" : " (the box between its things)");
+}
+
+// Tells each region of another net on the layer of region r, before it,
+// that comes nearer it than the clearance, and which things of each
+// reach the other.
+static void regions_apart(struct pcb *b, const struct pcb_region *r)
+{
+	char mine[WHY_LEN];
+	char its[WHY_LEN];
+
+	for (const struct pcb_region *o = b->region; o < r; o++) {
+		double d = boxes_apart(o->box, r->box);
+
+		if (o->layer != r->layer || !strcmp(o->name, r->name) ||
+		    o->box[2] < o->box[0] || d >= b->clearance - EPS) {
+			continue;
+		}
+		things_near(b, r, o, mine, sizeof mine);
+		things_near(b, o, r, its, sizeof its);
+		pcb_error(b, r->line,
+			  "%s: its region%s %s that of line %d (%s)%s, %.3f "
+			  "mm off; name fewer things in one of them, or set "
+			  "rule planemargin (now %.3f)",
+			  r->by, mine, d > 0 ? "comes near" : "overlaps",
+			  o->line, o->by, its, d, b->planemargin);
+	}
+}
+
+void pcb_regions(struct pcb *b, int tell)
+{
+	for (size_t i = 0; i < b->nregion; i++) {
+		struct pcb_region *r = &b->region[i];
+		const double all[4] = { -OUT, -OUT, OUT, OUT };
+		const double none[4] = { FAR, FAR, -FAR, -FAR };
+
+		// A block laid out alone knows no region: its vias are
+		// checked against them on the board.  A block laid out on
+		// the board knows the region of things all placed in its
+		// round, its own parts and the parts fixed.
+		int open = b->group && !b->onboard;
+
+		for (size_t k = 0; !open && b->group && k < r->nthing; k++) {
+			open = thing_unplaced(b, r->thing[k]);
+		}
+		r->open = open && !r->whole;
+		memcpy(r->box, r->whole || open ? all : none, sizeof all);
+		if (tell && r->net < 0 && !r->whole) {
+			pcb_error(b, r->line, "%s: no net %s", r->by, r->name);
+		}
+		for (size_t k = 0; !open && k < r->nthing; k++) {
+			if (!thing_box(b, r->thing[k], r->box) && tell) {
+				pcb_error(b, r->line,
+					  "%s: no part or group %s", r->by,
+					  r->thing[k]);
+			}
+		}
+		if (r->whole || open || r->box[2] < r->box[0]) {
+			continue;
+		}
+		r->box[0] -= b->planemargin;
+		r->box[1] -= b->planemargin;
+		r->box[2] += b->planemargin;
+		r->box[3] += b->planemargin;
+		if (tell) {
+			regions_apart(b, r);
+		}
+	}
+}
+
+const struct pcb_region *pcb_region_at(const struct pcb *b, int n, int l,
+				       double x, double y, double r)
+{
+	for (size_t i = 0; i < b->nregion; i++) {
+		const struct pcb_region *g = &b->region[i];
+
+		if (g->net == n && n >= 0 && (l < 0 || g->layer == l) &&
+		    x - r >= g->box[0] && x + r <= g->box[2] &&
+		    y - r >= g->box[1] && y + r <= g->box[3]) {
+			return g;
+		}
+	}
+	return NULL;
 }
 
 // Whether the width statement st, width PIN PIN W, is of two pins of one
@@ -3042,6 +3239,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	b->edge = EDGE;
 	b->viagap = VIAGAP;
 	b->maskweb = MASKWEB;
+	b->planemargin = PLANEMARGIN;
 	// The project's own footprints come first: those next to the source.
 	fs.dir = (char **)pcb_alloc(fs.ndir * sizeof *fs.dir);
 	fs.dir[0] = pcb_alloc(dn + sizeof(own));
@@ -3097,9 +3295,19 @@ void pcb_free(struct pcb *b)
 	free(b->class_width);
 	for (size_t i = 0; i < b->nlayer; i++) {
 		free(b->layer[i].name);
-		free(b->layer[i].net);
 	}
 	free(b->layer);
+	for (size_t i = 0; i < b->nregion; i++) {
+		struct pcb_region *r = &b->region[i];
+
+		for (size_t k = 0; k < r->nthing; k++) {
+			free(r->thing[k]);
+		}
+		free((void *)r->thing);
+		free(r->name);
+		free(r->by);
+	}
+	free(b->region);
 	for (size_t i = 0; i < b->npart; i++) {
 		struct pcb_part *q = &b->part[i];
 

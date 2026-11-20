@@ -304,6 +304,7 @@ int main(int argc, char **argv)
 	}
 	memset(&b, 0, sizeof b);
 	pcb_read(&b, argv[i], &lib, stdin, NULL);
+	pcb_regions(&b, 0);
 	pcb_plot(&b, &gerber, &g);
 	drill(&g);
 	return b.failed;

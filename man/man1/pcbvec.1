@@ -34,7 +34,9 @@ Each file begins with its layer record, KiCad's name of the layer
 B.Silkscreen, B.Courtyard, Edge.Cuts, Drill), so a viewer knows it by
 what it is, not by its name.
 The records of a part are bracketed by its name, and those of a net by
-its; a plane is a zone of its net; each part's box is named, for
+its; a plane is a zone of its net, and each region of a plane laid
+over things (pcb(5)) a zone of its own, its box cut to the outline;
+each part's box is named, for
 .IR pcbview (1).
 A designator on the silkscreen is a text record of its part, where
 its first stroke stood, of the strokes the Gerber draws for it (a
@@ -50,7 +52,9 @@ its round (pcbplace and pcbroute
 .BR \-g )
 left it: at its origin, or, of a block with a fixed part, where it
 stands among the parts fixed (pcb(5), Blocks); the board's outline and
-planes stay as the source has them, so the block is looked at with
+planes stay as the source has them, but for a plane's region the
+block's round does not lay (of things not all in it, or of any block
+with no fixed part), which is not drawn; so the block is looked at with
 .B vecps \-p
 .IR group .
 .SH EXAMPLES

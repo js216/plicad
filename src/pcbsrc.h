@@ -77,8 +77,8 @@ struct pcb_disk {
 	double x, y, r;
 };
 
-// A net: its name, the plane layer it is on (-1 for none), the width of
-// its tracks and its pads; global, and its class (NULL for none), as the
+// A net: its name, the layer of its plane (of the first region of its
+// plane; -1 for none), the width of its tracks and its pads; global, and its class (NULL for none), as the
 // netlist says.
 struct pcb_net {
 	char *name, *klass;
@@ -90,8 +90,24 @@ struct pcb_net {
 };
 
 struct pcb_layer {
-	char *name, *net;
+	char *name;
 	int kind;
+};
+
+// A region of a plane, of a statement layer NAME plane NET [over
+// THING...], its line and words: its layer, its net (-1 for none of the
+// netlist) and the net's name; whole, the whole layer, or the box of
+// the things named (each a part or a group), their parts' courtyards as
+// they stand, grown by rule planemargin (pcb_regions).  A box of no
+// part placed has box[2] < box[0].  Open, a region of things not all
+// placed in a block's round, not laid there: its box is the whole layer
+// and it is drawn by no plot.
+struct pcb_region {
+	int layer, net, line, whole, open;
+	char *name, *by;
+	char **thing;
+	size_t nthing;
+	double box[4];
 };
 
 // A connection of a net: the copper from one pad to another (a and b,
@@ -169,6 +185,11 @@ struct pcb {
 	size_t nexcept;
 	struct pcb_layer *layer;
 	size_t nlayer;
+	// The regions of the planes, in the order of the source, and how
+	// far one reaches past the courtyards it is laid over.
+	struct pcb_region *region;
+	size_t nregion;
+	double planemargin;
 	struct pcb_part *part;
 	size_t npart;
 	struct pcb_net *net;
@@ -321,6 +342,19 @@ double pcb_edge_dist(const struct pcb *b, int box, const double s[4], double r,
 // thing not placed here, or of a cutout for a group alone, closes
 // nothing.
 void pcb_closed(struct pcb *b);
+// Makes the boxes of the regions of the planes, of the parts as they
+// stand: a whole layer's past any board; of over THING..., the box of
+// the courtyards of the parts named, or of the groups', grown by rule
+// planemargin.  For a group laid out alone every region is open, and
+// for a group laid out on the board each of things not all placed in
+// its round: the regions hold on the board.  With tell, the faults: a thing that is no
+// part or group, a net not of the netlist, and two regions of two nets
+// on one layer nearer than the clearance, naming both statements.
+void pcb_regions(struct pcb *b, int tell);
+// The region of the plane of net n on layer l (on any layer, for l < 0)
+// that holds the disk at (x, y) of radius r, or NULL.
+const struct pcb_region *pcb_region_at(const struct pcb *b, int n, int l,
+				       double x, double y, double r);
 // Whether box c is closed to the tracks of net n.
 int pcb_closed_to(const struct pcb *b, const struct pcb_closed *c, int n);
 // Makes of a box the strip a net passing it on the way (0 right, 1 up,
@@ -469,9 +503,10 @@ int pcb_soldered(const struct pcb_part *q, size_t k);
 // Whether part q is a small part of two pins (each pad 1 mm2 or less: an
 // 0402, an 0603), whose pads must take heat alike when soldered.
 int pcb_small_two_pin(const struct pcb_part *q);
-// Whether pad k of part q stands on a plane of its own net but keeps out
-// of its pour, joined by a neck track instead (a thermal relief): a pad
-// of a small part of two pins, so it heats as its other pad does.
+// Whether pad k of part q stands in a region of the plane of its own
+// net, on its layer, but keeps out of its pour, joined by a neck track
+// instead (a thermal relief): a pad of a small part of two pins, so it
+// heats as its other pad does.
 int pcb_relieved(const struct pcb *b, size_t q, size_t k);
 // Whether net n is a ground: its name holds GND.
 int pcb_ground(const struct pcb *b, int n);
