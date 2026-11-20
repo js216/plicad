@@ -1591,12 +1591,26 @@ static void loop_box(struct reader *rd, const struct sch_hint *h, size_t net,
 	}
 }
 
+static size_t group_len(const char *name);
+
+// Whether hint h closes a loop: it joins two pins of parts of one group,
+// a feedback wire; a wire from group to group closes none.
+static int closes_loop(const struct reader *rd, const struct sch_hint *h)
+{
+	const char *a = rd->s->part[h->part[0]].name;
+	const char *b = rd->s->part[h->part[1]].name;
+	size_t n = group_len(a);
+
+	return n == group_len(b) && !strncmp(a, b, n);
+}
+
 // Whether part k, standing with its lead ld, keeps out of the loops by
 // the room of a body (a branch, by more): each wire said in the source
-// closes a loop through the parts it joins, and the box round its two
-// pins, one unit out from each, and round the parts of its net and
-// their labels, is kept for that net.  A part joined to the net of the
-// wire may stand in it; a wire of another net may cross it.
+// between two parts of one group closes a loop through the parts it
+// joins, and the box round its two pins, one unit out from each, and
+// round the parts of its net and their labels, is kept for that net.  A
+// part joined to the net of the wire may stand in it; a wire of another
+// net may cross it.
 static int out_of_loops(struct reader *rd, size_t k, struct lead ld)
 {
 	const struct sch_part *q = &rd->s->part[k];
@@ -1614,7 +1628,7 @@ static int out_of_loops(struct reader *rd, size_t k, struct lead ld)
 		double b[4];
 
 		if (!rd->placed[h->part[0]] || !rd->placed[h->part[1]] ||
-		    part_on_net(rd, k, net)) {
+		    !closes_loop(rd, h) || part_on_net(rd, k, net)) {
 			continue;
 		}
 		loop_box(rd, h, net, b);
@@ -2091,7 +2105,8 @@ static int branches_fit(struct reader *rd, size_t k)
 
 // Moves where part k stands on part o, op, so that the first pin of k
 // on a net of o lines up with o's pin across the way, and the wire
-// between them runs straight.
+// between them runs straight; pins that flags join take no wire, and
+// line up nothing.
 static void shared_pins(struct reader *rd, size_t k, size_t o,
 			struct of_place *op)
 {
@@ -2105,7 +2120,9 @@ static void shared_pins(struct reader *rd, size_t k, size_t o,
 			struct sch_at b = { 0, 0, 0 };
 
 			if (root(rd, rd->base[k] + p) !=
-			    root(rd, rd->base[o] + r)) {
+				    root(rd, rd->base[o] + r) ||
+			    rd->pins[rd->base[k] + p].flagpart >= 0 ||
+			    rd->pins[rd->base[o] + r].flagpart >= 0) {
 				continue;
 			}
 			q->x = q->y = 0;

@@ -153,8 +153,9 @@ A row that would not be clear so stays as it was laid.
 .B of
 places a part next to another without joining them, at the first place
 out the way said where it, its flags and their text are clear; if the
-two share a net, the first pin of the part on one stands in line with
-the other's across the way, so the wire between them runs straight.
+two share a net by a wire (not by flags), the first pin of the part on
+one stands in line with the other's across the way, so the wire between
+them runs straight; else it stands centered on it.
 A part placed of a group, or of a part of another group, starts a
 block of its own: its group, the parts placed from, beside or between
 its pins and their flags.
@@ -180,9 +181,11 @@ is.
 .B wire
 joins two pins without placing anything; the router finds the path,
 on the side WAY of the two pins if it is said.
-A wire closes a loop: the box round its two pins and the parts of its
-net, with their labels, is kept free of the parts of other nets, so a
-feedback loop stays small and an unrelated branch stands outside it.
+A wire between two parts of one group closes a loop: the box round its
+two pins and the parts of its net, with their labels, is kept free of
+the parts of other nets, so a feedback loop stays small and an
+unrelated branch stands outside it; a wire from group to group closes
+none.
 .BR ground ,
 .BR chassis ,
 .B supply
