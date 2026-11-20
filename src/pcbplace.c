@@ -417,7 +417,10 @@ static void tell_far(const struct placer *pl, const struct pcb_stmt *st,
 {
 	double dist = hypot(x - a->x, y - a->y);
 
-	if (dist <= fmax(a->size, PUSH_FAR) || !a->what[0]) {
+	// With -v any push is told.
+	if ((dist <= fmax(a->size, PUSH_FAR) &&
+	     !(pl->all->verbose && dist > HALF_UNIT)) ||
+	    !a->what[0]) {
 		return;
 	}
 	(void)fflush(stdout);
@@ -570,7 +573,8 @@ static int block_part_clear(const struct placer *pl, size_t i, int board,
 
 // Whether every part of block b stands clear of all outside it (the
 // board's edge too, if board is set); the fault, if not, goes to why.
-static int block_clear_on(struct placer *pl, size_t b, int board, char *why,
+static int block_clear_on(const struct placer *pl, size_t b, int board,
+			  char *why,
 			  size_t n)
 {
 	if (on_via(pl, b, why, n) >= 0) {
@@ -659,7 +663,9 @@ static void ask_block(const struct placer *pl, size_t b, size_t r,
 	a->x = pl->b.part[r].x;
 	a->y = pl->b.part[r].y;
 	a->size = fmax(c[2] - c[0], c[3] - c[1]);
-	if (!block_in_way(pl, b, a->what, sizeof a->what)) {
+	if (!block_in_way(pl, b, a->what, sizeof a->what) &&
+	    block_clear_on(pl, b, 1, a->what,
+			   sizeof a->what)) {
 		a->what[0] = '\0';
 	}
 }
@@ -1631,6 +1637,9 @@ static int push_block_told(struct placer *pl, size_t b, const struct dir *d)
 
 	ask_block(pl, b, r, &a);
 	if (!push_block(pl, b, d)) {
+		pcb_error(&pl->b, pl->b.stmt[pl->stmt_of[r]].line,
+			  "no room for block %s; in the way where it asks: %s",
+			  bl->group, a.what[0] ? a.what : "nothing");
 		return 0;
 	}
 	(void)snprintf(who, sizeof who, "block %s", bl->group);
@@ -1751,10 +1760,9 @@ static int place_block(struct placer *pl, size_t b)
 	}
 	// A fixed root is the mechanics': the block stays where it puts it,
 	// and what it comes on is a fault.
-	if (way >= 0 && !push_block_told(pl, b, &dirs[way])) {
-		pcb_error(&pl->b, pl->b.stmt[pl->stmt_of[r]].line,
-			  "no room for block %s", bl->group);
-	} else if (way < 0) {
+	if (way >= 0) {
+		(void)push_block_told(pl, b, &dirs[way]);
+	} else {
 		char why[NAME_LEN];
 
 		if (!block_clear_why(pl, b, why, sizeof why)) {
