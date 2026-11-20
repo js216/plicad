@@ -64,7 +64,14 @@ opens a page, and the page holds every statement up to the next
 or the end of the file; a file has one page or more, and a statement
 before the first is a fault.
 The pages are numbered by their order in the file, from 1 (99 at
-most): the designators of the fourth page run R401, R402, ....
+most): the designators of the fourth page run R401, R402, ...,
+the page number and two digits, by the order of the parts of one prefix
+in the source.
+A page so holds 99 parts of one prefix.
+If some page of the file holds more, 999 at most, every designator of
+the file has three digits after the page number, on every page: R4001,
+R4002, ..., and C1001 on the first page; so no two pages give one
+designator.
 NAME, a name and no number, once in the file, is the top group of the
 page: its parts are named NAME.group...part,
 as outputs.ch1.gain.rf.

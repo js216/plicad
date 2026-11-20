@@ -36,8 +36,9 @@ The output of a source is always the same: the parts and the pins of a
 net are sorted by designator and pin, the nets by name.
 .PP
 The designators come from the number of the page, its place in the
-file: R401 is the first resistor of the fourth page, counted by columns
-from the left and down each column.
+file: R401 is the first resistor of the fourth page, R4001 in a file
+with a page of over 99 parts of one prefix
+.RI ( sch (5)).
 .SH EXAMPLES
 .nf
 schnet sheet.sch > sheet.nl && netdiff sheet.nl before.nl

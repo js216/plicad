@@ -33,7 +33,8 @@ enum {
 	RIGHT_ANGLE = 90, // A turn, in degrees.
 	WIRE_WORDS = 5, // The words of wire PIN to PIN WAY.
 	DEPTH_NONE = 1073741824, // Deeper than any port.
-	PAGE_REFS = 100, // The designators of a prefix a page.
+	PAGE_REFS = 100, // The designators of a prefix a page,
+	WIDE_REFS = 1000, // and in a file with a page of more parts of one.
 	REF_NUMBER_LEN = 16 // Room for the number of a designator.
 };
 
@@ -254,6 +255,13 @@ struct reader {
 	size_t *trace_part;
 	size_t ntraces;
 	char **trace_text;
+	// The parts of each prefix of the page of the file being read
+	// over, and whether some page holds more of one than two digits
+	// number.
+	char **count_prefix;
+	int *count;
+	size_t ncount;
+	int wide;
 };
 
 // Reads the shape NAME.sym: its records (schsym(5)), a line each, or
@@ -4094,9 +4102,13 @@ static void make_nets(struct reader *rd)
 }
 
 // Gives each part its designator: its prefix and the page number times
-// 100 plus its count among the parts of that prefix.
+// 100 plus its count among the parts of that prefix; times 1000 on
+// every page of a file with a page that holds over 99 parts of one
+// prefix.
 static void designate(struct reader *rd, struct sch *s)
 {
+	int refs = rd->wide ? WIDE_REFS : PAGE_REFS;
+
 	for (size_t i = 0; i < s->npart; i++) {
 		struct sch_part *q = &s->part[i];
 		int k = 1;
@@ -4111,14 +4123,14 @@ static void designate(struct reader *rd, struct sch *s)
 			k += !o->dev->shape->flag &&
 			     !strcmp(o->dev->prefix, q->dev->prefix);
 		}
-		if (k > PAGE_REFS - 1) {
-			fault(rd->faults, "%s: more than 99 parts of prefix %s",
-			      s->file, q->dev->prefix);
+		if (k > refs - 1) {
+			fault(rd->faults, "%s: more than %d parts of prefix %s",
+			      s->file, refs - 1, q->dev->prefix);
 		}
 		n = strlen(q->dev->prefix) + REF_NUMBER_LEN;
 		q->ref = sch_alloc(n);
 		(void)snprintf(q->ref, n, "%s%d", q->dev->prefix,
-			       (s->page * PAGE_REFS) + k);
+			       (s->page * refs) + k);
 	}
 }
 
@@ -4142,6 +4154,14 @@ static void forget(struct reader *rd)
 		free(rd->laters[i].scope);
 		free(rd->laters[i].name);
 	}
+	for (size_t i = 0; i < rd->ncount; i++) {
+		free(rd->count_prefix[i]);
+	}
+	free((void *)rd->count_prefix);
+	free(rd->count);
+	rd->count_prefix = NULL;
+	rd->count = NULL;
+	rd->ncount = 0;
 	free(rd->pins);
 	free(rd->base);
 	free(rd->placed);
@@ -4162,6 +4182,76 @@ static void forget(struct reader *rd)
 	rd->aliases = NULL;
 	rd->laters = NULL;
 	rd->npins = rd->naliases = rd->nlaters = 0;
+}
+
+// The value of a part statement w[0] .. w[n-1], its first word past
+// the name that is no other word of the statement, or NULL.
+static const char *value_word(char **w, int n)
+{
+	for (int i = 2; i < n; i++) {
+		if (!strcmp(w[i], "rating") || !strcmp(w[i], "mpn") ||
+		    !strcmp(w[i], "side") || !strcmp(w[i], "beside")) {
+			i++;
+		} else if (!strcmp(w[i], "between")) {
+			i += 4;
+		} else if (dir_word(w[i]) >= 0) {
+			i += 2;
+		} else if (strcmp(w[i], "flip") != 0 &&
+			   strcmp(w[i], "bottom") != 0) {
+			return w[i];
+		}
+	}
+	return NULL;
+}
+
+// Counts the statement w[0] .. w[n-1] of any page of the file, if it is
+// a part statement, among the parts of its prefix on its page: a page
+// with over 99 of one makes the designators of the whole file wide.
+// Every page read counts the whole file alike, so all number alike.
+static void count_part(struct reader *rd, char **w, int n)
+{
+	static const char *const said[] = { "group", "end",   "note",
+					    "port",  "nc",    "class",
+					    "about", "wire",  "field",
+					    "title", "sheet", "scale" };
+	const struct sch_shape *sh = NULL;
+	const char *value = NULL;
+	const char *prefix = NULL;
+	char *table = NULL;
+	size_t i = 0;
+
+	for (i = 0; i < sizeof said / sizeof *said; i++) {
+		if (!strcmp(w[0], said[i])) {
+			return;
+		}
+	}
+	if (n < 2 || !is_symbol(rd, w[0])) {
+		return;
+	}
+	sh = shape(rd, rd->s->lib, rd->s->nlib, w[0], rd->where);
+	if (sh->flag) {
+		return;
+	}
+	value = value_word(w, n);
+	table = value ? find_table(rd, value) : NULL;
+	prefix = sh->prefix;
+	if (table) {
+		prefix = device(rd, rd->s->lib, rd->s->nlib, table, rd->where)
+				 ->prefix;
+		free(table);
+	}
+	for (i = 0; i < rd->ncount && strcmp(rd->count_prefix[i], prefix) != 0;
+	     i++) {
+	}
+	if (i == rd->ncount) {
+		rd->count_prefix = (char **)grow((void *)rd->count_prefix, i,
+						 sizeof *rd->count_prefix);
+		rd->count = grow(rd->count, i, sizeof *rd->count);
+		rd->count_prefix[i] = sch_strdup(prefix);
+		rd->count[i] = 0;
+		rd->ncount++;
+	}
+	rd->wide = rd->wide || ++rd->count[i] > PAGE_REFS - 1;
 }
 
 // A page being read: its index k, whether a port statement is open, and
@@ -4294,6 +4384,9 @@ static void page_record(struct reader *rd, char **w, int n,
 	if (!strcmp(w[0], "page")) {
 		add_page(rd, w, n, ps);
 		ps->open = 0;
+		for (size_t i = 0; i < rd->ncount; i++) {
+			rd->count[i] = 0; // Each page counts its own.
+		}
 		if (s->npages == k + 1) {
 			s->page = s->pages[k].num;
 			free(s->name);
@@ -4312,6 +4405,7 @@ static void page_record(struct reader *rd, char **w, int n,
 		return;
 	}
 	note_port(rd, &s->pages[s->npages - 1], w, n, &ps->open);
+	count_part(rd, w, n);
 	if (s->npages != k + 1) {
 		return;
 	}
@@ -4430,9 +4524,9 @@ int sch_read(struct sch *s, const char *file, size_t k, struct sch_lib *lib)
 	}
 	resolve_all(rd);
 	common_ferrite(rd);
+	designate(rd, s);
 	place_all(rd);
 	make_nets(rd);
-	designate(rd, s);
 	tell_traces(rd);
 	forget(rd);
 	faults = rd->faults;
