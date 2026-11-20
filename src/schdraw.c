@@ -167,10 +167,13 @@ struct draw {
 	// The grid of the router: the bodies, the pins (the net of each, -1
 	// none, -2 a pin on no net) and the edges (the group whose wire
 	// takes each, -1 none): edge 2a runs right from point a, edge 2a+1
-	// up; and the edges within the room of a text (etext).
+	// up; and the edges within the room of a text (etext).  The points
+	// of the lead of a part hung near its pin (lead): a wire crosses
+	// there at no cost.
 	int x0, y0, w, h;
 	unsigned char *blocked;
 	unsigned char *etext;
+	unsigned char *lead;
 	int *pinnet;
 	int *eown;
 	struct group *groups;
@@ -328,6 +331,30 @@ static void mark_pins(struct draw *dr, size_t i)
 	}
 }
 
+// Marks the points of the leads of the parts hung near their pins: of
+// each such wire of the source, from the pin of the part straight out
+// to the line of the pin it hangs from.
+static void mark_leads(struct draw *dr)
+{
+	for (size_t h = 0; h < dr->sch.nhint; h++) {
+		const struct sch_hint *hn = &dr->sch.hint[h];
+		struct sch_at a = { 0, 0, 0 };
+		struct sch_at b = { 0, 0, 0 };
+
+		if (!hn->near) {
+			continue;
+		}
+		a = sch_pin_at(&dr->sch.part[hn->part[0]], hn->pin[0]);
+		b = sch_pin_at(&dr->sch.part[hn->part[1]], hn->pin[1]);
+		while (inside(dr, b.x, b.y) &&
+		       (b.dir % 2 ? b.y != a.y : b.x != a.x)) {
+			dr->lead[idx(dr, b.x, b.y)] = 1;
+			b.x += way_dx[b.dir];
+			b.y += way_dy[b.dir];
+		}
+	}
+}
+
 // Sets up the grid: its extent, the bodies and the pins.
 static void grid(struct draw *dr)
 {
@@ -344,6 +371,7 @@ static void grid(struct draw *dr)
 	dr->h = e[3] - e[1] + 2 * MARGIN + 1;
 	n = (size_t)dr->w * (size_t)dr->h;
 	dr->blocked = sch_alloc(n);
+	dr->lead = sch_alloc(n);
 	dr->pinnet = sch_alloc(n * sizeof *dr->pinnet);
 	dr->eown = sch_alloc(2 * n * sizeof *dr->eown);
 	for (size_t i = 0; i < n; i++) {
@@ -356,6 +384,7 @@ static void grid(struct draw *dr)
 	for (size_t i = 0; i < dr->sch.npart; i++) {
 		mark_pins(dr, i);
 	}
+	mark_leads(dr);
 }
 
 // A point of the grid.
@@ -567,11 +596,13 @@ static int stray(const struct keep *k, struct gpt p)
 
 // A path to route: of group g, from the pin s to its tree: a point of
 // its wires where a T may be made, or, if the tree has no wire yet (t.x
-// not INT_MIN), the pin t; kept to the side k, if any.
+// not INT_MIN), the pin t; kept to the side k, if any.  A free leg, the
+// lead of a part hung near its pin, crosses other wires at no cost.
 struct leg {
 	int g;
 	struct sch_at s, t;
 	const struct keep *k;
+	int free;
 };
 
 // Starts the search of the leg lg: the point out from its pin, if a
@@ -630,8 +661,10 @@ static int step_cost(const struct draw *dr, const struct leg *lg, int s,
 	if (bm && (bits(bm) > 2 || (bm & way_bit((nd + 2) % 4)))) {
 		return -1;
 	}
-	c = dr->cost[s] + STEP + (nd != d ? BEND : 0) + (crossing ? CROSS : 0) +
-	    near_cost(dr, p, gr) + stray(lg->k, p);
+	c = dr->cost[s] + STEP + (nd != d ? BEND : 0) +
+	    (crossing && !lg->free && !dr->lead[b] ? CROSS : 0) +
+	    near_cost(dr, p, gr) +
+	    stray(lg->k, p);
 	if (bm && (next_to_dot(dr, p) || next_to_pin(dr, p))) {
 		c += CROWD;
 	}
@@ -793,7 +826,7 @@ static int route_hints(struct draw *dr, size_t g, struct group_pins *gp,
 		long a = hint_pin(dr, gr, hn, 0);
 		long b = hint_pin(dr, gr, hn, 1);
 		struct keep k = { 0, { 0, 0 }, { 0, 0 } };
-		struct leg lg = { (int)g, to_tree, to_tree, &k };
+		struct leg lg = { (int)g, to_tree, to_tree, &k, hn->near };
 
 		if (a < 0 || b < 0 || (gp->done[a] && gp->done[b])) {
 			continue;
@@ -842,7 +875,7 @@ static void route_spine(struct draw *dr, size_t g, struct group_pins *gp,
 		}
 	}
 	if (far > 0) {
-		struct leg lg = { (int)g, p[sj], p[si], NULL };
+		struct leg lg = { (int)g, p[sj], p[si], NULL, 0 };
 
 		if (route(dr, &lg)) {
 			gp->done[si] = gp->done[sj] = 1;
@@ -880,7 +913,7 @@ static int route_rest(struct draw *dr, size_t g, struct group_pins *gp,
 {
 	for (;;) {
 		size_t best = nearest_pin(gp);
-		struct leg lg = { (int)g, to_tree, to_tree, NULL };
+		struct leg lg = { (int)g, to_tree, to_tree, NULL, 0 };
 
 		if (best == gp->m) {
 			return 1;
@@ -3843,6 +3876,7 @@ static void clear_page(struct draw *dr)
 	free(dr->groups);
 	free(dr->labels);
 	free(dr->blocked);
+	free(dr->lead);
 	free(dr->etext);
 	free(dr->pinnet);
 	free(dr->eown);
@@ -3858,6 +3892,7 @@ static void clear_page(struct draw *dr)
 	dr->groups = NULL;
 	dr->labels = NULL;
 	dr->blocked = NULL;
+	dr->lead = NULL;
 	dr->etext = NULL;
 	dr->pinnet = dr->eown = NULL;
 	dr->heap = dr->cost = dr->from = NULL;

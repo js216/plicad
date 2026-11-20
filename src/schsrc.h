@@ -117,10 +117,13 @@ struct sch_net {
 };
 
 // A wire said in the source between two pins, with the side its path
-// keeps to (SCH_R ... SCH_D), or -1.
+// keeps to (SCH_R ... SCH_D), or -1; or the lead of a part hung near
+// its pin, from that pin to the part's, which crosses the wires of the
+// other pins at no cost (near).
 struct sch_hint {
 	size_t part[2], pin[2];
 	int side;
+	int near;
 };
 
 // A page of the file: its number (its place in the file) and name, the line of its page

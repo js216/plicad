@@ -43,7 +43,8 @@ PLACE is one of
 .PP
 .RS
 .nf
-WAY from PIN [by PIN]   joined to the pin
+WAY from PIN [near] [by PIN]
+                        joined to the pin
 WAY of PART             next to the part, not joined
 beside PART [WAY]       in parallel with the part
 between PIN and PIN WAY [by PIN]
@@ -166,6 +167,16 @@ pins that a wire or a port takes on, so their wires turn before it in
 the pins' order.
 So no lead crosses another, and a part placed next to another leaves
 room for its branches.
+.B near
+hangs such a branch right at its pin instead: three units out along
+the pin's lead, and out the way said past the next rows of the other
+pins in use where it and a flag at its end have room, its lead across
+their wires, a crossing that costs neither wire anything.
+Use it for a pull resistor on a pin in the middle of a bus whose lines
+run straight on to another part and never turn: resistor rp 10.0K near
+up from u.d4.
+With any other placement it is a fault, and a part that continues the
+line of its pin stands as without it.
 .B beside
 lays a part of the same shape in parallel, pin to pin: below one lying
 across and right of one standing, or above and left if there is no

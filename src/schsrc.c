@@ -668,6 +668,7 @@ struct place {
 	int kind, dir, line;
 	char *by; // The pin of the part said to join by, or NULL,
 	size_t bypin; // and its index.
+	int near; // Whether it hangs right at its pin, said near.
 	char *ref[2], *scope;
 	size_t pid[2], part; // The pins or the part it is placed against.
 	char *group; // Or the group, as its path and a dot ("ch1.").
@@ -735,6 +736,7 @@ enum { ROOT_GAP = 6 }; // Right of all placed, a part against nothing.
 enum { BOTTOM_GAP = 6 }; // From the drawing down to the row at the bottom.
 enum { UNIT_PASSES = 8 }; // The most passes that stand the units apart.
 enum { PORT_OFF = 3 }; // From its pin out to a port with no branches.
+enum { FLAG_ROWS = 2 }; // The rows a flag takes past the end of a part.
 
 // Whether buf is a record clear KIND D: its KIND into kind, D into *d.
 static int clear_record(const char *buf, char kind[KIND_LEN], double *d)
@@ -1946,12 +1948,69 @@ static int beyond(struct reader *rd, size_t pid, int dir)
 	return off + on;
 }
 
-// The first place along the lead of pin pid, pointing pd, that a part
-// placed from it the way dir tries.
-static int from_start(struct reader *rd, size_t pid, int dir, int pd)
+// How far out the way dir from the lead of pin pid a part hung near the
+// pin stands, its lead across the wires of the other pins: the least
+// from FIRST on that leaves the rows of the pins in use of the pin's
+// part that point its way free, from the part's own pin on through its
+// length len and FLAG_ROWS more, for a flag at its far end.  Past the
+// last such pin every row is free.
+static int near_out(const struct reader *rd, size_t pid, int dir, int len)
 {
-	if (dir != pd) {
+	size_t k = rd->pins[pid].part;
+	const struct sch_part *q = &rd->s->part[k];
+	struct sch_at at = sch_pin_at(q, rd->pins[pid].pin);
+	int out = FIRST;
+
+	for (int more = 1; more;) {
+		more = 0;
+		for (size_t i = rd->base[k];
+		     i < rd->base[k] + q->dev->shape->npin; i++) {
+			struct sch_at b = sch_pin_at(q, rd->pins[i].pin);
+			int d = (way_dx[dir] * (b.x - at.x)) +
+				(way_dy[dir] * (b.y - at.y));
+
+			if (rd->pins[i].used && ahead(rd, pid, i, dir) &&
+			    d >= out && d <= out + len + FLAG_ROWS) {
+				out = d + 1;
+				more = 1;
+			}
+		}
+	}
+	return out;
+}
+
+// How far part q, at the origin, reaches the way dir past its pin e.
+static int reach_past(const struct sch_part *q, size_t e, int dir)
+{
+	struct sch_at at = sch_pin_at(q, e);
+	double b[4];
+	double far = 0;
+
+	sch_box(q, b);
+	far = dir == SCH_R ? b[2] - at.x :
+	      dir == SCH_U ? b[3] - at.y :
+	      dir == SCH_L ? at.x - b[0] :
+			     at.y - b[1];
+	for (size_t p = 0; p < q->dev->shape->npin; p++) {
+		struct sch_at o = sch_pin_at(q, p);
+
+		far = fmax(far, (way_dx[dir] * (o.x - at.x)) +
+					(way_dy[dir] * (o.y - at.y)));
+	}
+	return up_int(far);
+}
+
+// The first place along the lead of pin pid, pointing pd, that a part
+// placed from it the way dir tries; a part hung near its pin takes no
+// room for the other pins of the pin's part.
+static int from_start(struct reader *rd, size_t pid, int dir, int pd,
+		      int near)
+{
+	if (dir != pd && !near) {
 		return beyond(rd, pid, dir);
+	}
+	if (dir != pd) {
+		return rd->pins[pid].reach ? rd->pins[pid].reach + STEP : HANG;
 	}
 	if (rd->pins[pid].reach) {
 		return rd->pins[pid].reach + STEP;
@@ -1972,6 +2031,7 @@ static int place_from(struct reader *rd, size_t k)
 	int dir = pl->dir;
 	int start = 0;
 	int past = 0;
+	int out = FIRST; // From the lead out to a part hung across it.
 	size_t entry = entry_pin(rd, q, dir, pl);
 
 	if (entry == (size_t)-1) {
@@ -2003,7 +2063,10 @@ static int place_from(struct reader *rd, size_t k)
 		ex = pin_at.x;
 		ey = pin_at.y;
 	}
-	start = from_start(rd, pl->pid[0], dir, pd);
+	start = from_start(rd, pl->pid[0], dir, pd, pl->near);
+	if (pl->near && dir != pd) {
+		out = near_out(rd, pl->pid[0], dir, reach_past(q, entry, dir));
+	}
 	for (int off = start;; off++) {
 		int tx = 0;
 		int ty = 0;
@@ -2019,8 +2082,8 @@ static int place_from(struct reader *rd, size_t k)
 			tx = px + way_dx[dir] * off;
 			ty = py + way_dy[dir] * off;
 		} else {
-			tx = px + way_dx[pd] * off + way_dx[dir] * FIRST;
-			ty = py + way_dy[pd] * off + way_dy[dir] * FIRST;
+			tx = px + way_dx[pd] * off + way_dx[dir] * out;
+			ty = py + way_dy[pd] * off + way_dy[dir] * out;
 		}
 		q->x = tx - ex;
 		q->y = ty - ey;
@@ -2975,7 +3038,8 @@ static void bar_hints(struct reader *rd, size_t b, const struct row *rw)
 		for (size_t p = 0; p < rd->s->part[b].dev->shape->npin; p++) {
 			struct sch_hint h = { { rw->k[i], rw->k[i + 1] },
 					      { p, p },
-					      -1 };
+					      -1,
+					      0 };
 
 			rd->s->hint = grow(rd->s->hint, rd->s->nhint,
 					   sizeof *rd->s->hint);
@@ -3435,6 +3499,32 @@ static void units_apart(struct reader *rd)
 	free(set);
 }
 
+// Says the lead of each part hung near its pin, across the pin's way,
+// as a wire from the pin to the part's: the drawing lays it first, and
+// lets it cross the wires of the other pins.
+static void near_leads(struct reader *rd)
+{
+	for (size_t k = 0; k < rd->s->npart; k++) {
+		const struct place *pl = &rd->places[k];
+		const struct pinrec *a = NULL;
+		struct sch_hint h = { { 0, k }, { 0, 0 }, -1, 1 };
+
+		if (!rd->placed[k] || pl->kind != FROM || !pl->near) {
+			continue;
+		}
+		a = &rd->pins[pl->pid[0]];
+		if (pl->dir == sch_pin_at(&rd->s->part[a->part], a->pin).dir) {
+			continue;
+		}
+		h.part[0] = a->part;
+		h.pin[0] = a->pin;
+		h.pin[1] = joining_pin(&rd->s->part[k], pl, (pl->dir + 2) % 4);
+		rd->s->hint =
+			grow(rd->s->hint, rd->s->nhint, sizeof *rd->s->hint);
+		rd->s->hint[rd->s->nhint++] = h;
+	}
+}
+
 static void place_all(struct reader *rd)
 {
 	units(rd);
@@ -3447,6 +3537,7 @@ static void place_all(struct reader *rd)
 	units_apart(rd);
 	place_bottom(rd);
 	place_flags(rd);
+	near_leads(rd);
 	for (size_t k = 0; k < rd->s->npart; k++) {
 		if (!rd->placed[k] && !rd->dead[k] &&
 		    !rd->s->part[k].dev->shape->flag) {
@@ -3460,7 +3551,7 @@ static void place_all(struct reader *rd)
 
 // Reads a part statement: KIND NAME [VALUE] [rating R] [mpn M]
 // [side WAY] [flip] [WAY from PIN | beside PART [WAY] | WAY of PART |
-// between PIN and PIN WAY | bottom] [by PIN].
+// between PIN and PIN WAY | bottom] [near] [by PIN].
 // Whether a value is as sch(5) has it for the kind: a resistor's, a
 // capacitor's or an inductor's a number with its capital unit letter
 // right after it (100R, 10.0K, 120P, 1.5U); any other kind's anything.
@@ -3581,6 +3672,10 @@ static int read_part_words(struct reader *rd, char **w, int n,
 
 		if (!strcmp(w[i], "flip")) {
 			q->flip = 1;
+			continue;
+		}
+		if (!strcmp(w[i], "near")) {
+			pl->near = 1;
 			continue;
 		}
 		if (lacks_word(w, n, i)) {
@@ -3723,6 +3818,11 @@ static void read_part(struct reader *rd, struct sch_shape *sh, char **w, int n)
 		q.flip = 0;
 	}
 	if (pl.by && !by_pin(rd, &q, &pl)) {
+		free_draft(&q, &pl);
+		return;
+	}
+	if (pl.near && pl.kind != FROM) {
+		fault(rd->faults, "%s: near goes with from", rd->where);
 		free_draft(&q, &pl);
 		return;
 	}
@@ -4196,6 +4296,7 @@ static void resolve_later(struct reader *rd, size_t i)
 		h.part[1] = rd->pins[b].part;
 		h.pin[1] = rd->pins[b].pin;
 		h.side = l->side;
+		h.near = 0;
 		rd->s->hint =
 			grow(rd->s->hint, rd->s->nhint, sizeof *rd->s->hint);
 		rd->s->hint[rd->s->nhint++] = h;
@@ -4538,6 +4639,7 @@ static const char *value_word(char **w, int n)
 		} else if (dir_word(w[i]) >= 0) {
 			i += 2;
 		} else if (strcmp(w[i], "flip") != 0 &&
+			   strcmp(w[i], "near") != 0 &&
 			   strcmp(w[i], "bottom") != 0) {
 			return w[i];
 		}
