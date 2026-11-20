@@ -4,13 +4,29 @@
 .TH PCB-HOWTO 7
 .SH NAME
 pcb-howto \- laying out a board from its schematic, on one page
+.SH DESCRIPTION
+A page or board is never placed and routed in one go: it is laid out
+block by block, each group of the schematic alone, inside out, the
+deepest first, then the groups of blocks, last the board, where the
+blocks are rigid and only the nets between them are routed.
+A place statement of a part of a group in the board's round is a fault
+of every program, and the board's round is not laid out while it
+stands (pcb(5), Blocks).
 .SH THE LOOP
 .PD 0
 .IP 1. 3
 In one call, read this page and the notes of the groups to lay out, in
 the schematic source: grep -nE '^ *(group|note|end)' board.sch.
-.IP 2. 3
-Write the statements of one block.
+Write the block list, before any place statement: one block line for
+each group of the schematic, mirroring its tree (block main.filt, block
+main.filt.amp for a group amp in filt), but a group of one or two
+parts that hangs from the pins of a part of another group, as a
+decoupling capacitor: it is laid out loose in the round of the block
+round it.
+Such a group belongs in the schematic inside the group of the part it
+hangs from; a sibling of it (main.byp beside main.ctl) makes a block of
+its own, and its parts placed from pins outside it are two roots, a
+fault: move the group into the other in the schematic.
 A block alike is a copy: write the first, then one line for each
 other, block GROUP as GROUP, and place its root (fix main.ch2.jack.j
 at ...); the copy needs no other statement.
@@ -19,20 +35,39 @@ block main.ch1
 block main.ch2 as main.ch1
 block main.ch3 as main.ch1
 .fi
+.IP 2. 3
+Write the statements of the deepest blocks, one block at a time, and
+lay each out alone in the same call: append with a here-document
+(cat >> board.pcb <<'EOF'), then
+pcbplace -g GROUP board.pcb board.lock | pcbroute -g GROUP board.pcb
+> new.lock and move new.lock over board.lock.
+Review each against its group's notes (step 5), then go on to the
+blocks round them, each laid out the same way with the blocks in it
+rigid, as their sections have them.
 .IP 3. 3
-Write and run in the same call: append with a here-document
-(cat >> board.pcb <<'EOF'), then make: pcbplace and pcbroute into
+Last the board's round, with make: pcbplace and pcbroute into
 board.lock, then pcbcheck board.pcb < board.lock.
+It holds the fixed mechanics, the blocks placed whole by their roots'
+statements, and the statements of the nets between the blocks.
 .IP 4. 3
-Fix what the faults name, and run again.
+Fix what the faults and notes name, and run again.
+A note that a group has parts loose in a block's round says to make it
+a block: add its block line and lay it out with -g first.
 Give each block a group ref for its designators (ref main.filt below),
 and fix each shrunk designator by its hint: its ref line, else make room
 where it says what is in the way; never ask for a smaller size.
 Placement and routing are best effort: the same source and lock need
 not give the same places or copper, so judge the board by its check.
+A block's round sees its own parts alone (and, of a block with a fixed
+part, the parts fixed): a part placed without rot is turned by its pads'
+nets to the parts of its round, a part near a pin takes the nearest room
+of that round, and a via goes where that round has room.
+Where a part of the round round it needs that place, say it: the rot of
+the part, the place of a part by another (up of ... by PIN), via PIN
+WAY.
 .IP 5. 3
-When it checks clean (pcbcheck prints nothing and exits 0), render the
-block, from the directory of the board's vec files:
+When a block, or the board, checks clean (pcbcheck prints nothing and
+exits 0), render it from the directory of the board's vec files:
 .RS
 .nf
 vecps -p GROUP edge.vec=.5,.5,.5,line top.vec=.8,.2,.2 \e
@@ -45,9 +80,19 @@ connects to, no detours, vias straight out of their pads, no doubled
 tracks, designators readable.
 Fix what it shows, and run again.
 .IP 6. 3
-Go on to the next block, or stop after the last, when it checks clean
-and reads right.
+Go on to the next block, or stop after the board's round, when it
+checks clean and reads right.
 .PD
+.SS Blocks with fixed parts
+A block holding a part the mechanics fix (fix statements, a connector,
+a TO-220 on the chassis wall, mounting holes) is laid out where it
+stands, on the board: its fixed parts where the fix statements put
+them, its other parts placed against its own parts or against parts
+fixed outside it, its round with the outline and the cutouts, routing,
+in a block in no other block, its nets to parts fixed outside any block
+too (so a pair from a fixed header to a fixed trimmer is routed in the
+round of the block holding the trimmer).
+It never moves; the rounds round it place their parts clear of it.
 .SH EXAMPLE
 An op amp, its feedback resistor between amp.in- and amp.out (so
 main.filt.rf.2 is on the output) and a capacitor at its supply pin v+,

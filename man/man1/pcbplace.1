@@ -21,6 +21,11 @@ pcbplace \- place the parts of a board
 ]
 .RI > new.lock
 .SH DESCRIPTION
+A board is laid out block by block, never in one go: each group of
+the schematic alone with
+.BR \-g ,
+the deepest first, the board's round last (pcb(5), Blocks;
+pcb-howto(7)).
 .I Pcbplace
 reads the board source,
 .IR pcb (5),
