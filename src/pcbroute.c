@@ -31,6 +31,8 @@
 //                          longest, GAP (rule clearance) apart
 //   pass NET WAY of THING  no track of the net passes the cutout, part
 //                          or group on the side opposite WAY
+//   clear PART|GROUP       no track of a net with no pad on the part
+//                          in its courtyard, a group's parts'
 //   via PIN WAY            the via of a pin of a plane net goes that way
 // A net of a plane layer gets a via by each of its pads, on a neck
 // track, the nearest place clear of all else straight out of the pad,
@@ -598,10 +600,16 @@ static void window_closed(struct router *rt, const struct conn *cn,
 			  const struct win_of *wo)
 {
 	for (size_t i = 0; i < rt->b.nclosed; i++) {
+		const struct pcb_closed *c = &rt->b.closed[i];
 		struct mark mk = { { 0 }, 0, hypot(cn->w / 2, wo->h) + SNAP };
 
-		if (rt->b.closed[i].net == cn->net) {
-			memcpy(mk.box, rt->b.closed[i].box, sizeof mk.box);
+		// One in the window, before whose nets it is closed to.
+		if (c->box[0] - mk.d < cx(rt, WIN) &&
+		    c->box[2] + mk.d > cx(rt, 0) &&
+		    c->box[1] - mk.d < cy(rt, WIN) &&
+		    c->box[3] + mk.d > cy(rt, 0) &&
+		    pcb_closed_to(&rt->b, c, cn->net)) {
+			memcpy(mk.box, c->box, sizeof mk.box);
 			mark_box(rt, &mk);
 		}
 	}
@@ -2837,7 +2845,7 @@ static int pair_room(struct router *rt, int a, const struct pair *one)
 	const double *x = one->shut;
 	struct pcb_closed c = { { x[0] - one->d, x[1] - one->d, x[2] + one->d,
 				  x[3] + one->d },
-				a, 0, NULL };
+				a, 0, NULL, 0 };
 	static char by[] = "the room of its pair";
 	const char *who = "";
 	int ok = 0;

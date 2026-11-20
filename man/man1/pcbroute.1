@@ -141,6 +141,14 @@ saw is none, a section fails.
 Then, or with no way found, the joints are points of the straight line
 between the ends instead, as few as keep each section that short, each
 slid across the line by up to 1.5 mm off copper and out of cutouts.
+No track enters the courtyard of a part a
+.B clear
+statement names
+.RI ( pcb (5))
+unless its net has a pad on that part: the courtyard is closed to the
+other nets as the strip of a pass statement is, a connection of the
+lock with a track in it is made anew, a block's too, and a copy of a
+block takes the statement from its source.
 A track leaves and enters a pad any of the eight ways, whatever its
 shape, the way of the cheapest path, and turns only outside it; pads in
 line are joined by one straight track through their centers.

@@ -2145,7 +2145,7 @@ static int copy_alike(struct pcb *b, struct pcb_copy *cp, int tell)
 // Whether statement st of the source is the copy's too, renamed: a
 // block statement of a group in the source; a place statement of a
 // part or group of the source against one of it; a ref, width, path,
-// fork, pair, pass or via statement naming a part, pin or net of the source (a net
+// fork, pair, pass, clear or via statement naming a part, pin or net of the source (a net
 // the copy has another of) and no part or pin outside it.
 static int copied(const struct pcb *b, const struct pcb_copy *cp,
 		  const struct pcb_stmt *st)
@@ -2170,7 +2170,7 @@ static int copied(const struct pcb *b, const struct pcb_copy *cp,
 	if (strcmp(k, "ref") != 0 && strcmp(k, "width") != 0 &&
 	    strcmp(k, "path") != 0 && strcmp(k, "fork") != 0 &&
 	    strcmp(k, "pair") != 0 && strcmp(k, "pass") != 0 &&
-	    strcmp(k, "via") != 0) {
+	    strcmp(k, "clear") != 0 && strcmp(k, "via") != 0) {
 		return 0;
 	}
 	for (int i = 1; i < st->n; i++) {
@@ -2283,7 +2283,8 @@ void pcb_strip(double box[4], int way)
 static int st_pass(struct pcb *b, const struct pcb_stmt *st)
 {
 	static const char *const ways[] = { "right", "up", "left", "down" };
-	struct pcb_closed c = { { FAR, FAR, -FAR, -FAR }, -1, st->line, NULL };
+	struct pcb_closed c = { { FAR, FAR, -FAR, -FAR }, -1, st->line, NULL,
+				0 };
 	int way = 0;
 	int any = 0;
 
@@ -2335,6 +2336,33 @@ static int st_pass(struct pcb *b, const struct pcb_stmt *st)
 	return 1;
 }
 
+// The statement clear PART|GROUP: closes the courtyard of the part, or
+// of each part of the group, placed on the top, to the nets with no pad
+// on it.  Returns 0 if it names no part.
+static int st_clear(struct pcb *b, const struct pcb_stmt *st)
+{
+	int any = 0;
+
+	for (size_t q = 0; st->n == 2 && q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+		struct pcb_closed c = { { 0 }, -1, st->line, NULL, q };
+
+		if (strcmp(p->name, st->w[1]) != 0 &&
+		    !of_group(p->name, st->w[1])) {
+			continue;
+		}
+		any = 1;
+		if (p->placed && p->fp && !p->bottom) {
+			pcb_court(p, c.box);
+			c.by = pcb_words(st->w, st->n);
+			b->closed = pcb_grow(b->closed, b->nclosed,
+					     sizeof *b->closed);
+			b->closed[b->nclosed++] = c;
+		}
+	}
+	return any;
+}
+
 void pcb_closed(struct pcb *b)
 {
 	for (size_t i = 0; i < b->nstmt; i++) {
@@ -2346,7 +2374,27 @@ void pcb_closed(struct pcb *b)
 				  "left or right, and cutout [N], a part or "
 				  "a group");
 		}
+		if (!strcmp(st->w[0], "clear") && !st_clear(b, st) &&
+		    !b->group) {
+			pcb_error(b, st->line,
+				  "clear PART|GROUP: a part or a group");
+		}
 	}
+}
+
+int pcb_closed_to(const struct pcb *b, const struct pcb_closed *c, int n)
+{
+	const struct pcb_part *p = &b->part[c->part];
+
+	if (c->net >= 0) {
+		return c->net == n;
+	}
+	for (size_t k = 0; k < p->fp->npad; k++) {
+		if (pcb_net_of(b, c->part, k) == n) {
+			return 0;
+		}
+	}
+	return 1;
 }
 
 const struct pcb_closed *pcb_in_closed(const struct pcb *b, int n,
@@ -2361,8 +2409,8 @@ const struct pcb_closed *pcb_in_closed(const struct pcb *b, int n,
 		const double box[2 * BOX_PTS] = { x[0], x[1], x[2], x[1],
 						  x[2], x[3], x[0], x[3] };
 
-		if (c->net == n &&
-		    shapes_dist(s, 2, box, BOX_PTS, at ? at : here) < r - EPS) {
+		if (shapes_dist(s, 2, box, BOX_PTS, at ? at : here) < r - EPS &&
+		    pcb_closed_to(b, c, n)) {
 			return c;
 		}
 	}

@@ -137,11 +137,13 @@ struct pcb_copy {
 };
 
 // A box of the board closed to tracks on the top by a statement, its
-// line and words: to the tracks of the net.
+// line and words: to the tracks of the net (pass); or, net -1, to those
+// of every net with no pad on the part (clear).
 struct pcb_closed {
 	double box[4];
 	int net, line;
 	char *by;
+	size_t part;
 };
 
 struct pcb {
@@ -290,14 +292,18 @@ void pcb_court(const struct pcb_part *q, double c[4]);
 // point of the piece nearest the edge goes to at, unless NULL.
 double pcb_edge_dist(const struct pcb *b, int box, const double s[4], double r,
 		     double at[2]);
-// Makes the boxes the pass statements close to tracks, of the parts as
-// they stand: of pass NET WAY of THING, the strip from the box of THING
-// (cutout [N]; a part's courtyard; a group's, the box of its parts'
-// courtyards) straight out, the way opposite WAY, past the board's
-// edge.  A statement that names no net, way or thing is a fault, told
-// for the board; one of a thing not placed here, or of a cutout for a
-// group alone, closes nothing.
+// Makes the boxes the pass and clear statements close to tracks, of the
+// parts as they stand: of pass NET WAY of THING, the strip from the box
+// of THING (cutout [N]; a part's courtyard; a group's, the box of its
+// parts' courtyards) straight out, the way opposite WAY, past the
+// board's edge; of clear PART|GROUP, the courtyard of the part, or of
+// each part of the group, placed on the top.  A statement that names no
+// net, way, thing or part is a fault, told for the board; one of a
+// thing not placed here, or of a cutout for a group alone, closes
+// nothing.
 void pcb_closed(struct pcb *b);
+// Whether box c is closed to the tracks of net n.
+int pcb_closed_to(const struct pcb *b, const struct pcb_closed *c, int n);
 // Makes of a box the strip a net passing it on the way (0 right, 1 up,
 // 2 left, 3 down) may not take: from its side away from the way
 // straight out, past the edge of any board.

@@ -1516,8 +1516,9 @@ static void link_width(struct check *ck, const struct pcb_track *t, char *done)
 }
 
 // Faults each track on the top that runs in a box a statement closes to
-// its net (pcb_closed: the strip of a pass statement), once, at its
-// point nearest the box, naming the statement and its line.
+// its net (pcb_closed: the strip of a pass statement, the courtyard of
+// a part of a clear statement), once, at its point nearest the box,
+// naming the statement and its line.
 static void check_closed(struct check *ck)
 {
 	pcb_closed(&ck->b);

@@ -88,6 +88,8 @@ loop between them stays small; it is no differential pair.
 A net that takes the wrong way round a cutout, a part or a group is
 told the side to pass it on: pass NET up of cutout keeps it from under
 the cutout, so it goes over the top.
+A part no other signal may run under is cleared: clear PART keeps out
+of its courtyard every track of a net with no pad on it.
 .SH STATEMENTS
 .nf
 fix PART at X Y [rot R] [bottom]      only where the mechanics put it
@@ -108,6 +110,7 @@ pass NET WAY of THING                 the net passes the cutout [N],
 width NET W | width PIN PIN W         track width, net or one stretch
 class CLASS width W                   track width of a class of nets
 via PIN WAY                           the way its plane via goes
+clear PART|GROUP                      no track of another net under it
 ref PART|GROUP SIDE [start|end] [rot 90]  its designator, by its
                                       courtyard; a group's, its parts'
 unplaced GROUP                        its parts off the board for now

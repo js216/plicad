@@ -53,6 +53,7 @@ pair NET NET [GAP]                   the second net laid beside the
 pass NET WAY of THING                its tracks pass the cutout, part or
                                      group on that side, not the other
 via PIN WAY                          the way its plane via goes
+clear PART|GROUP                     no track of another net under it
 unplaced GROUP			   its parts not on the board yet
 block GROUP                          the group laid out alone
 block GROUP as GROUP                 a copy of the second, a block
@@ -281,6 +282,27 @@ silkscreen, or the bottom's (reading from below), in the stroke font of
 the left end of its baseline at X Y and its capitals H mm high (0.8 by
 default).
 .PP
+A clear statement keeps the tracks of other nets out from under a part
+on the top, or each part of a group (clear PART|GROUP): no track on the
+top of a net with no pad on the part enters its courtyard, the track's
+edge too, nor the neck of a via.
+The tracks of the part's own nets run under it as they will, and vias
+stand where they find room.
+So no signal runs between the two rows of leads of an SO-8, or between
+the pads of a capacitor:
+.PP
+.nf
+clear ref10m.fctl.sel.sw
+.fi
+.PP
+A connection kept in the lock that runs under such a part is made anew,
+in the layout of the board for the copper of a block too, and
+.IR pcbcheck (1)
+faults a track there.
+A statement naming no part or group is a fault.
+The courtyard is closed by the mechanism of the pass statement, and a
+net left no way is a fault of the net.
+.PP
 An unplaced statement leaves a group's parts (every part whose name
 begins with the group and a dot, a page's or any other's) off the board
 until it is laid out: they take no footprint, so no pads, and the
@@ -341,7 +363,7 @@ Nothing of the copy is placed or routed: its sections are copied anew
 from SOURCE's in each run, after SOURCE is laid out.
 The statements of SOURCE about its parts and nets (its blocks, the
 place statements against its own parts, and its ref (of a part, of a
-group in it or of itself), width, path, fork, pair, pass
+group in it or of itself), width, path, fork, pair, pass, clear
 and via statements naming none outside it) hold for the copy, renamed;
 so the copy's parts need no statements of their own, and a statement
 of the copy placing what one of SOURCE's places is a fault, naming the
