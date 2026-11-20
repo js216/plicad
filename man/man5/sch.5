@@ -168,6 +168,15 @@ pins that a wire or a port takes on, so their wires turn before it in
 the pins' order.
 So no lead crosses another, and a part placed next to another leaves
 room for its branches.
+A part placed from a pin takes the first clear place along its way,
+so it steps past a part that stands in the line of the pin or on its
+own lead; then the lead, the straight line from the pin to the part
+(out along the pin's way and across, for a branch), would run through
+that part's body.
+That is a fault that names both parts: x.sch:9: the lead of g.r from
+g.u runs through g.rp (line 7).
+The part stands where it stepped to, for the drawing to show; place
+one of the two clear of the other.
 .B near
 hangs such a branch right at its pin instead: three units out along
 the pin's lead, and out the way said past the next rows of the other

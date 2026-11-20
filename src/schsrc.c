@@ -2150,6 +2150,63 @@ static int place_from(struct reader *rd, size_t k)
 	return 1;
 }
 
+// The first part placed whose body the straight line from a to b,
+// along an axis of the grid, runs through, but the parts skip and the
+// flag part flag; or -1.
+static long line_meets(const struct reader *rd, const int a[2], const int b[2],
+		       size_t skip, long flag)
+{
+	const double lo[2] = { fmin(a[0], b[0]), fmin(a[1], b[1]) };
+	const double hi[2] = { fmax(a[0], b[0]), fmax(a[1], b[1]) };
+
+	for (size_t i = 0; i < rd->s->npart; i++) {
+		double c[4];
+		int in[2];
+
+		if (!rd->placed[i] || i == skip || (long)i == flag) {
+			continue;
+		}
+		sch_box(&rd->s->part[i], c);
+		for (int x = 0; x < 2; x++) {
+			in[x] = lo[x] == hi[x] ?
+					c[x] < lo[x] && c[x + 2] > lo[x] :
+					c[x] < hi[x] && c[x + 2] > lo[x];
+		}
+		if (in[0] && in[1]) {
+			return (long)i;
+		}
+	}
+	return -1;
+}
+
+// Tells it, a fault that names both, if the lead of part k, placed from
+// a pin, is not free: the straight line from the pin to the part's own,
+// in line, or out along the pin's way and then across to it, runs
+// through the body of a part placed.  The part stands as placed: its
+// wire will go round the other, or find no way.
+static void tell_lead(struct reader *rd, size_t k)
+{
+	const struct place *pl = &rd->places[k];
+	const struct pinrec *r = &rd->pins[pl->pid[0]];
+	const struct sch_part *q = &rd->s->part[k];
+	struct sch_at at = sch_pin_at(&rd->s->part[r->part], r->pin);
+	struct sch_at to = sch_pin_at(q, joining_pin(q, pl, (pl->dir + 2) % 4));
+	const int a[2] = { at.x, at.y };
+	const int b[2] = { to.x, to.y };
+	const int c[2] = { at.dir % 2 ? at.x : to.x, at.dir % 2 ? to.y : at.y };
+	long m = line_meets(rd, a, c, r->part, r->flagpart);
+
+	m = m < 0 ? line_meets(rd, c, b, r->part, r->flagpart) : m;
+	if (m >= 0) {
+		fault(rd->faults,
+		      "%s: the lead of %s from %s runs through %s (line %d), "
+		      "which stands in its way; place one of them clear of "
+		      "the other",
+		      rd->where, q->name, rd->s->part[r->part].name,
+		      rd->s->part[m].name, rd->s->part[m].line);
+	}
+}
+
 // Places part k in parallel with another of its shape, turned as it is,
 // each pin joined to the pin of the same name.
 static int place_beside(struct reader *rd, size_t k)
@@ -3135,6 +3192,9 @@ static void place_ready(struct reader *rd, int between)
 		switch (rd->places[best].kind) {
 		case FROM:
 			ok = place_from(rd, (size_t)best);
+			if (ok) {
+				tell_lead(rd, (size_t)best);
+			}
 			break;
 		case BESIDE:
 			ok = place_beside(rd, (size_t)best);
