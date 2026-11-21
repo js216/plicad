@@ -277,6 +277,11 @@ joins a pin of a part of the row to a pin of a part out of it is a
 fault that names both, and the part of the row is left out.
 A row taller than the foot of the sheet is a fault of
 .IR schdraw (1).
+The placement words place a symbol on the sheet and say nothing of the
+board: bottom is the row at the foot of the sheet, not the board's
+bottom side, and left, right, up and down are ways on the sheet; where
+a part stands on the board, and on which side, the board's source says
+.RI ( pcb (5)).
 A symbol may have no pins (a fiducial), be marked as of the bill of
 materials alone and not on the board (a label, the bare board), or be
 only a drawing, with no designator and not in the netlist

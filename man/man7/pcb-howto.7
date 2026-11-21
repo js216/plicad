@@ -29,13 +29,27 @@ designer with the same circuit, or the datasheet's layout.
 .IP 2. 3
 Write the block list, before any place statement: one block line for
 each group of the schematic, mirroring its tree (block main.filt, block
-main.filt.amp for a group amp in filt), but a group of one or two
-parts that hangs from the pins of a part of another group, as a
-decoupling capacitor: it is laid out loose in the round of the block
-round it.
-Such a group belongs in the schematic inside the group of the part it
-hangs from; a sibling of it (main.byp beside main.ctl) makes a block of
-its own, and its parts placed from pins outside it are two roots, a
+main.filt.amp for a group amp in filt).
+The rule the programs hold: a part that a place statement places in the
+board's round, a part of a group in no block, is a fault (pcb(5),
+Blocks); so every group whose parts are placed is a block, or is in
+one.
+Two groups need no block line of their own.
+A group of one or two parts inside a block's group, that hang from the
+pins of a part of it, as a decoupling capacitor, is laid out loose in
+the round of that block (pcbcheck notes a group of three placed parts
+or more loose in a block's round).
+A group whose parts are all fixed (mounting holes, a connector the
+chassis fixes) is never placed: without a block line its parts are the
+board's round's; give it a block line all the same, as any group, and
+its round places nothing and routes only its nets whose pads are all
+its own or on parts fixed outside any block.
+Fiducials and a label are such a group if fixed where they go, and a
+block like any other if placed.
+A small group that hangs from the pins of a part of another group
+belongs in the schematic inside that group; a sibling of it (main.byp
+beside main.ctl) is a group of its own below the page, so it is a
+block, and its parts placed from pins outside it are two roots, a
 fault: move the group into the other in the schematic.
 A block alike is a copy: write the first, then one line for each
 other, block GROUP as GROUP, and place its root (fix main.ch2.jack.j
@@ -59,6 +73,10 @@ they were, and the layout is not called current until the fault is
 fixed (THE LOCK).
 A router fault leaves new.lock with all the copper it made: fix every
 net it names in one round.
+A block of fixed parts alone (mounting holes, a connector the chassis
+fixes) has nothing to place, and seldom a net to route: it is done
+once its block line, its fix lines and the ref lines it needs exist and one run
+of its round has written its section; check it (step 5) and go on.
 Then go on to the blocks round it, each laid out the same way with the
 blocks in it rigid, as their sections have them.
 .IP 4. 3
@@ -78,16 +96,22 @@ Where a part of the round round it needs that place, say it: the rot of
 the part, the place of a part by another (up of ... by PIN), via PIN
 WAY; pcbplace -v tells each block pushed, with what was in its way.
 .IP 5. 3
-When a block's round runs with no fault, render the block alone, from
-its section of the lock, and look at it (LOOKING):
+When a block's round runs with no fault, check the block alone, from
+its section of the lock, and render it and look at it (LOOKING):
 .nf
+pcbcheck -g GROUP board.pcb < board.lock
 mkdir -p GROUP.vec &&
 pcbvec -g GROUP -o GROUP.vec board.pcb < board.lock
 cd GROUP.vec && vecps -p GROUP edge.vec=.5,.5,.5,line \e
   top.vec=.8,.2,.2 topsilk.vec drill.vec=.2,.2,.2 |
   ps2pdf - ../GROUP.pdf
 .fi
-Fix what it shows, and run again; then go on to the next block.
+The check with -g tells only the block's faults; the check without it
+is the board's, for the board's round: run before that round, it
+faults every part with no place in the board's section of the lock,
+the block's fixed parts too.
+Fix what the check and the view show, and run again; then go on to the
+next block.
 .IP 6. 3
 Last the board's round, with make: pcbplace and pcbroute into
 board.lock, then pcbcheck board.pcb < board.lock.

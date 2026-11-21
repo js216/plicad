@@ -119,6 +119,11 @@ part counterclockwise by R about its origin, so its pad at footprint
 part's place, its W and H swapped at 90 and 270: a pad on the
 footprint's right side faces up at rot 90, left at 180 and down at
 270.
+A part is on the bottom only where the board's source puts it there:
+its fix statement ends in bottom, or it is placed against a part on the
+bottom; the placement words of the schematic say nothing of the board,
+and a part in the schematic's row at the bottom of the sheet (sch(5):
+mhole h1 4-40 bottom) is on the top unless this source says otherwise.
 A part on the bottom is seen from below, and its footprint, drawn as
 seen from the top of the part
 .RI ( pcbfp (5)),
@@ -501,6 +506,10 @@ and one with no room takes its first place, which
 tells; so does it each designator the rule makes smaller than rule
 refsize, which only a ref statement's size may ask for.
 Every program computes them alike, and no part moves for them.
+A lone part, a mounting hole or a fiducial, needs no ref statement:
+its designator takes the first place with room, as above; name a side
+only to move it from where that rule puts it, as off a crowded
+neighbor's side, or where the check names it shrunk or with no room.
 Rule refsize S, from 0.5 to 0.8 mm (0.8 by default), is the size of a
 designator: the size the rule tries first, the one a ref statement
 takes when it says none, and the one less than which the rule's is a
