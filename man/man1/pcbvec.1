@@ -24,7 +24,9 @@ file for each layer
 .IR pcbgerber (1)
 writes a Gerber for, of the same name (top.vec, in1.vec, ...,
 topmask.vec, bottompaste.vec, topsilk.vec, topcourt.vec), and
-drill.vec, the holes as disks.
+drill.vec, the holes as disks: every one, each copper layer named for
+its layer statement, though nothing is on it (a group with no copper,
+a lock with nothing placed), so a script may read them all.
 Both draw the layers by one description, so the vectors are the
 Gerbers.
 Each file begins with its layer record, KiCad's name of the layer

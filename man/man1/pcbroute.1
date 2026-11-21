@@ -34,7 +34,10 @@ current section in the lock is a fault that names that block.
 .I Pcbroute
 reads the board source,
 .IR pcb (5),
-and a lock with the parts placed, and writes the lock with the copper.
+and a lock with the parts placed (the file
+.IR lock ,
+or stdin; a file that is not there is nothing locked yet), and writes
+the lock with the copper.
 What is kept, by connection, is kept as it is; the rest is routed anew
 among the copper kept, which nothing moves.
 A round keeps of its section only the connections it would make: of a

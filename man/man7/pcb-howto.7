@@ -71,6 +71,9 @@ pcbplace GROUP board.pcb board.lock > placed.lock &&
 .fi
 The test keeps board.lock when the router dies of a signal (a crash):
 its new.lock may be cut short.
+The first run has no board.lock: a lock file that is not there is
+nothing locked yet, to pcbplace and pcbroute alike, so the same lines
+start the layout.
 A block's root that stands by the board's edge, with only a turn and a
 side, is placed near edge WAY [GAP] [rot R] (pcb(5)), not against a part
 of another block.
@@ -92,6 +95,11 @@ Then go on to the blocks round it, each laid out the same way with the
 blocks in it rigid, as their sections have them.
 .IP 4. 3
 Fix what the faults and notes name, and run again.
+A round may lay no copper at all: a group every net of which reaches
+another group (two fixed MOSFETs and their sense resistor, each pin on
+a net to the controller or the transformer) is joined by the round
+round it, and its own round places its parts and writes its section
+with no track; that is no fault.
 A note that a group has parts loose in a block's round says to make it
 a block: add its block line and lay it out first.
 Give each block a group ref for its designators (ref main.filt below),
@@ -186,6 +194,8 @@ block already laid out on this board.
 The first places a movable block whole, too, by its root at the
 reference's offset from a part outside it (a screw, the MOSFET under
 a controller, a part of the block beside it).
+No form puts a part centered between two parts: place it at DX DY of
+one of them, the offset the reference gives.
 A fine escape the router would not find, lines 0.2 mm apart up a gap
 between the pads of fine parts, is copied by track PIN PIN [on LAYER]
 [width W] poly X Y [via X Y]... of PART, the reference's segments
@@ -368,7 +378,10 @@ place PART|GROUP near THING [WAY] [GAP] [rot R]
                                       the nearest clear room by a part,
                                       group, pin, cutout N or edge
 place PART at DX DY [rot R] of PART   at that offset from the second,
-                                      exact: a reference layout's
+                                      exact: a reference layout's; R
+                                      is from the second's turn
+                                      (against a part at 180, rot 90
+                                      gives 270 on the board)
 block GROUP                           laid out alone, then moved whole
 block GROUP as GROUP                  a copy of the second block
 path NET PIN PIN...                   the net's pins wired in this order
