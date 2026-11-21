@@ -48,6 +48,7 @@
 // With -l each net's track length and vias are printed too, one net a
 // line.
 
+#include "pcbgeom.h"
 #include "pcbsrc.h"
 #include "util.h"
 #include <math.h>
@@ -55,8 +56,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define TOUCH 1e-9 // Copper this near touches, in mm.
-#define SLACK 1e-6 // What a rule lets go of rounding, in mm.
+#define TOUCH PCB_TOUCH // Copper this near touches, in mm.
+#define SLACK PCB_SLACK // What a rule lets go of rounding, in mm.
 #define ON 1e-3 // A point this near copper is on it, in mm.
 #define STROKE_STEP 0.05 // The step along a stroke against an opening.
 #define FAR 1e300 // Beyond any length.
@@ -68,8 +69,6 @@
 #define PAIR_STEP 0.1 // The step along the second net of a pair, in mm.
 #define PAIR_SHARE 10 // A pair may run apart for one part in this many.
 enum {
-	BOX = 4, // The corners of a box,
-	BOX_XY = 2 * BOX, // and their coordinates.
 	FORK_WORDS = 6, // The words of fork NET PIN to PIN PIN.
 	NAME_LEN = 1200, // Room for a name in a message,
 	HINT_LEN = 600, // for a hint,
@@ -83,7 +82,7 @@ enum {
 // faults told; and the graph of the copper of the net under way.
 struct check {
 	struct pcb b;
-	struct item *items;
+	struct pcb_piece *items;
 	size_t nitems;
 	size_t *up;
 	char **labels;
@@ -97,16 +96,7 @@ struct check {
 	size_t nedges;
 };
 
-// A piece of copper: a segment (a point for a pad or via) of a radius,
-// or a rectangle; on a layer (-1 all).
-struct item {
-	int net, layer, rect, via;
-	double ax, ay, bx, by, r; // A segment and its half width, or the box.
-	const char *what; // The part, or the net, for the message.
-	long part, pad; // A pad's, or -1.
-};
-
-static void add(struct check *ck, struct item it)
+static void add(struct check *ck, struct pcb_piece it)
 {
 	ck->items = pcb_grow(ck->items, ck->nitems, sizeof *ck->items);
 	ck->items[ck->nitems++] = it;
@@ -119,81 +109,6 @@ static size_t find(struct check *ck, size_t i)
 		i = ck->up[i];
 	}
 	return i;
-}
-
-// The distance between the segments st[0], a-b, and st[1], c-d.
-static double seg_seg(const struct pcb_seg st[2])
-{
-	double ax = st[0].a.x;
-	double ay = st[0].a.y;
-	double bx = st[0].b.x;
-	double by = st[0].b.y;
-	double cx = st[1].a.x;
-	double cy = st[1].a.y;
-	double dx = st[1].b.x;
-	double dy = st[1].b.y;
-	double d = fmin(fmin(pcb_seg_dist(st[0].a, st[1]),
-			     pcb_seg_dist(st[0].b, st[1])),
-			fmin(pcb_seg_dist(st[1].a, st[0]),
-			     pcb_seg_dist(st[1].b, st[0])));
-	double d1 = ((bx - ax) * (cy - ay)) - ((by - ay) * (cx - ax));
-	double d2 = ((bx - ax) * (dy - ay)) - ((by - ay) * (dx - ax));
-	double d3 = ((dx - cx) * (ay - cy)) - ((dy - cy) * (ax - cx));
-	double d4 = ((dx - cx) * (by - cy)) - ((dy - cy) * (bx - cx));
-
-	return d1 * d2 < 0 && d3 * d4 < 0 ? 0 : d;
-}
-
-// The gap between two pieces of copper, 0 where they touch or overlap.
-static double gap(const struct item *a, const struct item *b)
-{
-	double d = NAN;
-
-	if (a->rect && b->rect) {
-		double dx = fmax(fmax(a->ax - b->bx, b->ax - a->bx), 0);
-		double dy = fmax(fmax(a->ay - b->by, b->ay - a->by), 0);
-
-		return hypot(dx, dy);
-	}
-	if (a->rect || b->rect) {
-		const struct item *r = a->rect ? a : b;
-		const struct item *s = a->rect ? b : a;
-		const double c[BOX_XY] = { r->ax, r->ay, r->bx, r->ay,
-					   r->bx, r->by, r->ax, r->by };
-
-		if ((s->ax >= r->ax && s->ax <= r->bx && s->ay >= r->ay &&
-		     s->ay <= r->by) ||
-		    (s->bx >= r->ax && s->bx <= r->bx && s->by >= r->ay &&
-		     s->by <= r->by)) {
-			return 0;
-		}
-		d = FAR;
-		for (size_t i = 0; i < BOX; i++) {
-			struct pcb_seg st[2] = {
-				{ { s->ax, s->ay }, { s->bx, s->by } },
-				{ { c[2 * i], c[(2 * i) + 1] },
-				  { c[((2 * i) + 2) % BOX_XY],
-				    c[((2 * i) + 3) % BOX_XY] } }
-			};
-
-			d = fmin(d, seg_seg(st));
-		}
-		return fmax(d - s->r, 0);
-	}
-	{
-		const struct pcb_seg st[2] = {
-			{ { a->ax, a->ay }, { a->bx, a->by } },
-			{ { b->ax, b->ay }, { b->bx, b->by } }
-		};
-
-		d = seg_seg(st);
-	}
-	return fmax(d - a->r - b->r, 0);
-}
-
-static int same_layer(const struct item *a, const struct item *b)
-{
-	return a->layer < 0 || b->layer < 0 || a->layer == b->layer;
 }
 
 // A part for a message: NAME (REF), kept till the end.
@@ -235,62 +150,19 @@ static void gather(struct check *ck)
 		const struct pcb_part *p = &ck->b.part[q];
 
 		for (size_t k = 0; p->placed && p->fp && k < p->fp->npad; k++) {
-			struct pcb_spot s;
-			struct item it;
+			struct pcb_piece it = pcb_pad_piece(&ck->b, q, k);
 
-			pcb_spot(&ck->b, p, k, &s);
-			memset(&it, 0, sizeof it);
-			it.net = pcb_net_of(&ck->b, q, k);
-			it.layer = s.layer;
 			it.what = label(ck, p);
-			it.part = (long)q;
-			it.pad = (long)k;
-			if (s.shape == PAD_CIRCLE) {
-				it.ax = it.bx = s.x;
-				it.ay = it.by = s.y;
-				it.r = s.w / 2;
-			} else {
-				it.rect = 1;
-				it.ax = s.x - s.w / 2;
-				it.ay = s.y - s.h / 2;
-				it.bx = s.x + s.w / 2;
-				it.by = s.y + s.h / 2;
-			}
 			add(ck, it);
 		}
 	}
 	for (size_t i = 0; i < ck->b.ntrack; i++) {
-		const struct pcb_track *t = &ck->b.track_[i];
-
-		for (size_t j = 1; j < t->n; j++) {
-			struct item it;
-
-			memset(&it, 0, sizeof it);
-			it.net = t->net;
-			it.layer = t->layer;
-			it.ax = t->xy[(2 * j) - 2];
-			it.ay = t->xy[(2 * j) - 1];
-			it.bx = t->xy[2 * j];
-			it.by = t->xy[(2 * j) + 1];
-			it.r = t->w / 2;
-			it.what = ck->b.net[t->net].name;
-			it.part = it.pad = -1;
-			add(ck, it);
+		for (size_t j = 1; j < ck->b.track_[i].n; j++) {
+			add(ck, pcb_seg_piece(&ck->b, &ck->b.track_[i], j));
 		}
 	}
 	for (size_t i = 0; i < ck->b.nvia; i++) {
-		struct item it;
-
-		memset(&it, 0, sizeof it);
-		it.net = ck->b.via[i].net;
-		it.layer = -1;
-		it.ax = it.bx = ck->b.via[i].x;
-		it.ay = it.by = ck->b.via[i].y;
-		it.r = ck->b.via[i].dia / 2;
-		it.what = "a via";
-		it.via = 1;
-		it.part = it.pad = -1;
-		add(ck, it);
+		add(ck, pcb_via_piece(&ck->b, &ck->b.via[i]));
 	}
 }
 
@@ -707,14 +579,14 @@ static void check_silk(struct check *ck)
 // two nets and nearer than the clearance.
 static void pair_gap(struct check *ck, size_t i, size_t j)
 {
-	const struct item *a = &ck->items[i];
-	const struct item *b = &ck->items[j];
+	const struct pcb_piece *a = &ck->items[i];
+	const struct pcb_piece *b = &ck->items[j];
 	double g = NAN;
 
-	if (!same_layer(a, b)) {
+	if (!pcb_same_layer(a, b)) {
 		return;
 	}
-	g = gap(a, b);
+	g = pcb_gap(a, b);
 	if (g <= TOUCH) {
 		ck->up[find(ck, i)] = find(ck, j);
 	} else if (a->net != b->net && g < ck->b.clearance - SLACK) {
@@ -729,7 +601,7 @@ static void pair_gap(struct check *ck, size_t i, size_t j)
 // Whether piece a of copper stands in region r, as it is cut round the
 // regions before it (pcb_region_holds): a pad's middle, an end of a
 // track, or a via or hole whole.
-static int in_region(const struct check *ck, const struct item *a,
+static int in_region(const struct check *ck, const struct pcb_piece *a,
 		     const struct pcb_region *r)
 {
 	double g = a->rect ? 0 : a->r - SLACK;
@@ -748,7 +620,7 @@ static int in_region(const struct check *ck, const struct item *a,
 // relieves joins it by its neck alone.
 static void join_planes(struct check *ck, size_t i, size_t base)
 {
-	const struct item *a = &ck->items[i];
+	const struct pcb_piece *a = &ck->items[i];
 
 	for (size_t l = 0; l < ck->b.nregion; l++) {
 		const struct pcb_region *r = &ck->b.region[l];
@@ -771,7 +643,7 @@ static void join_area(struct check *ck, const struct pcb_region *r,
 		      const struct pcb_area *a, size_t base)
 {
 	for (size_t i = 0; i < ck->nitems; i++) {
-		const struct item *it = &ck->items[i];
+		const struct pcb_piece *it = &ck->items[i];
 		long p = -1;
 		long q = -1;
 
@@ -834,7 +706,7 @@ static void join_areas(struct check *ck, size_t n)
 static void lost_vias(struct check *ck, size_t base)
 {
 	for (size_t i = 0; i < ck->nitems; i++) {
-		const struct item *a = &ck->items[i];
+		const struct pcb_piece *a = &ck->items[i];
 		char msg[MSG_LEN];
 		int in = 0;
 
@@ -919,7 +791,7 @@ static void check_on(struct check *ck)
 
 // Piece a of copper against the edge: the outline and the cutouts, but
 // for the parts it excepts.
-static void edge_gap(struct check *ck, const struct item *a)
+static void edge_gap(struct check *ck, const struct pcb_piece *a)
 {
 	const double seg[4] = { a->ax, a->ay, a->bx, a->by };
 	char msg[MSG_LEN];
@@ -954,7 +826,7 @@ static void check_pieces(struct check *ck)
 			continue;
 		}
 		for (size_t i = 0; i < ck->nitems; i++) {
-			const struct item *it = &ck->items[i];
+			const struct pcb_piece *it = &ck->items[i];
 
 			if (it->net != (int)k || it->rect + (it->r > 0) == 0) {
 				continue;
@@ -979,10 +851,10 @@ static void check_pieces(struct check *ck)
 static void check_shorts(struct check *ck)
 {
 	for (size_t i = 0; i < ck->nitems; i++) {
-		const struct item *a = &ck->items[i];
+		const struct pcb_piece *a = &ck->items[i];
 
 		for (size_t j = i + 1; j < ck->nitems; j++) {
-			const struct item *b = &ck->items[j];
+			const struct pcb_piece *b = &ck->items[j];
 
 			if (a->net != b->net && a->net >= 0 && b->net >= 0 &&
 			    find(ck, i) == find(ck, j)) {
@@ -1156,10 +1028,10 @@ static void check_viagap(struct check *ck)
 	char msg[MSG_LEN];
 
 	for (size_t i = 0; i < ck->nitems; i++) {
-		const struct item *v = &ck->items[i];
+		const struct pcb_piece *v = &ck->items[i];
 
 		for (size_t j = 0; v->via && j < ck->nitems; j++) {
-			const struct item *p = &ck->items[j];
+			const struct pcb_piece *p = &ck->items[j];
 			double g = NAN;
 
 			if (p->part < 0 || p->net != v->net ||
@@ -1167,7 +1039,7 @@ static void check_viagap(struct check *ck)
 					  (size_t)p->pad)) {
 				continue;
 			}
-			g = gap(v, p);
+			g = pcb_gap(v, p);
 			if (g < ck->b.viagap - SLACK) {
 				(void)snprintf(
 					msg, sizeof msg,
@@ -1228,13 +1100,6 @@ static void check_drillgap(struct check *ck)
 	free(d);
 }
 
-// The distance between two boxes, x0 y0 x1 y1; 0 if they overlap.
-static double box_gap(const double *a, const double *b)
-{
-	return hypot(fmax(0, fmax(b[0] - a[2], a[0] - b[2])),
-		     fmax(0, fmax(b[1] - a[3], a[1] - b[3])));
-}
-
 // The web of solder mask: between two openings of a side, of two nets
 // (where none would be a bridge) or of one net but apart (a sliver);
 // and between an opening and a via, which the mask covers.
@@ -1259,7 +1124,7 @@ static void pad_webs(struct check *ck, int side, struct pcb_end at,
 			if (!pcb_opening(&ck->b, to, side, c)) {
 				continue;
 			}
-			g = box_gap(a, c);
+			g = pcb_box_gap(a, c);
 			if (g >= ck->b.maskweb - SLACK ||
 			    (na == nc && na >= 0 && g <= TOUCH)) {
 				continue;
@@ -1329,7 +1194,7 @@ static void check_maskweb(struct check *ck)
 // pad is on no plane: no via by it, and no track wider than its neck.
 static void thermal_pad(struct check *ck, struct pcb_end at, int n)
 {
-	const struct item *pad = NULL;
+	const struct pcb_piece *pad = NULL;
 	double neck = pcb_neck_width(&ck->b, at.part, at.pad, n);
 
 	for (size_t i = 0; i < ck->nitems && !pad; i++) {
@@ -1339,17 +1204,17 @@ static void thermal_pad(struct check *ck, struct pcb_end at, int n)
 		}
 	}
 	for (size_t i = 0; pad && i < ck->nitems; i++) {
-		const struct item *t = &ck->items[i];
+		const struct pcb_piece *t = &ck->items[i];
 		const char *why = NULL;
 		double g = NAN;
 
 		if (t->net != n || t->part >= 0) {
 			continue;
 		}
-		g = gap(t, pad);
+		g = pcb_gap(t, pad);
 		if (t->via && g < ck->b.viagap - SLACK) {
 			why = "a via by it";
-		} else if (!t->via && same_layer(t, pad) && g <= TOUCH &&
+		} else if (!t->via && pcb_same_layer(t, pad) && g <= TOUCH &&
 			   2 * t->r > neck + SLACK) {
 			why = "a track wider than a neck";
 		}
@@ -1670,8 +1535,8 @@ static int search_path(const struct check *ck, const size_t ab[2],
 		for (size_t j = 0; j < ck->nitems; j++) {
 			if (sr->from[j] == ck->nitems &&
 			    ck->items[j].net == ck->items[a].net &&
-			    same_layer(&ck->items[i], &ck->items[j]) &&
-			    gap(&ck->items[i], &ck->items[j]) <= TOUCH) {
+			    pcb_same_layer(&ck->items[i], &ck->items[j]) &&
+			    pcb_gap(&ck->items[i], &ck->items[j]) <= TOUCH) {
 				sr->from[j] = i;
 				sr->queue[tail++] = j;
 			}
@@ -1705,7 +1570,7 @@ static void width_stmt(struct check *ck, const struct pcb_stmt *st,
 		return; // Not joined: told as such.
 	}
 	for (size_t at = sr->from[ab[1]]; at != ab[0]; at = sr->from[at]) {
-		const struct item *t = &ck->items[at];
+		const struct pcb_piece *t = &ck->items[at];
 
 		if (t->part < 0 && !t->via && 2 * t->r < least) {
 			least = 2 * t->r;

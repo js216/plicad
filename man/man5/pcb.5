@@ -655,8 +655,15 @@ them, relative to each other exactly as fixed, and its other parts are
 placed against its own parts or against parts fixed outside it, which
 its round places as fixed; a part placed against any other part outside
 it is a fault.
-Its round knows the outline, the cutouts and the parts fixed, and no
-other part of the board; one in no other block also routes its nets
+Its round knows the outline, the cutouts and the parts fixed, and the
+parts and copper of every other block with a fixed part that is no
+copy (a copy is made anew from its source after it), as their sections
+of the lock have them (laid out before, or in the run before):
+they stand on the board where it works, so its tracks and vias keep
+their clearance from that copper and its parts are placed with their
+pads clear of it, as of those parts; it knows no other part of the
+board, and writes none of theirs.
+One in no other block also routes its nets
 whose other pads are on parts fixed outside any block (ref10m.ocxo.ref,
 from the OCXO's fixed header to the trimmer, is routed with
 ref10m.fctl, and so is a pair with it).
@@ -781,7 +788,11 @@ The parts and the nets are in the order of their names.
 Deleting a line, or the lock, resolves that anew.
 .PP
 Placement and routing are best effort, and nothing is promised of
-them.
+them, but that the router lays no copper
+.IR pcbcheck (1)
+faults: it measures with the checker's own shapes and rules, and a
+connection it cannot lay legally is a fault of the router, never copper
+too near another net.
 The same source and the same lock need not give the same places or the
 same copper, nor need two blocks of the same statements, renamed, and
 later placers and routers may be stochastic.

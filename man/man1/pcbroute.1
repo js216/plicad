@@ -239,13 +239,34 @@ statement naming its pins, else the net's, else its class's
 else
 .BR "rule track" ;
 it keeps its width into a pad narrower than it.
+The router lays no copper
+.IR pcbcheck (1)
+faults: the router and the checker measure with one set of shapes (a
+pad by its shape, a track as a segment with round ends, a via as a disk
+of its ring), and every connection, made in the run or kept from the
+lock, is tested with the checker's own rules before it is kept: the
+clearance from the copper of other nets on its layer (of a via, on
+every layer), the edge rule, of a via the via gap, the mask web, rule
+drillgap and the keep-outs of the holes, of a track the boxes a pass or
+clear statement closes to its net, and of a via kept of a plane's net
+a region to stand in (a via made now that stands in none is laid all the
+same and told, above).
+A connection made in the run that fails is not laid: it is a fault
+naming its two pads, its layer and width, what it comes too near and by
+how much and where, and the statement that usually answers it, a width
+of the two pins narrow enough to keep the rule, or moving the part
+(net 19V_GND: the copper from ps.pos.c2.2 to ps.pos.c1.2 on top, 1.905
+wide, is not laid: it comes 0.148 mm from pad ps.pos.c2.1 (C111) at
+55.570 8.915, under rule clearance 0.200; try: width ps.pos.c2.2
+ps.pos.c1.2 1.800, or move the part or what is in the way); the round
+goes on, and the vias its ends made for it are taken back.
 The copper is kept by connection: one keeps its copper if its net's
 statements, its pads and its width are as they were and its copper is
-clear of the pads as they stand now and keeps the edge rule, and its
-via still stands the via gap from every pad of its net and the mask web
-from every opening (a part placed since may stand by it), so an edit
-makes anew only the connections it touches; a tee keeps its copper
-only with the copper it ends on.
+legal among the copper kept (a part placed since, a rule changed, the
+copper round a block may break a rule; of two connections that come too
+near each other the later is kept), so an edit makes anew only the
+connections it touches; a tee keeps its copper only with the copper it
+ends on.
 A net two of whose tracks in the lock run side by side, the one doubling
 the other (as
 .IR pcbcheck (1)
@@ -323,8 +344,10 @@ With
 .I group
 it routes that group alone, as pcbplace laid it out: the nets whose pads
 are all its own and the vias of its pads, with no outline (of a group
-with a fixed part, on the board, with the outline, the cutouts and the
-parts fixed, and its nets to parts fixed outside any block, pcb(5)); the
+with a fixed part, on the board, with the outline, the cutouts, the
+parts fixed and, as obstacles, the parts and copper of every other block
+with a fixed part, and its nets to parts fixed outside any block,
+pcb(5)); the
 copper of
 a block in it is its lock's, moved with its parts and kept.
 .SH SEE ALSO
@@ -342,4 +365,8 @@ of a via at each end: use it for a crossing that cannot be undone on
 this layer; of a connection routed in sections also:
 its way was looked for in cells of C mm, and a gap with less room to
 spare is found only by chance; or no room for the via of PAD; in the
-way WAY of the pad: WHAT; try: via PIN WAY; exit status 1.
+way WAY of the pad: WHAT; try: via PIN WAY; or the copper from PAD to
+PAD on LAYER, W wide, is not laid: it comes D mm from WHAT at X Y,
+under rule RULE V (or is in the keep-out of a hole, or runs where a
+statement lets none); try: width PIN PIN W, or move the part or what
+is in the way; exit status 1.

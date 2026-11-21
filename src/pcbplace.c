@@ -71,6 +71,7 @@
 // with a fixed part stays where it stands, a copy of one is moved to its
 // own first part fixed.
 
+#include "pcbgeom.h"
 #include "pcbsrc.h"
 #include "util.h"
 #include <math.h>
@@ -242,6 +243,47 @@ static int off_board(const struct placer *pl, size_t k, char *why, size_t n)
 	return ON_BOARD;
 }
 
+// Whether a pad of part k comes within the clearance of the copper of
+// another net of a block with a fixed part laid out on the board before
+// (PCB_FOREIGN, in the round of a block with a fixed part); the fault,
+// if so, goes to why.
+static int on_foreign(const struct placer *pl, size_t k, char *why, size_t n)
+{
+	const struct pcb *b = &pl->b;
+
+	for (size_t p = 0; b->part[k].fp && p < b->part[k].fp->npad; p++) {
+		struct pcb_piece a = pcb_pad_piece(b, k, p);
+
+		for (size_t i = 0; i < b->ntrack; i++) {
+			const struct pcb_track *t = &b->track_[i];
+
+			for (size_t j = 1; t->link == PCB_FOREIGN &&
+					   t->net != a.net && j < t->n;
+			     j++) {
+				struct pcb_piece o = pcb_seg_piece(b, t, j);
+
+				if (pcb_same_layer(&a, &o) &&
+				    pcb_gap(&a, &o) < b->clearance - PCB_SLACK) {
+					(void)snprintf(why, n, "on a track of %s",
+						       b->net[t->net].name);
+					return 1;
+				}
+			}
+		}
+		for (size_t i = 0; i < b->nvia; i++) {
+			struct pcb_piece o = pcb_via_piece(b, &b->via[i]);
+
+			if (b->via[i].link == PCB_FOREIGN && o.net != a.net &&
+			    pcb_gap(&a, &o) < b->clearance - PCB_SLACK) {
+				(void)snprintf(why, n, "on a via of %s",
+					       b->net[o.net].name);
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 // Whether part k stands clear of the other parts: its courtyard off
 // every other placed part's on its side, off the keep-out of every hole
 // and off every plated hole; the fault, if not, goes to why.
@@ -249,6 +291,9 @@ static int clear_on(const struct placer *pl, size_t k, char *why, size_t n)
 {
 	double c[4];
 
+	if (on_foreign(pl, k, why, n)) {
+		return 0;
+	}
 	pcb_court(&pl->b.part[k], c);
 	for (size_t i = 0; i < pl->b.npart; i++) {
 		const struct pcb_part *o = &pl->b.part[i];

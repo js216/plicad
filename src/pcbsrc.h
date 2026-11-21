@@ -53,7 +53,8 @@ struct pcb_part {
 	int rot, bottom, placed, line;
 	int unplaced; // Of a group an unplaced statement names: no footprint.
 	// Fixed outside the group laid out on the board: placed by its fix
-	// statement, never written in the group's section.
+	// statement, never written in the group's section; or, of
+	// PCB_FOREIGN_PART, of another block with a fixed part, an obstacle.
 	int outside;
 	char *by;
 };
@@ -157,7 +158,10 @@ struct pcb_link {
 	struct pcb_pt at;
 };
 
-// The copper the router makes, each of a connection (link, -1 none).
+// The copper the router makes, each of a connection (link, -1 none; or
+// PCB_FOREIGN, of another block with a fixed part, an obstacle never
+// written).
+enum { PCB_FOREIGN = -2, PCB_FOREIGN_PART = 2 };
 struct pcb_track {
 	int net, layer, link;
 	double w, *xy;

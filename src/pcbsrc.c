@@ -1214,8 +1214,9 @@ char **pcb_net_pads(const struct pcb *b, size_t k, size_t *n)
 		int len = 0;
 
 		// A plane's pads fixed outside the group are not its own: each
-		// joins its plane on its own.
-		if (!q->placed || (q->outside && b->net[k].plane >= 0)) {
+		// joins its plane on its own; an obstacle's are none.
+		if (!q->placed || q->outside == PCB_FOREIGN_PART ||
+		    (q->outside && b->net[k].plane >= 0)) {
 			continue;
 		}
 		pcb_spot(b, q, pad, &s);
@@ -3847,6 +3848,80 @@ static void fix_outside(struct pcb *b)
 	}
 }
 
+// Whether block statement s is of a block with a fixed part that stands
+// in the round of the group laid out on the board as an obstacle: not
+// the group, nor in it, nor round it, nor in another such block, whose
+// section holds it, nor a copy, whose sections are its source's, made
+// anew from it after it.
+static int fixed_other(const struct pcb *b, size_t s)
+{
+	const char *g = b->stmt[s].w[1];
+
+	if (strcmp(b->stmt[s].w[0], "block") != 0 || b->stmt[s].n != 2 ||
+	    !strcmp(g, b->group) || of_group(g, b->group) ||
+	    of_group(b->group, g) || !pcb_fixed_in(b, g) || copy_of(b, g)) {
+		return 0;
+	}
+	for (size_t o = 0; o < b->nown; o++) {
+		if (o != s && b->stmt[o].n >= 2 &&
+		    of_group(g, b->stmt[o].w[1]) && fixed_other(b, o)) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Takes in, as obstacles of the group laid out on the board, the parts
+// and copper of every other block with a fixed part as its section has
+// them: its parts outside, its copper of no connection here (link
+// PCB_FOREIGN), so neither is written.
+static void fixed_blocks(struct pcb *b)
+{
+	char *buf = pcb_alloc(LINE);
+	char **w = (char **)pcb_alloc(WORDS * sizeof *w);
+
+	for (size_t s = 0; s < b->nown; s++) {
+		const char *t = fixed_other(b, s) ?
+					pcb_section(b, b->stmt[s].w[1]) :
+					NULL;
+
+		while (t && *t) {
+			const char *nl = strchr(t, '\n');
+			size_t len = nl ? (size_t)(nl - t) : strlen(t);
+			struct pcb_stmt r = { w, 0, 0 };
+			size_t nt = b->ntrack;
+			size_t nv = b->nvia;
+			long q = -1;
+
+			len = len < LINE - 1 ? len : LINE - 1;
+			memcpy(buf, t, len);
+			buf[len] = 0;
+			t = nl ? nl + 1 : t + len;
+			r.n = split(buf, w);
+			q = r.n >= 2 ? part_named(b, w[1]) : -1;
+			if (r.n >= PART_WORDS && !strcmp(w[0], "part") &&
+			    q >= 0 && !b->part[q].placed) {
+				lock_part(b, &r);
+				b->part[q].outside = PCB_FOREIGN_PART;
+			} else if (r.n >= TRACK_WORDS &&
+				   !strcmp(w[0], "track") &&
+				   (r.n - 4) % 2 == 0) {
+				lock_track(b, &r, -1);
+			} else if (r.n == VIA_WORDS && !strcmp(w[0], "via")) {
+				lock_via(b, &r, -1);
+			}
+			for (; nt < b->ntrack; nt++) {
+				b->track_[nt].link = PCB_FOREIGN;
+			}
+			for (; nv < b->nvia; nv++) {
+				b->via[nv].link = PCB_FOREIGN;
+			}
+		}
+	}
+	free(buf);
+	free((void *)w);
+}
+
 void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	      const char *group)
 {
@@ -3906,10 +3981,12 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 		read_section(b, lock, group);
 	}
 	// A block with a fixed part is laid out where it stands, on the
-	// board, among the parts fixed outside it.
+	// board, among the parts fixed outside it and the parts and copper
+	// of the other blocks with fixed parts.
 	if (group && pcb_fixed_in(b, group)) {
 		b->onboard = 1;
 		fix_outside(b);
+		fixed_blocks(b);
 	}
 	free(fs.dir[0]);
 	free((void *)fs.dir);

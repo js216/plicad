@@ -5,7 +5,7 @@ PROGS := smfold smflat tostep measure place interfere numdiff param \
 
 LIB := util font stroke geom expr fold brep bsolid contact shape stream integ \
 	isect split merge mesh obj scene moves clash bvh coat insert asm sview \
-	schsrc pgon pcbsrc pcbplot vgview vecgl
+	schsrc pgon pcbsrc pcbgeom pcbplot vgview vecgl
 
 CFLAGS := -std=c99 -D_XOPEN_SOURCE=700 -pedantic-errors -Werror \
 	-Wall -Wextra -Wshadow -Wconversion -Wundef -Wformat=2 -Wcast-qual \
