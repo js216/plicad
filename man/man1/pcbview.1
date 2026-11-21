@@ -28,7 +28,8 @@ record, whatever the file's name:
 F.Cu                        top copper
 In1.Cu ... In4.Cu           inner copper
 B.Cu                        bottom copper
-F.Silkscreen                silkscreen (B.Silkscreen)
+F.Silkscreen                top silkscreen
+B.Silkscreen                bottom silkscreen
 F.Courtyard                 courtyards (B.Courtyard)
 F.Mask                      solder mask, at 40% (B.Mask)
 F.Paste                     paste, at 90% (B.Paste)
@@ -145,11 +146,12 @@ The keys:
 .nf
 t, b        show or hide the top and bottom copper
 1 ... 9     the inner layers by number, on the keypad or not
-T, B, S, M, with Shift, any layer key moves its layers on top of
-P, Y, E, D  all the others, shown; the others keep their order
+T, B, S, K, with Shift, any layer key moves its layers on top of
+M, P, Y,    all the others, shown; the others keep their order
+E, D
 ! ... (     the same for inner layer 1 to 9 (Shift and its number)
 y           the courtyards
-s           the silkscreen
+s, k        the top and the bottom silkscreen
 m           the solder mask
 p           the solder paste
 e           the outline
@@ -207,7 +209,7 @@ down, on the layer's color if it is shown, plain if not, and last z, on
 gray while the zones are filled (they start as outlines); the key of the layer drawn on top
 (Shift) is underlined; a click on a key does as the key.
 The pointer over a key names it at once, under the bar ("top copper
-(F.Cu)", "inner 1 (In1.Cu)", "silkscreen", "zones: filled", ...).
+(F.Cu)", "inner 1 (In1.Cu)", "top silkscreen", "zones: filled", ...).
 It reads commands on stdin, a line each:
 .B select
 .I NAME
@@ -221,7 +223,10 @@ clears;
 .BR "layer bottom" ,
 .B layer
 .IR N ,
-.BR "layer silk" ,
+.B layer silk
+(s and k: both silkscreens),
+.BR "layer topsilk" ,
+.BR "layer bottomsilk" ,
 .BR "layer edge" ,
 .BR "layer drill" ,
 .BR "layer all" ,

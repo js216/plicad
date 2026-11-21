@@ -18,16 +18,18 @@
 // of a zone (no track, pad or via there) the zone, each brightened, its
 // net in the corner.  The
 // keys t and b show or hide the top and bottom copper, 1 to 9 the inner
-// layers, y the courtyards, s the silkscreen, m the solder mask, p the
+// layers, y the courtyards, s and k the top and bottom silkscreen, m the
+// solder mask, p the
 // paste, e the edge, d the holes;
-// a shows all and A hides all; a layer key with Shift (T, B, S, M, P,
-// Y, E, D, and ! to ( for 1 to 9) moves that layer on top of the others,
+// a shows all and A hides all; a layer key with Shift (T, B, S, K, M,
+// P, Y, E, D, and ! to ( for 1 to 9) moves that layer on top of the others,
 // shown, the others keeping their order; z draws the zones filled or as
 // outlines (outlines at first); Esc clears the part and the track
 // selected; l shows or hides the bar of the layers at the top left, whose keys do
 // as clicked and are named as the pointer passes; c, C, Space, ? and q
 // are vecgl's.  The window's title is the directory of the files.  Commands come on stdin, a line each: those of vecgl, and
-// "layer top", "layer bottom", "layer N", "layer silk", "layer edge",
+// "layer top", "layer bottom", "layer N", "layer silk" (both),
+// "layer topsilk", "layer bottomsilk", "layer edge",
 // "layer drill", "layer all", "layer none", "courtyard", "zones fill",
 // "zones outline" and "bar".
 //
@@ -61,12 +63,13 @@ static const char *const help[] = {
 	"click a zone    select it, its net named (tracks, pads first)",
 	"space           fit all",
 	"F5              read the files again",
-	"Esc             deselect parts and tracks, hide this help",
+	"Esc             deselect parts, tracks, zones; hide this help",
 	"t b             top, bottom copper on and off",
 	"1 ... 9         inner layer N on and off",
-	"T B S M P Y E D that layer on top (shown), the rest in order",
+	"Shift+layer key that layer on top (shown), the rest in order",
 	"! ... (         the same for inner layer 1 to 9",
-	"y s e d         courtyards, silkscreen, edge, holes on and off",
+	"s k             top, bottom silkscreen on and off",
+	"y e d           courtyards, edge, holes on and off",
 	"m p             solder mask, paste on and off",
 	"z               zones filled or outlined (at first outlined)",
 	"a A             all layers on, all off",
@@ -246,7 +249,7 @@ static void style(const char *path, struct layer *l)
 		{ "F.Courtyard", 'y', 255, 38, 226, 1 },
 		{ "B.Courtyard", 'y', 38, 233, 255, 1 },
 		{ "F.Silkscreen", 's', 242, 237, 161, 1 },
-		{ "B.Silkscreen", 's', 232, 178, 167, 1 },
+		{ "B.Silkscreen", 'k', 232, 178, 167, 1 },
 		{ "F.Mask", 'm', 216, 100, 255, 0.4 },
 		{ "B.Mask", 'm', 2, 255, 238, 0.4 },
 		{ "F.Paste", 'p', 180, 160, 154, 0.9 },
@@ -585,7 +588,7 @@ static int bar_keys(struct pcbv *pv, int keys[BAR_MAX],
 {
 	int n = 0;
 
-	for (const char *o = "t123456789bsmpyed"; *o; o++) {
+	for (const char *o = "t123456789bskmpyed"; *o; o++) {
 		for (size_t i = pv->nls; i-- > 0;) {
 			if (pv->ls[i].key == *o) {
 				keys[n] = (unsigned char)*o;
@@ -630,10 +633,11 @@ static void overlay(struct vg *vg)
 	static const double gray[4] = { 0.8, 0.8, 0.8, 1 };
 	static const char *const names[] = {
 		"t top copper (F.Cu)", "b bottom copper (B.Cu)",
-		"s silkscreen",	       "m solder mask",
-		"p solder paste",      "y courtyards",
-		"e board edge",	       "d drill holes",
-		"z zones: filled",     "Z zones: outlines",
+		"s top silkscreen",    "k bottom silkscreen",
+		"m solder mask",       "p solder paste",
+		"y courtyards",	       "e board edge",
+		"d drill holes",       "z zones: filled",
+		"Z zones: outlines",
 	};
 	const struct layer *of[BAR_MAX];
 	int keys[BAR_MAX];
@@ -1290,8 +1294,8 @@ static int key(struct vg *vg, KeySym k)
 {
 	struct pcbv *pv = vg->user;
 
-	static const char shifted[] = "TBSMPYED!@#$%^&*(";
-	static const char plain[] = "tbsmpyed123456789";
+	static const char shifted[] = "TBSKMPYED!@#$%^&*(";
+	static const char plain[] = "tbskmpyed123456789";
 	const char *at = k < ASCII_END && k ? strchr(shifted, (int)k) : NULL;
 	int any = k == 'z' || k == 'a' || k == 'A';
 
@@ -1336,12 +1340,22 @@ static int command(struct vg *vg, const char *s)
 {
 	struct pcbv *pv = vg->user;
 
-	static const char *const t[] = {
-		"layer top",   "t", "layer bottom", "b", "layer silk", "s",
-		"layer mask",  "m", "layer paste",  "p", "layer edge", "e",
-		"layer drill", "d", "courtyard",    "y", "bar",	       "l",
-		"layer all",   "a", "layer none",   "A"
-	};
+	// A command and the keys it does as.
+	static const struct {
+		const char *s, *keys;
+	} t[] = { { "layer top", "t" },
+		  { "layer bottom", "b" },
+		  { "layer silk", "sk" },
+		  { "layer topsilk", "s" },
+		  { "layer bottomsilk", "k" },
+		  { "layer mask", "m" },
+		  { "layer paste", "p" },
+		  { "layer edge", "e" },
+		  { "layer drill", "d" },
+		  { "courtyard", "y" },
+		  { "bar", "l" },
+		  { "layer all", "a" },
+		  { "layer none", "A" } };
 	if (starts(s, "layer ")) {
 		const char *n = s + strlen("layer ");
 
@@ -1351,9 +1365,9 @@ static int command(struct vg *vg, const char *s)
 	} else if (starts(s, "zones ")) {
 		pv->outline = s[strlen("zones ")] == 'o';
 	}
-	for (size_t i = 0; i < sizeof t / sizeof *t; i += 2) {
-		if (!strcmp(s, t[i])) {
-			key(&pv->vg, (KeySym)t[i + 1][0]);
+	for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+		for (const char *k = t[i].keys; !strcmp(s, t[i].s) && *k; k++) {
+			key(&pv->vg, (KeySym)*k);
 		}
 	}
 	return 1;
