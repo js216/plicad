@@ -34,7 +34,8 @@ enum {
 	GH = 3072,
 	GL = 2, // of 2 signal layers at most.
 	HEAP = 1 << 22, // The open list of a search, and the cells it
-	TOUCH = 1 << 22, // may visit.
+	TOUCH = 1 << 22, // may visit,
+	WALL = 20000, // and the cells round a target walled in.
 	ITEMS = 4096, // The things a round places.
 	NODES = 4096, // The pads of a net.
 	BOXES = 256, // The boxes a pass or clear statement closes.
@@ -495,6 +496,12 @@ static struct item item[ITEMS];
 static int nitem;
 static int root = -1; // The item of the root, of a round in a frame.
 
+// The scratch of the tests and the ways: pieces of the body, of the
+// world, of a connection; the points of a way.
+enum { NP = 16384, NPATH = 8192 };
+static struct piece wp[NP], bp[NP], lp[NP];
+static double way_pts[2 * NPATH];
+
 // The child a connection was read from, of the round's children, or -1.
 static int link_kid[N_LINK];
 
@@ -897,8 +904,6 @@ static const char *item_name(int i);
 
 static int clear_copper(int i, char *why, size_t n)
 {
-	enum { NP = 16384 };
-	static struct piece wp[NP], bp[NP];
 	int nw = 0;
 	int nb = 0;
 	int any = 0;
@@ -937,9 +942,9 @@ static int clear_copper(int i, char *why, size_t n)
 		}
 	}
 	for (int l = 0; l < bd.nlink; l++) {
-		static struct piece p[4096];
+		struct piece *p = lp;
 		int m = link_seen(l) && !body_link(i, l) ?
-				link_pieces(l, p, 4096) :
+				link_pieces(l, p, NP) :
 				0;
 
 		for (int j = 0; j < m; j++) {
@@ -1072,6 +1077,17 @@ static void anchor(int i, const struct how *h, double *x, double *y)
 
 	*x = q >= 0 ? bd.part[q].x : 0;
 	*y = q >= 0 ? bd.part[q].y : 0;
+	// A group placed by its name from a pin: the middle of its box.
+	if (h->form == F_FROM && h->st >= 0 &&
+	    find_part(bd.st[h->st].w[1]) < 0) {
+		double c[4];
+
+		if (body_box(i, c)) {
+			*x = (c[0] + c[2]) / 2;
+			*y = (c[1] + c[3]) / 2;
+		}
+		return;
+	}
 	if (q < 0) {
 		return;
 	}
@@ -1143,68 +1159,34 @@ static int nominal(int i, const struct how *h)
 	return 1;
 }
 
-// The sum of the distances from the part's pads to the nearest pads of
-// their nets placed: the turn of least is taken.
-static double pad_cost(int q)
-{
-	const struct part *p = &bd.part[q];
-	double sum = 0;
-
-	for (int k = 0; k < p->fp->npad; k++) {
-		const struct net *t = p->net[k] >= 0 ? &bd.net[p->net[k]] :
-						       NULL;
-		struct spot s;
-		double best = INFINITY;
-
-		spot(q, k, &s);
-		for (int j = 0; t && t->plane < 0 && j < t->nend; j++) {
-			struct spot o;
-
-			if (t->part[j] == q || !seen(t->part[j])) {
-				continue;
-			}
-			spot(t->part[j], t->pad[j], &o);
-			best = dmin(best, hypot(o.x - s.x, o.y - s.y));
-		}
-		sum += isinf(best) ? 0 : best;
-	}
-	return sum;
-}
-
-// Turns a loose part without rot: of from, so its pad of the pin's net
-// lies farthest toward the pin; of of, its pads nearest their nets'.
+// Turns a loose part: by the rot said; of from without it, so its pad
+// of the pin's net lies farthest toward the pin; else unturned.
 static void choose_rot(int i, const struct how *h)
 {
+	struct how f = *h; // Its pad, not the box of a group by name.
 	int q = item[i].part;
-	struct part *p = &bd.part[q];
 	double best = -INFINITY;
 	int rot = 0;
 
-	p->rot = 0;
-	if (q < 0 || h->rot >= 0 || (h->form != F_OF && h->form != F_FROM)) {
-		p->rot = q >= 0 && h->rot >= 0 ? h->rot : 0;
-		return;
-	}
-	for (int r = 0; r < 360; r += 90) {
-		double v = 0;
+	f.st = -1;
+
+	for (int r = 0; q >= 0 && h->form == F_FROM && h->rot < 0 && r < 360;
+	     r += 90) {
 		double ax = 0;
 		double ay = 0;
 
-		p->rot = r;
-		p->x = p->y = 0;
-		if (h->form == F_FROM) {
-			anchor(i, h, &ax, &ay);
-			v = -(ax * wdx[h->way] + ay * wdy[h->way]);
-		} else if (nominal(i, h)) {
-			v = -pad_cost(q);
-		}
-		if (v > best + EPS) {
-			best = v;
+		bd.part[q].rot = r;
+		bd.part[q].x = bd.part[q].y = 0;
+		anchor(i, &f, &ax, &ay);
+		if (-(ax * wdx[h->way] + ay * wdy[h->way]) > best + EPS) {
+			best = -(ax * wdx[h->way] + ay * wdy[h->way]);
 			rot = r;
 		}
 	}
-	p->rot = rot;
-	p->x = p->y = 0;
+	if (q >= 0) {
+		bd.part[q].rot = h->rot >= 0 ? h->rot : rot;
+		bd.part[q].x = bd.part[q].y = 0;
+	}
 }
 
 // Slides the body across its way, then pushes it out along it, to the
@@ -1239,11 +1221,6 @@ static int slide_push(int i, const struct how *h, char *why, size_t n)
 		tried = d;
 		if (clear(i, tmp, sizeof tmp)) {
 			return 1;
-		}
-		if (verbose && fmod(d + EPS, 2.0) < 0.1) {
-			(void)body_box(i, c);
-			(void)fprintf(stderr, "push %.1f at %.2f %.2f: %s\n", d,
-				      c[0], c[1], tmp);
 		}
 		(void)body_box(i, c);
 		if (onboard && (c[0] > bd.box[2] || c[2] < bd.box[0] ||
@@ -1448,6 +1425,8 @@ static void place_all(void)
 			set_placed(i, 0);
 		}
 	}
+	struct how gh = read_how(placing(G));
+
 	if (!onboard) {
 		find_root();
 		set_placed(root, 1);
@@ -1458,7 +1437,11 @@ static void place_all(void)
 
 			p->x = p->y = 0;
 			p->bottom = 0;
-			choose_rot(root, &item[root].how);
+			// A root of no statement turns by the group's.
+			choose_rot(root, item[root].how.form == F_NONE &&
+							 placing(G) >= 0 ?
+						 &gh :
+						 &item[root].how);
 			if (item[root].how.form == F_AT) {
 				long o = find_part(item[root].how.thing);
 				int r = item[root].how.rot > 0 ?
@@ -2170,7 +2153,7 @@ static uint32_t octile(int i, int j, int ti, int tj)
 // join (to < 0), or to the pad or via of node to alone.
 struct search {
 	unsigned n;
-	int g, start, to, hit_node, hit_link;
+	int g, start, to, hit_node, hit_link, lone;
 	double r, sx, sy, tx, ty, ex, ey, stuck[2];
 };
 
@@ -2280,6 +2263,37 @@ static double cy(uint32_t c)
 	return gy + ((int)(c / (uint32_t)nx) + 0.5) * CELL;
 }
 
+// Whether the target of the search is walled in from its start: the
+// cells it reaches, WALL at most, flooded first, hold no way out.
+static int walled(const struct search *s, uint32_t sc, unsigned need)
+{
+	int ok = 0;
+	uint32_t tc = (uint32_t)cell_at(s->tx, s->ty, &ok);
+
+	for (int head = 0; ok && head <= ntouch; head++) {
+		uint32_t c = head ? touched[head - 1] : tc;
+
+		if (ntouch > WALL || c == sc) {
+			return 0;
+		}
+		for (int d = 0; d < 8; d++) {
+			int ni = (int)(c % (uint32_t)nx) + sdx[d];
+			int nj = (int)(c / (uint32_t)nx) + sdy[d];
+			uint32_t nc =
+				(uint32_t)nj * (uint32_t)nx + (uint32_t)ni;
+
+			if (ni < 0 || nj < 0 || ni >= nx || nj >= ny ||
+			    from[nc] || other(field[s->g][nc], s->n) < need ||
+			    (nclosed && closed_at(cx(nc), cy(nc)))) {
+				continue;
+			}
+			from[nc] = 0x40;
+			touched[ntouch++] = nc;
+		}
+	}
+	return ok;
+}
+
 // The way of the search, as points from its start to its end, into xy
 // (room for m points); returns how many, 0 for no way.
 static int search(struct search *s, double *xy, int m)
@@ -2294,9 +2308,13 @@ static int search(struct search *s, double *xy, int m)
 	int steps = 0;
 
 	reset_search();
-	if (!ok) {
+	s->stuck[0] = s->tx;
+	s->stuck[1] = s->ty;
+	if (!ok || (s->lone && walled(s, (uint32_t)sc, need))) {
+		reset_search();
 		return 0;
 	}
+	reset_search();
 	s->stuck[0] = s->sx;
 	s->stuck[1] = s->sy;
 	cost[sc] = 0;
@@ -2510,6 +2528,82 @@ static int via_stmt(int q, int k)
 // nw, keeps the rules: the clearance from other nets on every signal
 // layer and the edge, rule drillgap from every drill, the via gap from
 // the pads of its net soldered, the keep-outs of the holes.
+// Whether piece p of copper keeps the clearance from the pads and copper
+// in view of other nets, by their shapes, and the edge on the board;
+// what it comes too near goes to why.
+static int exact_clear(const struct piece *p, char *why, size_t n)
+{
+	char t[160];
+
+	if (onboard) {
+		struct piece e = *p;
+
+		for (int j = 0; j < 4; j += 2) {
+			if (p->s[j] - p->r < bd.box[0] + bd.edge - EPS ||
+			    p->s[j] + p->r > bd.box[2] - bd.edge + EPS ||
+			    p->s[j + 1] - p->r < bd.box[1] + bd.edge - EPS ||
+			    p->s[j + 1] + p->r > bd.box[3] - bd.edge + EPS) {
+				(void)snprintf(why ? why : t,
+					       why ? n : sizeof t, "the edge");
+				return 0;
+			}
+		}
+		for (int k = 0; k < bd.ncut; k++) {
+			struct piece cp = e;
+
+			cp.box = 1;
+			memcpy(cp.s, bd.cut[k], sizeof cp.s);
+			if (piece_gap(p, &cp) < bd.edge - EPS) {
+				(void)snprintf(why ? why : t,
+					       why ? n : sizeof t, "a cutout");
+				return 0;
+			}
+		}
+	}
+	for (int q = 0; q < bd.npart; q++) {
+		for (int k = 0; seen(q) && k < bd.part[q].fp->npad; k++) {
+			struct piece o = pad_piece(q, k);
+
+			if (o.net != p->net && layers_meet(o.layer, p->layer) &&
+			    piece_gap(p, &o) < bd.clearance - EPS) {
+				if (why) {
+					(void)snprintf(why, n, "pad %s",
+						       pad_key(q, k, t,
+							       sizeof t));
+				}
+				return 0;
+			}
+		}
+	}
+	for (int l = 0; l < bd.nlink; l++) {
+		struct piece *c = lp;
+		int m = link_seen(l) && bd.link[l].net != p->net ?
+				link_pieces(l, c, NP) :
+				0;
+
+		for (int j = 0; j < m; j++) {
+			if (layers_meet(c[j].layer, p->layer) &&
+			    piece_gap(p, &c[j]) < bd.clearance - EPS) {
+				if (why) {
+					(void)snprintf(
+						why, n, "a %s of %s%s%s",
+						c[j].via ? "via" : "track",
+						bd.net[c[j].net].name,
+						bd.link[l].sec >= 0 ?
+							" locked in " :
+							"",
+						bd.link[l].sec >= 0 ?
+							bd.sec[bd.link[l].sec]
+								.name :
+							"");
+				}
+				return 0;
+			}
+		}
+	}
+	return 1;
+}
+
 static int via_ok(unsigned n, double x, double y, const struct piece *p,
 		  double nw)
 {
@@ -2520,8 +2614,9 @@ static int via_ok(unsigned n, double x, double y, const struct piece *p,
 	double s[4] = { (p->s[0] + p->s[2]) / 2, (p->s[1] + p->s[3]) / 2, x,
 			y };
 
+	// The grid rejects what is surely too near; the shapes judge the rest.
 	for (int g = 0; ok && g < nsig; g++) {
-		ok = other(field[g][at], n) >= need_of(r);
+		ok = other(field[g][at], n) + 2 >= need_of(r);
 	}
 	for (int v = 0; ok && v < bd.nvia; v++) {
 		const struct via *o = &bd.via[v];
@@ -2546,9 +2641,25 @@ static int via_ok(unsigned n, double x, double y, const struct piece *p,
 			}
 		}
 	}
-	skip[0] = skip[1] = *p;
-	if (ok && p->layer >= 0 && grid_of[p->layer] >= 0) {
-		ok = seg_clear(grid_of[p->layer], n, s, nw / 2, skip);
+	(void)skip;
+	if (ok) {
+		struct piece v = *p;
+		struct piece neck = *p;
+
+		memset(&v, 0, sizeof v);
+		v.layer = -1;
+		v.net = (int)n;
+		v.link = 0;
+		v.via = 1;
+		v.s[0] = v.s[2] = x;
+		v.s[1] = v.s[3] = y;
+		v.r = r;
+		neck.box = 0;
+		neck.link = 0;
+		memcpy(neck.s, s, sizeof s);
+		neck.r = nw / 2;
+		ok = exact_clear(&v, NULL, 0) &&
+		     (p->layer < 0 || exact_clear(&neck, NULL, 0));
 	}
 	return ok;
 }
@@ -2840,6 +2951,19 @@ static int smooth(int g, double *xy, int n, double r, int a, int b)
 	return n;
 }
 
+// The place of the via of connection l (-1: none); 0 for none.
+static int via_at(int l, double *x, double *y)
+{
+	for (int k = 0; l >= 0 && k < bd.nvia; k++) {
+		if (bd.via[k].link == l) {
+			*x = bd.via[k].x;
+			*y = bd.via[k].y;
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Joins node i to the copper of another of its net's groups the round
 // joins (to < 0), toward node j, or to node j alone (to >= 0); returns
 // 1 if it did.
@@ -2849,7 +2973,7 @@ static int connect(int i, int j, int to, const char *what)
 	struct search s;
 	struct spot a;
 	struct spot c;
-	static double xy[2 * 8192];
+	double *xy = way_pts;
 	int n = 0;
 	int link = 0;
 	double w = 0;
@@ -2868,40 +2992,27 @@ static int connect(int i, int j, int to, const char *what)
 	s.g = grid_of[l];
 	s.start = i;
 	s.to = to;
+	s.lone = 1;
+	for (int k = 0; k < nnode; k++) {
+		s.lone &= to >= 0 || k == j || find(k) != find(j);
+	}
 	s.r = w / 2;
 	s.sx = a.x;
 	s.sy = a.y;
 	s.tx = c.x;
 	s.ty = c.y;
-	if (a.layer >= 0 && a.layer != l) {
-		int v = make_via(i);
-
-		if (v < 0) {
-			return 0;
-		}
-		s.sx = bd.via[bd.nvia - 1].x;
-		for (int k = 0; k < bd.nvia; k++) {
-			if (bd.via[k].link == v) {
-				s.sx = bd.via[k].x;
-				s.sy = bd.via[k].y;
-			}
-		}
+	if (a.layer >= 0 && a.layer != l &&
+	    !via_at(make_via(i), &s.sx, &s.sy)) {
+		return 0;
 	}
 	if (c.layer >= 0 && c.layer != l) {
-		int v = make_via(j);
-
-		for (int k = 0; v >= 0 && k < bd.nvia; k++) {
-			if (bd.via[k].link == v) {
-				s.tx = bd.via[k].x;
-				s.ty = bd.via[k].y;
-			}
-		}
+		(void)via_at(make_via(j), &s.tx, &s.ty);
 	}
 	closed_for((unsigned)cur_net, l, s.r);
 	{
 		double t = cpu();
 
-		n = search(&s, xy, 8192);
+		n = search(&s, xy, NPATH);
 		if (verbose) {
 			(void)fprintf(stderr,
 				      "%s: %s to %s: %s, %d cells, %.3f s\n",
@@ -2922,7 +3033,7 @@ static int connect(int i, int j, int to, const char *what)
 			      bd.net[cur_net].name);
 		}
 		drop_links(first);
-		node_failed[i] = 1;
+		node_failed[i] = node_failed[j] = 1; // No other try of either.
 		return 0;
 	}
 	if (s.hit_link < 0) {
@@ -2933,11 +3044,6 @@ static int connect(int i, int j, int to, const char *what)
 		xy[2 * n + 1] = e.y;
 		n++;
 		link = add_link(cur_net, node_key[i], node_key[s.hit_node], w);
-	} else if (!strcmp(bd.link[s.hit_link].b, "via") && to < 0) {
-		link = add_link(cur_net, node_key[i], bd.link[s.hit_link].a, w);
-		bd.link[link].tee = 1;
-		bd.link[link].tx = s.ex;
-		bd.link[link].ty = s.ey;
 	} else {
 		link = add_link(cur_net, node_key[i], bd.link[s.hit_link].a, w);
 		bd.link[link].tee = 1;
@@ -2973,7 +3079,7 @@ static void track_stmt(const struct stmt *st)
 	int l = -1;
 	double w = 0;
 	long part = find_part(st->w[st->n - 1]);
-	static double xy[2 * 4096];
+	double *xy = way_pts;
 	int np = 0;
 	int lay[4096];
 	struct spot pa;
@@ -3030,10 +3136,15 @@ static void track_stmt(const struct stmt *st)
 		int g = ly >= 0 && ly < bd.nlayer ? grid_of[ly] : -1;
 		char buf[512];
 
-		if (g < 0 || !seg_clear(g, (unsigned)cur_net, xy + 2 * (k - 1),
-					w / 2, skip)) {
-			in_the_way((unsigned)cur_net, xy[2 * k], xy[2 * k + 1],
-				   buf, sizeof buf);
+		struct piece tp = skip[0];
+
+		tp.box = 0;
+		tp.layer = ly;
+		tp.net = cur_net;
+		tp.link = 0;
+		memcpy(tp.s, xy + 2 * (k - 1), sizeof tp.s);
+		tp.r = w / 2;
+		if (g < 0 || !exact_clear(&tp, buf, sizeof buf)) {
 			fault("line %d: track %s %s is not laid: it comes too near %s on "
 			      "its piece to point %d",
 			      st->line, st->w[1], st->w[2], buf, k);
@@ -3113,7 +3224,7 @@ static void free_conns(void)
 				double d = 0;
 
 				if (find(i) == find(j) || node_failed[i] ||
-				    !ours(i, j)) {
+				    node_failed[j] || !ours(i, j)) {
 					continue;
 				}
 				spot(node_part[j], node_pad[j], &c);
@@ -3228,6 +3339,13 @@ int main(int argc, char **argv)
 	memset(heap_next, 0, sizeof heap_next);
 	memset(heap_cell, 0, sizeof heap_cell);
 	memset(touched, 0, sizeof touched);
+	memset(wp, 0, sizeof wp);
+	memset(bp, 0, sizeof bp);
+	memset(lp, 0, sizeof lp);
+	memset(way_pts, 0, sizeof way_pts);
+	memset(node_key, 0, sizeof node_key);
+	memset(item, 0, sizeof item);
+	memset(kid, 0, sizeof kid);
 	read_board(argv[i + 1], lib, nlib, lock);
 	for (int l = 0; l < N_LINK; l++) {
 		link_kid[l] = -1;

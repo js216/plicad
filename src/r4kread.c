@@ -726,6 +726,11 @@ void read_board(const char *file, char **lib, int nl, FILE *f)
 	memset(pts, 0, sizeof pts);
 	memset(pend, 0, sizeof pend);
 	memset(nets, 0, sizeof nets);
+	memset(fps, 0, sizeof fps);
+	memset(fppad, 0, sizeof fppad);
+	memset(court, 0, sizeof court);
+	memset(endpart, 0, sizeof endpart);
+	memset(endpad, 0, sizeof endpad);
 	bd.file = file;
 	bd.clearance = 0.2;
 	bd.trackw = 0.2;
