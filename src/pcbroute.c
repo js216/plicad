@@ -6193,12 +6193,12 @@ static void rip_fresh(struct router *rt)
 			rip(rt, rt->b.link[l].net, (long)l);
 		}
 	}
-	// Copper of no connection (of a lock not made here, or by hand) is
-	// made anew, by connection, for every net routed here.
+	// Copper of no connection in the section (of a lock not made here,
+	// or by hand) is made anew, by connection: of every net, a plane's
+	// too, whose vias the round makes for its pads, so none stays in
+	// the way of the via of its own pad.
 	for (size_t k = 0; k < rt->b.nnet; k++) {
-		if (net_in_scope(rt, k)) {
-			rip(rt, (int)k, -1);
-		}
+		rip(rt, (int)k, -1);
 	}
 }
 
