@@ -196,6 +196,11 @@ names (via PIN WAY) has the via, whatever the order of the pins, and
 the others none: each is joined to it by the statement's track, and a
 pin with no room for a via of its own, as a controller's 0.3 mm lead,
 so shares its capacitor's.
+A pin via PIN by PIN2 names gets no via, and none is looked for: it is
+joined to PIN2 by the statement's track, laid after the vias, and
+through it to the plane; the neck of PIN2's via keeps off the line from
+PIN2 to it, which that track would double; PIN2 with no via to the
+plane once the vias are made is a fault naming the statement.
 The width of every track and neck is that of
 .IR pcbcheck (1),
 which holds the copper to it: the router and the checker take it from

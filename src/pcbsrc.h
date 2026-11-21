@@ -459,7 +459,8 @@ const struct pcb_closed *pcb_in_closed(const struct pcb *b, int n, int l,
 int pcb_on_layer(const struct pcb *b, int n, struct pcb_end a,
 		 struct pcb_end c);
 // The statement on LAYER PIN PIN whose first pin is the pin of pad k of
-// part q, or NULL: the pad is joined by the track of that statement.
+// part q, or via PIN by PIN2 naming it, or NULL: the pad is joined by
+// the track of that statement, or of the one via PIN by PIN2 asks for.
 const struct pcb_stmt *pcb_on_from(const struct pcb *b, size_t q, size_t k);
 // The same of every pad at once, t[q][k], made in one pass over the
 // statements; freed by pcb_free_on_table.
@@ -472,6 +473,9 @@ double pcb_via_dist(const struct pcb_stmt *st);
 // Whether st is a via statement of a form that is one: via PIN WAY, via
 // PIN WAY DIST, or via PIN at DX DY of PART.
 int pcb_is_via(const struct pcb_stmt *st);
+// Whether st is via PIN by PIN2: PIN has no via of its own, and joins
+// its plane through PIN2's (pcb_on_table marks it).
+int pcb_is_via_by(const struct pcb_stmt *st);
 // The place on the board of the via of via PIN at DX DY of PART: the
 // point DX DY of PART's frame (pcb_part_pt), into *p; returns 0 if st
 // is none of that form, of numbers and a part placed.

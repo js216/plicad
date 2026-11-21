@@ -70,6 +70,8 @@ pass NET WAY of THING to THING       the same, the gap to the second
                                      thing alone closed, not to the edge
 via PIN WAY [DIST]                   the way its via goes, and how far
 via PIN at DX DY of PART             its via there, in PART's frame
+via PIN by PIN2                      no via of its own: PIN2's, by the
+                                     copper a statement lays to it
 on LAYER NET                         its tracks run on that layer
 on LAYER PIN PIN                     the two pins joined by a track
                                      on that layer
@@ -606,6 +608,33 @@ clearance from it as any copper does; of another net, at 0.4 mm pitch
 with vias 0.4 mm wide and rule clearance 0.1, only a neck 0.2 mm wide
 or less passes; of the same net, a neck along the other's neck doubles
 it (pcbroute(1)), and the place is not clear.
+via PIN by PIN2 gives PIN no via of its own: it joins its plane
+through the via of PIN2, a pin of its net with a via to the plane (its
+own, of any via form above, or none needed: a hole, a pad in the pour),
+on the same side or joined through a via, by the copper of their net a
+statement lays between the two (decap, on, path, track, width); no via
+is looked for for PIN, so twin capacitors under a part's edge leave the
+one way out of its pins free:
+.PP
+.RS
+.nf
+on top power.decoupling.rn5.1 dsp.board.core.u.39
+via power.decoupling.rn5.1 by dsp.board.core.u.39
+path GND power.decoupling.rh5.2 power.decoupling.ih23.2 power.decoupling.ih22.2
+via power.decoupling.rh5.2 by power.decoupling.ih22.2
+via power.decoupling.ih23.2 by power.decoupling.ih22.2
+.fi
+.RE
+.PP
+joins a capacitor's supply pad to its pin, and through the pin's via
+to its plane, and two ground pads on the bottom to the via of a third
+beside them.
+It is a fault that PIN and PIN2 are of different nets, that PIN2 is
+itself by another pin (no chains: name the pin whose via it shares),
+that no statement names the two (via PIN by PIN2: no statement joins
+them; write one (decap/on/track)), and, of the router, that PIN2 ends
+with no via to the plane; pcbcheck(1) faults a PIN its copper does not
+join to PIN2's, as any pad not joined to the rest.
 A via statement of other words, or a DIST that is no such length, is a
 fault.
 A pad has one such via for all its connections; a hole needs none.

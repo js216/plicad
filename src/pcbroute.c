@@ -240,6 +240,9 @@ struct router {
 	// Of each pad, the on or path statement whose track joins it
 	// (pcb_on_from), or NULL.
 	const struct pcb_stmt ***onfrom;
+	// The via PIN by PIN2 statements, nby of them.
+	const struct pcb_stmt **by;
+	size_t nby;
 	// The window: cell (i, j) is at ((x0 + i) cell + ox, (y0 + j) cell +
 	// oy), the grid laid through the center of the pad a connection
 	// leaves, the window about the middle of the section routed; every
@@ -4595,6 +4598,39 @@ static int via_way(const struct router *rt, struct via_pad *vp)
 // and doubles no track of its net (pcb_side_by_side: a neck along the
 // track of a capacitor to its pin, which the next run would make anew
 // as copper laid twice).
+// Whether neck t of the pad of vp runs along the line from that pad to
+// a pad on its layer of a pin via PIN by PIN2 names, PIN2 its pin: the
+// track the statement that joins the two lays there, after the vias.
+static int along_by(const struct router *rt, const struct via_pad *vp,
+		    const struct pcb_track *t)
+{
+	const struct fp *f = vp->q->fp;
+
+	for (size_t i = 0; i < rt->nby; i++) {
+		const struct pcb_stmt *st = rt->by[i];
+		struct pcb_end p = { 0, 0 };
+		struct pcb_end o = { 0, 0 };
+		struct pcb_spot sp;
+		double xy[4] = { 0, 0, vp->s.x, vp->s.y };
+		struct pcb_track u = { vp->net, vp->s.layer, -1, vp->w, xy, 2 };
+
+		if (!pcb_pin(&rt->b, st->w[3], &p) ||
+		    p.part != vp->e->part ||
+		    strcmp(f->pad[p.pad].name, f->pad[vp->e->pad].name) != 0 ||
+		    !pcb_pin(&rt->b, st->w[1], &o) ||
+		    !rt->b.part[o.part].placed) {
+			continue;
+		}
+		pcb_spot(&rt->b, &rt->b.part[o.part], o.pad, &sp);
+		xy[0] = sp.x;
+		xy[1] = sp.y;
+		if (sp.layer == vp->s.layer && pcb_side_by_side(t, &u, NULL)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 static int neck_clear(const struct router *rt, const struct via_pad *vp,
 		      const double at[2], const char **who)
 {
@@ -4612,6 +4648,11 @@ static int neck_clear(const struct router *rt, const struct via_pad *vp,
 			*who = "a track of its own net, which it would double";
 			return 0;
 		}
+	}
+	if (along_by(rt, vp, &t)) {
+		*who = "the track to a pin that shares its via, which it "
+		       "would double";
+		return 0;
 	}
 	if (pcb_piece_legal(&rt->b, &p, !alone(rt), &br)) {
 		return 1;
@@ -5160,6 +5201,57 @@ static void vias(struct router *rt, int n, int join)
 			       rt->b.part[e->part].placed ? pad_label(rt, e) :
 							    "");
 		note_slow(rt, n, la, "its via", cpu() - t);
+	}
+}
+
+// Whether a pad of the pin of p, of plane net n, reaches its plane
+// itself: a hole, a pad in the pour, or a pad with a via of its own; a
+// pin of a part not placed, or of another block, is not told.
+static int pin_on_plane(const struct router *rt, int n, struct pcb_end p)
+{
+	const struct pcb_part *q = &rt->b.part[p.part];
+	int on = 0;
+
+	if (!q->placed || q->outside) {
+		return 1;
+	}
+	for (size_t k = 0; !on && k < q->fp->npad; k++) {
+		struct pcb_spot sp;
+		char *key = NULL;
+
+		if (strcmp(q->fp->pad[k].name, q->fp->pad[p.pad].name) != 0) {
+			continue;
+		}
+		pcb_spot(&rt->b, q, k, &sp);
+		key = pcb_pad_key(&rt->b, p.part, k);
+		on = sp.layer < 0 || own_via(rt, n, key) ||
+		     blocks_pad(rt, n, key, q) ||
+		     pcb_region_at(&rt->b, n, sp.layer, sp.x, sp.y, 0);
+		free(key);
+	}
+	return on;
+}
+
+// Tells each via PIN by PIN2 whose PIN2 ends with no via to the plane:
+// PIN then has none either.
+static void by_faults(struct router *rt)
+{
+	for (size_t i = 0; i < rt->nby; i++) {
+		const struct pcb_stmt *st = rt->by[i];
+		struct pcb_end p = { 0, 0 };
+		int n = -1;
+
+		if (!pcb_pin(&rt->b, st->w[3], &p)) {
+			continue;
+		}
+		n = pcb_net_of(&rt->b, p.part, p.pad);
+		if (n < 0 || rt->b.net[n].plane < 0 || pin_on_plane(rt, n, p)) {
+			continue;
+		}
+		pcb_error(&rt->b, st->line,
+			  "via %s by %s: %s has no via to the plane; give it "
+			  "one (via %s WAY) or name a pin that has one",
+			  st->w[1], st->w[3], st->w[3], st->w[3]);
 	}
 }
 
@@ -6439,6 +6531,7 @@ static int pass(const struct pcb_run *r)
 	int *fresh = NULL;
 	int *order = NULL;
 	int status = 0;
+	int vias_made = 0;
 	double stage[4] = { 0, 0, 0, 0 };
 
 	rt->t0 = cpu();
@@ -6457,6 +6550,13 @@ static int pass(const struct pcb_run *r)
 	}
 	no_place(rt);
 	rt->onfrom = pcb_on_table(&rt->b);
+	rt->by = (const struct pcb_stmt **)pcb_alloc((rt->b.nstmt + 1) *
+						    sizeof *rt->by);
+	for (size_t i = 0; i < rt->b.nstmt; i++) {
+		if (pcb_is_via_by(&rt->b.stmt[i])) {
+			rt->by[rt->nby++] = &rt->b.stmt[i];
+		}
+	}
 	rt->padnet = (int **)pcb_alloc((rt->b.npart + 1) * sizeof *rt->padnet);
 	rt->spot = (struct pcb_spot **)pcb_alloc((rt->b.npart + 1) *
 						 sizeof *rt->spot);
@@ -6509,6 +6609,7 @@ static int pass(const struct pcb_run *r)
 	decap_tracks(rt);
 	plane_vias(rt, order, 0);
 	on_vias(rt);
+	vias_made = !spent(rt);
 	stage[1] = cpu();
 	rt->stage = "statement tracks";
 	stmt_tracks(rt);
@@ -6517,6 +6618,9 @@ static int pass(const struct pcb_run *r)
 	left = route_all(rt, order);
 	plane_vias(rt, order, 1);
 	stage[3] = cpu();
+	if (vias_made) {
+		by_faults(rt);
+	}
 	region_faults(rt);
 	for (size_t l = rt->nkept; l < rt->b.nlink; l++) {
 		nfresh += rt->b.link[l].net >= 0;
@@ -6549,6 +6653,7 @@ static int pass(const struct pcb_run *r)
 	free(rt->done);
 	free(rt->slost);
 	pcb_free_on_table(&rt->b, rt->onfrom);
+	free((void *)rt->by);
 	pcb_index_free(&rt->b);
 	pcb_free(&rt->b);
 	free(rt);

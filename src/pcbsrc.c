@@ -1001,7 +1001,7 @@ char *pcb_net_words(const struct pcb *b, size_t k)
 		} else if (!strcmp(st->w[0], "pair") && st->n >= 3) {
 			// The second net's copper is made beside the first's.
 			about = !strcmp(st->w[2], b->net[k].name);
-		} else if (pcb_is_via(st)) {
+		} else if (pcb_is_via(st) || pcb_is_via_by(st)) {
 			struct pcb_end at = { 0, 0 };
 
 			about = pcb_pin(b, st->w[1], &at) &&
@@ -3737,6 +3737,15 @@ const struct pcb_stmt *pcb_on_from(const struct pcb *b, size_t q, size_t k)
 
 	for (size_t i = 0; i < b->nstmt; i++) {
 		const struct pcb_stmt *st = &b->stmt[i];
+		struct pcb_end p = { 0, 0 };
+
+		if (pcb_is_via_by(st) && pcb_pin(b, st->w[1], &p) &&
+		    same_pin(b, p, e)) {
+			return st; // It shares PIN2's via.
+		}
+	}
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
 		int on = !strcmp(st->w[0], "on") && st->n == ON_WORDS;
 		long n = st->n >= 2 ? net_named(b, st->w[1]) : -1;
 		int path = !strcmp(st->w[0], "path") && st->n >= 4 && n >= 0 &&
@@ -3818,6 +3827,15 @@ const struct pcb_stmt ***pcb_on_table(const struct pcb *b)
 	}
 	pin = pcb_alloc(((size_t)most + 1) * sizeof *pin);
 	ok = pcb_alloc(((size_t)most + 1) * sizeof *ok);
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		struct pcb_end p = { 0, 0 };
+
+		// The pin of via PIN by PIN2 shares PIN2's via.
+		if (pcb_is_via_by(st) && pcb_pin(b, st->w[1], &p)) {
+			on_mark(b, t, p, st);
+		}
+	}
 	for (size_t i = 0; i < b->nstmt; i++) {
 		const struct pcb_stmt *st = &b->stmt[i];
 		int on = !strcmp(st->w[0], "on") && st->n == ON_WORDS;
@@ -4148,9 +4166,15 @@ double pcb_zonegap(const struct pcb *b, int l)
 		       b->zonegap;
 }
 
+int pcb_is_via_by(const struct pcb_stmt *st)
+{
+	return !strcmp(st->w[0], "via") && st->n == 4 &&
+	       !strcmp(st->w[2], "by");
+}
+
 int pcb_is_via(const struct pcb_stmt *st)
 {
-	return !strcmp(st->w[0], "via") &&
+	return !strcmp(st->w[0], "via") && !pcb_is_via_by(st) &&
 	       (st->n == 3 || st->n == 4 ||
 		(st->n == VIA_AT_WORDS && !strcmp(st->w[2], "at") &&
 		 !strcmp(st->w[5], "of")));
@@ -4185,6 +4209,92 @@ double pcb_via_dist(const struct pcb_stmt *st)
 // Checks the via statements: via PIN WAY [DIST], of a pin, one of the
 // four ways and a distance in mm.  A copy's statement is told of its
 // source's alone.
+// Whether statement st lays copper between the pins of pads a and c:
+// decap, on LAYER PIN PIN, path, track or width naming the two.
+static int joins_pins(const struct pcb *b, const struct pcb_stmt *st,
+		      struct pcb_end a, struct pcb_end c)
+{
+	const char *k = st->w[0];
+	int from = 0;
+	int to = 0;
+	int sa = 0;
+	int sc = 0;
+
+	if ((!strcmp(k, "decap") || !strcmp(k, "width")) && st->n == 4) {
+		from = 1;
+		to = 3;
+	} else if (!strcmp(k, "on") && st->n == ON_WORDS) {
+		from = 2;
+		to = 4;
+	} else if (!strcmp(k, "path") && st->n >= 4) {
+		from = 2;
+		to = st->n;
+	} else if (!strcmp(k, "track") && st->n >= 3) {
+		from = 1;
+		to = 3;
+	}
+	for (int j = from; j < to; j++) {
+		struct pcb_end p = { 0, 0 };
+
+		if (pcb_pin(b, st->w[j], &p)) {
+			sa = sa || same_pin(b, p, a);
+			sc = sc || same_pin(b, p, c);
+		}
+	}
+	return sa && sc;
+}
+
+// The faults of via PIN by PIN2, st: two pins of one net, PIN2 by no
+// other pin, and a statement that joins the two.
+static void read_via_by(struct pcb *b, const struct pcb_stmt *st)
+{
+	struct pcb_end p[2] = { { 0, 0 }, { 0, 0 } };
+	int n[2] = { -1, -1 };
+	int joined = 0;
+
+	if (!pcb_pin(b, st->w[1], &p[0]) || !pcb_pin(b, st->w[3], &p[1])) {
+		pcb_error(b, st->line, "via PIN by PIN2: two pins");
+		return;
+	}
+	n[0] = pcb_net_of(b, p[0].part, p[0].pad);
+	n[1] = pcb_net_of(b, p[1].part, p[1].pad);
+	if (n[0] != n[1]) {
+		pcb_error(b, st->line,
+			  "via %s by %s: the two pins are of different nets "
+			  "(%s, %s)",
+			  st->w[1], st->w[3],
+			  n[0] < 0 ? "none" : b->net[n[0]].name,
+			  n[1] < 0 ? "none" : b->net[n[1]].name);
+		return;
+	}
+	if (same_pin(b, p[0], p[1])) {
+		pcb_error(b, st->line, "via %s by %s: a pin by itself",
+			  st->w[1], st->w[3]);
+		return;
+	}
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *o = &b->stmt[i];
+		struct pcb_end e = { 0, 0 };
+
+		if (pcb_is_via_by(o) && pcb_pin(b, o->w[1], &e) &&
+		    same_pin(b, e, p[1])) {
+			pcb_error(b, st->line,
+				  "via %s by %s: %s is itself by another pin "
+				  "(line %d); no chains: name the pin whose "
+				  "via it shares",
+				  st->w[1], st->w[3], st->w[3], o->line);
+			return;
+		}
+		joined = joined || joins_pins(b, o, p[0], p[1]);
+	}
+	if (!joined) {
+		pcb_error(b, st->line,
+			  "via %s by %s: no statement joins them; write one "
+			  "(decap/on/track)",
+			  st->w[1], st->w[3]);
+	}
+}
+
 static void read_vias(struct pcb *b)
 {
 	for (size_t i = 0; i < b->nown; i++) {
@@ -4195,10 +4305,12 @@ static void read_vias(struct pcb *b)
 		if (strcmp(st->w[0], "via") != 0) {
 			continue;
 		}
-		if (!pcb_is_via(st)) {
+		if (pcb_is_via_by(st)) {
+			read_via_by(b, st);
+		} else if (!pcb_is_via(st)) {
 			pcb_error(b, st->line,
-				  "via PIN WAY, via PIN WAY DIST, or via PIN "
-				  "at DX DY of PART");
+				  "via PIN WAY, via PIN WAY DIST, via PIN at "
+				  "DX DY of PART, or via PIN by PIN2");
 		} else if (st->n == VIA_AT_WORDS &&
 			   (!pcb_pin(b, st->w[1], &p) ||
 			    !number(st->w[3], &d[0]) ||
