@@ -98,7 +98,8 @@
 // copper of a block (block GROUP) is its section's, moved with its
 // parts, and kept as it is, but for a connection that breaks the edge
 // rule on the board (a group alone has no outline) or whose via has no
-// room among the parts round the block: that is made anew.
+// room among the parts round the block: that is made anew, and kept in
+// place of the block's while the block's cannot stay (twins).
 // A copy (block GROUP as SRC) is not routed: its sections are SRC's,
 // renamed part for part and net for net (pcb_passes).
 
@@ -246,6 +247,17 @@ struct router {
 	// in, in mm (0: it fit one window).
 	int *kept; // Of each connection: read from the lock and kept.
 	size_t nkept;
+	// Of each connection the lock had of a block, the block's own
+	// (twin, -1 none); and whether it would be kept on its own, as it
+	// is while its twin is not (revived, 2 once it is).
+	long *twin;
+	int *own;
+	// The copper of the connections set aside while their twins are
+	// kept.
+	struct pcb_track *aside_track;
+	size_t naside_track;
+	struct pcb_via *aside_via;
+	size_t naside_via;
 	// The way the search must leave its start by, plus 1, turning no
 	// more than a quarter from it; 0 for any way.
 	int lead;
@@ -3693,14 +3705,28 @@ static int via_way(const struct router *rt, const struct via_pad *vp)
 	return want;
 }
 
-// Whether the neck from the pad of vp to a via at (x, y) keeps clear.
+// Whether the neck from the pad of vp to a via at (x, y) keeps clear,
+// and doubles no track of its net (pcb_side_by_side: a neck along the
+// track of a capacitor to its pin, which the next run would make anew
+// as copper laid twice).
 static int neck_clear(const struct router *rt, const struct via_pad *vp,
 		      const double at[2], const char **who)
 {
 	static struct pcb_breach br;
 	struct pcb_seg sg = { { vp->s.x, vp->s.y }, { at[0], at[1] } };
 	struct pcb_piece p = pcb_new_piece(vp->net, vp->s.layer, sg, vp->w);
+	double xy[4] = { vp->s.x, vp->s.y, at[0], at[1] };
+	struct pcb_track t = { vp->net, vp->s.layer, -1, vp->w, xy, 2 };
 
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		const struct pcb_track *u = &rt->b.track_[i];
+
+		if (u->net == vp->net && u->layer == vp->s.layer &&
+		    pcb_side_by_side(&t, u, NULL)) {
+			*who = "a track of its own net, which it would double";
+			return 0;
+		}
+	}
 	if (pcb_piece_legal(&rt->b, &p, !alone(rt), &br)) {
 		return 1;
 	}
@@ -4252,18 +4278,31 @@ static int routed_on_board(const struct router *rt, int n, const char *group)
 	return own;
 }
 
+// Whether net n has every pad on the group.
+static int net_within(const struct router *rt, int n, const char *group)
+{
+	for (size_t j = 0; j < rt->b.net[n].nend; j++) {
+		if (!of_group(rt->b.part[rt->b.net[n].end[j].part].name,
+			      group)) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 // Takes the connections before first that the lock had of the block of
-// the group off the board: of a pad of it, or of a net it routes.
+// the group off the board: of a net it routes, whole on it or routed
+// on the board.  One of a pad of it that its own lock has too (the via
+// of a pad) is its twin (twins), and goes only if the block's is kept.
+// A connection of a net to a port, between two of its pads, is routed
+// in the round of the group round the block, and stays.
 static void rip_block(struct router *rt, const char *group, size_t first)
 {
 	for (size_t l = 0; l < first; l++) {
 		int n = rt->b.link[l].net;
-		long qa = n >= 0 ? part_of_key(rt, n, rt->b.link[l].a, NULL) :
-				   -1;
 
 		if (n >= 0 && (routed_on_board(rt, n, group) ||
-			       (qa >= 0 &&
-				of_group(rt->b.part[qa].name, group)))) {
+			       net_within(rt, n, group))) {
 			rip(rt, n, (long)l);
 		}
 	}
@@ -4378,6 +4417,110 @@ static size_t block_copper(struct router *rt)
 	return first;
 }
 
+// Finds the twin of each connection before ours, the lock's: the
+// connection of a block from ours on of its net, from and to the same
+// pads (the via of a pad of the block, which the lock had either from
+// the block or made in this round where the block's could not stay).
+static void twins(struct router *rt, size_t ours)
+{
+	rt->twin = pcb_alloc((rt->b.nlink + 1) * sizeof *rt->twin);
+	rt->own = pcb_alloc((rt->b.nlink + 1) * sizeof *rt->own);
+	for (size_t l = 0; l < rt->b.nlink; l++) {
+		const struct pcb_link *k = &rt->b.link[l];
+
+		rt->twin[l] = -1;
+		rt->own[l] = 0;
+		for (size_t j = ours; l < ours && k->net >= 0 &&
+				      rt->twin[l] < 0 && j < rt->b.nlink;
+		     j++) {
+			const struct pcb_link *o = &rt->b.link[j];
+
+			if (o->net == k->net && o->tee == k->tee &&
+			    !strcmp(o->a, k->a) && !strcmp(o->b, k->b)) {
+				rt->twin[l] = (long)j;
+			}
+		}
+	}
+}
+
+// Moves the copper of connection l off the board to the copper set
+// aside (back, 0), or back from it (back, 1).
+static void set_aside(struct router *rt, long l, int back)
+{
+	struct pcb_track **from = back ? &rt->aside_track : &rt->b.track_;
+	size_t *nfrom = back ? &rt->naside_track : &rt->b.ntrack;
+	struct pcb_track **to = back ? &rt->b.track_ : &rt->aside_track;
+	size_t *nto = back ? &rt->b.ntrack : &rt->naside_track;
+	struct pcb_via **vfrom = back ? &rt->aside_via : &rt->b.via;
+	size_t *nvfrom = back ? &rt->naside_via : &rt->b.nvia;
+	struct pcb_via **vto = back ? &rt->b.via : &rt->aside_via;
+	size_t *nvto = back ? &rt->b.nvia : &rt->naside_via;
+	size_t k = 0;
+
+	for (size_t i = 0; i < *nfrom; i++) {
+		if ((*from)[i].link == l) {
+			*to = pcb_grow(*to, *nto, sizeof **to);
+			(*to)[(*nto)++] = (*from)[i];
+		} else {
+			(*from)[k++] = (*from)[i];
+		}
+	}
+	*nfrom = k;
+	k = 0;
+	for (size_t i = 0; i < *nvfrom; i++) {
+		if ((*vfrom)[i].link == l) {
+			*vto = pcb_grow(*vto, *nvto, sizeof **vto);
+			(*vto)[(*nvto)++] = (*vfrom)[i];
+		} else {
+			(*vfrom)[k++] = (*vfrom)[i];
+		}
+	}
+	*nvfrom = k;
+}
+
+// Takes the copper set aside off for good: of each connection whose
+// twin is kept.
+static void drop_aside(struct router *rt)
+{
+	for (size_t l = 0; l < rt->nkept; l++) {
+		if (!rt->kept[l] && rt->b.link[l].net >= 0) {
+			rip(rt, rt->b.link[l].net, (long)l);
+		}
+	}
+	for (size_t i = 0; i < rt->naside_track; i++) {
+		free(rt->aside_track[i].xy);
+	}
+	free(rt->aside_track);
+	free(rt->aside_via);
+	rt->aside_track = NULL;
+	rt->aside_via = NULL;
+	rt->naside_track = rt->naside_via = 0;
+}
+
+// Gives way to twins: a connection whose twin is kept is not; one
+// whose twin is no longer kept is again, once, if it was on its own
+// and its copper is still there (rip_fresh leaves it while its twin is
+// kept).  So the copper the round laid in place of a block's that
+// could not stay is kept, and the block's is when it can.
+static void twin_way(struct router *rt)
+{
+	for (size_t l = 0; l < rt->nkept; l++) {
+		long t = rt->twin[l];
+
+		if (t < 0) {
+			continue;
+		}
+		if (rt->kept[t] && rt->kept[l]) {
+			rt->kept[l] = 0;
+			set_aside(rt, (long)l, 0);
+		} else if (!rt->kept[t] && rt->own[l] == 1) {
+			rt->kept[l] = 1;
+			rt->own[l] = 2;
+			set_aside(rt, (long)l, 1);
+		}
+	}
+}
+
 // One pass: the copper of the group (the board, for NULL), from its
 // section of the lock read from in; the whole lock written to out.
 // Which connections keep their copper, into kept: of a net made by the
@@ -4404,6 +4547,7 @@ static void keep_links(struct router *rt, const int *fresh, size_t ours)
 			(l >= ours || (!fresh[k] && now &&
 				       keep_link(rt, (long)l, now, np))) &&
 			link_in_region(rt, (long)l);
+		rt->own[l] = rt->kept[l];
 		for (size_t j = 0; now && j < np; j++) {
 			free(now[j]);
 		}
@@ -4582,7 +4726,9 @@ static void doubled_nets(const struct router *rt, int *fresh, size_t ours)
 static void rip_fresh(struct router *rt)
 {
 	for (size_t l = 0; l < rt->b.nlink; l++) {
-		if (!rt->kept[l] && rt->b.link[l].net >= 0) {
+		if (!rt->kept[l] && rt->b.link[l].net >= 0 &&
+		    !(l < rt->nkept && rt->own[l] == 1 &&
+		      rt->twin[l] >= 0 && rt->kept[rt->twin[l]])) {
 			rip(rt, rt->b.link[l].net, (long)l);
 		}
 	}
@@ -4783,6 +4929,7 @@ static int pass(const struct pcb_run *r)
 	}
 	rt->padnet = (int **)pcb_alloc((rt->b.npart + 1) * sizeof *rt->padnet);
 	ours = block_copper(rt);
+	twins(rt, ours);
 	for (size_t q = 0; q < rt->b.npart; q++) {
 		size_t np = rt->b.part[q].fp ? rt->b.part[q].fp->npad : 0;
 
@@ -4809,11 +4956,13 @@ static int pass(const struct pcb_run *r)
 	rt->kept = pcb_alloc((rt->nkept + 1) * sizeof *rt->kept);
 	keep_links(rt, fresh, ours);
 	do {
+		twin_way(rt);
 		keep_forks(rt);
 		keep_pairs(rt);
 		keep_tees(rt);
 		rip_fresh(rt);
 	} while (keep_legal(rt));
+	drop_aside(rt);
 	net_order(rt, order);
 	decap_tracks(rt);
 	left = route_all(rt, order);
@@ -4838,6 +4987,8 @@ static int pass(const struct pcb_run *r)
 	free(order);
 	free((void *)words);
 	free(rt->kept);
+	free(rt->twin);
+	free(rt->own);
 	free(rt->told);
 	free(rt->done);
 	pcb_free(&rt->b);
