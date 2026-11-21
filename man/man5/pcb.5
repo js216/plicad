@@ -409,8 +409,11 @@ so the strips may leave a gap wide enough for the track that the
 router does not find: give the gap the room of a cell to spare, or
 leave the net another way.
 A statement naming no net, way or thing is a fault.
-In the layout of a block alone, a statement of a cutout, or of a thing
-not of the block, closes nothing; it holds on the board.
+In the layout of a block alone, a statement of a cutout closes nothing
+but in a round that knows the cutouts (the board's, or a block's with a
+fixed part), and one of a thing not of the block holds only where the
+round knows that thing's place (Blocks: a part fixed, or of a block it
+sees); else it closes nothing there, and holds on the board.
 .PP
 A ref statement puts a part's designator on a SIDE of its courtyard
 (above, below, left or right, at the gap the placer leaves), at the
@@ -800,14 +803,8 @@ them, relative to each other exactly as fixed, and its other parts are
 placed against its own parts or against parts fixed outside it, which
 its round places as fixed; a part placed against any other part outside
 it is a fault.
-Its round knows the outline, the cutouts and the parts fixed, and the
-parts and copper of every other block with a fixed part that is no
-copy (a copy is made anew from its source after it), as their sections
-of the lock have them (laid out before, or in the run before):
-they stand on the board where it works, so its tracks and vias keep
-their clearance from that copper and its parts are placed with their
-pads clear of it, as of those parts; it knows no other part of the
-board, and writes none of theirs.
+Its round knows the outline, the cutouts and the parts fixed, and sees
+the blocks whose place is known (below).
 One in no other block also routes its nets
 whose other pads are on parts fixed outside any block (ref10m.ocxo.ref,
 from the OCXO's fixed header to the trimmer, is routed with
@@ -835,6 +832,39 @@ fix ps.sw.q2 at 29.21 1.905 rot 180
 fix ps.sw.q1 at 41.91 1.905 rot 180
 place ps.sw.rsense up of ps.sw.q2 1
 .EE
+.PP
+A block's round sees the blocks whose place is known when it runs, one
+rule, with no search: the place of a block is known if it has a fixed
+part (its section is on the board); if its root stands at an offset of
+a part whose place is known (place ROOT at DX DY of PART: a part fixed,
+or of a block whose place is known, as that block's section has it);
+or if the section of the round round it (the board's, or its block's,
+whose place is known) holds its root placed by the root's statement as
+it is now, from a run before (the block stands with its root at the
+origin of its section, moved, unturned, to that place).
+A block's round whose own place is so known sees every other block
+whose place is known, that holds it or is in it no more and is no copy
+nor in one (a copy is made anew from its source after it), the largest
+such that holds a block seen being seen in its place: their parts and
+copper, as their sections of the lock have them, moved to where they
+stand, stand there as obstacles, never moved and never written; its
+tracks and vias keep their clearance from that copper and its parts are
+placed with their pads clear of it, as of those parts, and of the
+parts fixed in no block.
+So a block a reference places exactly beside another routes round its
+neighbor's pads in its own round, and a pass or clear statement of it
+naming a part of a block it sees holds there.
+It sees nothing of the copper the rounds round it lay, the nets between
+the blocks: what runs where those nets must go is answered by a
+statement, as on the board.
+The rounds run the deepest first, of one depth in the order of their
+names, but a block whose root stands at an offset of a part of another
+block comes after that block, so it is placed where that block's
+section, as made in the same run, has the part.
+What a round cannot see (a block placed of a thing, which moves when
+its box changes, or one laid out later in the same run that changes)
+the round round both meets: the fault block X stands too near block Y
+then says which of the two rounds sees the other.
 .PP
 A block placed by
 .B place

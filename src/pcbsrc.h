@@ -54,7 +54,8 @@ struct pcb_part {
 	int unplaced; // Of a group an unplaced statement names: no footprint.
 	// Fixed outside the group laid out on the board: placed by its fix
 	// statement, never written in the group's section; or, of
-	// PCB_FOREIGN_PART, of another block with a fixed part, an obstacle.
+	// PCB_FOREIGN_PART, of another block whose place the round knows,
+	// an obstacle.
 	int outside;
 	char *by;
 };
@@ -160,8 +161,8 @@ struct pcb_link {
 };
 
 // The copper the router makes, each of a connection (link, -1 none; or
-// PCB_FOREIGN, of another block with a fixed part, an obstacle never
-// written).
+// PCB_FOREIGN, of another block whose place the round knows, an
+// obstacle never written).
 enum { PCB_FOREIGN = -2, PCB_FOREIGN_PART = 2 };
 struct pcb_track {
 	int net, layer, link;
@@ -368,6 +369,10 @@ void pcb_tell_copies(struct pcb *b);
 long pcb_block_stmt(const struct pcb *b, const char *name);
 // Whether a fix statement fixes a part of the group.
 int pcb_fixed_in(const struct pcb *b, const char *group);
+// Whether the round of block g sees block o (pcb(5), Blocks): the
+// places on the board of both are known before the round, neither holds
+// the other, and no block holding o that the round sees holds it.
+int pcb_sees(const struct pcb *b, const char *g, const char *o);
 // The statement that places part k: a place or fix statement naming it
 // (the last), else one placing a group of it whole (the first), or NULL.
 const struct pcb_stmt *pcb_placed_by(const struct pcb *b, size_t k);

@@ -249,9 +249,8 @@ static int off_board(const struct placer *pl, size_t k, char *why, size_t n)
 }
 
 // Whether a pad of part k comes within the clearance of the copper of
-// another net of a block with a fixed part laid out on the board before
-// (PCB_FOREIGN, in the round of a block with a fixed part); the fault,
-// if so, goes to why.
+// another net of a block laid out before whose place the round knows
+// (PCB_FOREIGN, pcb(5), Blocks); the fault, if so, goes to why.
 static int on_foreign(const struct placer *pl, size_t k, char *why, size_t n)
 {
 	const struct pcb *b = &pl->b;

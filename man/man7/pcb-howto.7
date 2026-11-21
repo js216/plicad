@@ -68,8 +68,10 @@ a block: add its block line and lay it out with -g first.
 Give each block a group ref for its designators (ref main.filt below),
 and fix each shrunk designator by its hint: its ref line, else make room
 where it says what is in the way; never ask for a smaller size.
-A block's round sees its own parts alone (and, of a block with a fixed
-part, the parts fixed): a part placed without rot is turned by its pads'
+A block's round sees its own parts and, where its place is known before
+it runs (a fixed part, a root at an offset of a part of known place, or
+a place the lock holds from a run before), the parts and copper of the
+other blocks whose places are known (pcb(5), Blocks); a part placed without rot is turned by its pads'
 nets to the parts of its round, a part near a pin takes the nearest room
 of that round, and a via goes where that round has room.
 Where a part of the round round it needs that place, say it: the rot of

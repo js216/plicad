@@ -409,7 +409,10 @@ block's still cannot.
 A block's copper that comes too near a part or the copper of another
 block is never made anew: it stays as its section has it, and a fault,
 told once for the block on its statement, names the other block, the
-connection and what it comes on, and says to move the block.
+connection and what it comes on, and says to move the block, and which
+of the two blocks' rounds sees the other (pcb(5), Blocks).
+The copper of a net between blocks that comes on a block's is the
+round's own, and is made anew.
 So a second run from the lock a run wrote makes nothing anew.
 A copy
 .RB ( block
@@ -424,9 +427,9 @@ With
 it routes that group alone, as pcbplace laid it out: the nets whose pads
 are all its own and the vias of its pads, with no outline (of a group
 with a fixed part, on the board, with the outline, the cutouts, the
-parts fixed and, as obstacles, the parts and copper of every other block
-with a fixed part, and its nets to parts fixed outside any block,
-pcb(5)); the
+parts fixed and its nets to parts fixed outside any block; and of any
+group whose place is known, as obstacles, the parts and copper of every
+other block whose place is known, pcb(5), Blocks); the
 copper of
 a block in it is its lock's, moved with its parts and kept.
 .SH SEE ALSO

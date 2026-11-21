@@ -48,9 +48,10 @@ way the least that clears it (0.025 mm steps, at most half its width,
 the positive side first), or else moves out its way until its courtyard is
 clear of the parts on its side, of the keep-out of every hole
 .RI ( pcbfp (5))
-and of every plated hole, inside the board; in the round of a block with
-a fixed part, also with its pads the clearance from the copper of
-another net of the other blocks with fixed parts, which stand there
+and of every plated hole, inside the board; in the round of a block whose place is known (one with
+a fixed part, or placed so its place is known before its round), also
+with its pads the clearance from the copper of another net of the other
+blocks whose places are known, which stand there
 .RI ( pcb (5),
 Blocks).
 A part placed of a thing stands next to it, its origin, or its pad of
@@ -127,7 +128,8 @@ or stdin; a file that is not there is nothing locked yet.
 A run lays out the whole board by its groups: each group of a
 .B block
 statement alone, the deepest first (of one depth in the order of their
-names), each in its section of the lock, then the board, of its blocks
+names, but a block whose root stands at an offset of a part of another
+after that one), each in its section of the lock, then the board, of its blocks
 (pcb(5)).
 A copy
 .RB ( block

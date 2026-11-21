@@ -3092,6 +3092,76 @@ static int no_pass(const struct pcb *b, const char *group)
 	return 0;
 }
 
+static long block_root(const struct pcb *b, const char *g,
+		       const struct pcb_stmt **by);
+static const char *anchor_word(const struct pcb_stmt *st);
+
+// The index in g (n long) of the group named, or -1.
+static long pass_index(const struct pass_group *g, size_t n, const char *name)
+{
+	for (size_t i = 0; name && i < n; i++) {
+		if (!strcmp(g[i].name, name)) {
+			return (long)i;
+		}
+	}
+	return -1;
+}
+
+// Puts group i of g (n long) into out at *m, after what it needs laid
+// out first: the groups in it, the source of a copy, and the block that
+// holds the part its root stands at an offset of (place ROOT at DX DY of
+// PART), so its place is known in its round (pcb(5), Blocks).
+static void pass_after(const struct pcb *src, const struct pass_group *g,
+		       size_t n, size_t i, int *done, struct pass_group *out,
+		       size_t *m)
+{
+	const struct pcb_copy *cp = copy_of(src, g[i].name);
+	const struct pcb_stmt *st = NULL;
+	long need[2] = { cp ? pass_index(g, n, cp->src) : -1, -1 };
+
+	if (done[i]) {
+		return;
+	}
+	done[i] = 1;
+	for (size_t j = 0; j < n; j++) {
+		if (of_group(g[j].name, g[i].name)) {
+			pass_after(src, g, n, j, done, out, m);
+		}
+	}
+	if (!pcb_fixed_in(src, g[i].name) &&
+	    block_root(src, g[i].name, &st) >= 0 && !strcmp(st->w[2], "at")) {
+		long s = pcb_block_stmt(src, anchor_word(st));
+		const char *h = s >= 0 ? src->stmt[s].w[1] : NULL;
+
+		need[1] = h && !of_group(g[i].name, h) ?
+				  pass_index(g, n, h) :
+				  -1;
+	}
+	for (int j = 0; j < 2; j++) {
+		if (need[j] >= 0) {
+			pass_after(src, g, n, (size_t)need[j], done, out, m);
+		}
+	}
+	out[(*m)++] = g[i];
+}
+
+// The groups g (n long), deepest first, reordered so each comes after
+// what it needs (pass_after); g is freed.
+static struct pass_group *known_first(const struct pcb *src,
+				      struct pass_group *g, size_t n)
+{
+	struct pass_group *out = pcb_alloc(n * sizeof *out);
+	int *done = pcb_alloc(n * sizeof *done);
+	size_t m = 0;
+
+	for (size_t i = 0; i < n; i++) {
+		pass_after(src, g, n, i, done, out, &m);
+	}
+	free(done);
+	free(g);
+	return out;
+}
+
 // The groups of the block statements of src that a pass lays out, in
 // the order of the passes; their number goes to *n.
 static struct pass_group *pass_groups(const struct pcb *src, size_t *n)
@@ -3112,6 +3182,7 @@ static struct pass_group *pass_groups(const struct pcb *src, size_t *n)
 	}
 	if (*n) {
 		qsort(g, *n, sizeof *g, deeper_first);
+		g = known_first(src, g, *n);
 	}
 	return g;
 }
@@ -4058,78 +4129,335 @@ static void fix_outside(struct pcb *b)
 	}
 }
 
-// Whether block statement s is of a block with a fixed part that stands
-// in the round of the group laid out on the board as an obstacle: not
-// the group, nor in it, nor round it, nor in another such block, whose
-// section holds it, nor a copy, whose sections are its source's, made
-// anew from it after it.
-static int fixed_other(const struct pcb *b, size_t s)
-{
-	const char *g = b->stmt[s].w[1];
+// The record of a part in a section of the lock: where it stands, its
+// turn, and the words of what placed it (nets ... by STATEMENT).
+struct sec_rec {
+	double x, y;
+	int rot;
+	char *by;
+};
 
-	if (strcmp(b->stmt[s].w[0], "block") != 0 || b->stmt[s].n != 2 ||
-	    !strcmp(g, b->group) || of_group(g, b->group) ||
-	    of_group(b->group, g) || !pcb_fixed_in(b, g) || copy_of(b, g)) {
+// The record of the part named in the section of group g (NULL, the
+// board's) into r, its words allocated; 0 if the section has none.  The
+// section of the round read is its own parts, as read.
+static int sec_rec(const struct pcb *b, const char *g, const char *name,
+		   struct sec_rec *r)
+{
+	size_t nl = strlen(name);
+	const char *t = NULL;
+
+	if (g ? b->group && !strcmp(g, b->group) : !b->group) {
+		long q = part_named(b, name);
+		const struct pcb_part *p = q >= 0 ? &b->part[q] : NULL;
+
+		if (!p || !p->placed || p->outside || !p->by) {
+			return 0;
+		}
+		r->x = p->x;
+		r->y = p->y;
+		r->rot = p->rot;
+		r->by = pcb_strdup(p->by);
+		return 1;
+	}
+	t = pcb_section(b, g ? g : "");
+	while (t && *t) {
+		const char *nl_at = strchr(t, '\n');
+		size_t len = nl_at ? (size_t)(nl_at - t) : strlen(t);
+
+		if (len > nl + 5 && !strncmp(t, "part ", 5) &&
+		    !strncmp(t + 5, name, nl) && t[5 + nl] == ' ') {
+			char *buf = pcb_alloc(len + 1);
+			char **w = (char **)pcb_alloc(WORDS * sizeof *w);
+			int n = 0;
+			int ok = 0;
+
+			memcpy(buf, t, len);
+			buf[len] = 0;
+			n = split(buf, w);
+			ok = n >= PART_WORDS;
+			if (ok) {
+				r->x = strtod(w[LOCK_X], NULL);
+				r->y = strtod(w[LOCK_X + 1], NULL);
+				r->rot = (int)strtol(w[LOCK_X + 2], NULL,
+						     DECIMAL);
+				r->by = n > PART_WORDS ?
+						pcb_words(w + PART_WORDS,
+							  n - PART_WORDS) :
+						pcb_strdup("");
+			}
+			free(buf);
+			free((void *)w);
+			return ok;
+		}
+		t = nl_at ? nl_at + 1 : t + len;
+	}
+	return 0;
+}
+
+// The word of statement st naming what it places against: the PART of
+// place PART at DX DY [rot R] of PART, the THING of WAY of THING and of
+// near THING, the PIN of WAY from PIN; NULL for none (a fix statement).
+static const char *anchor_word(const struct pcb_stmt *st)
+{
+	if (!st || strcmp(st->w[0], "place") != 0 || st->n < 4) {
+		return NULL;
+	}
+	if (!strcmp(st->w[2], "at")) {
+		for (int i = 5; i + 1 < st->n; i++) {
+			if (!strcmp(st->w[i], "of")) {
+				return st->w[i + 1];
+			}
+		}
+		return NULL;
+	}
+	if (!strcmp(st->w[2], "near")) {
+		return st->w[3];
+	}
+	return st->n >= PLACE_OF_WORDS ? st->w[4] : NULL;
+}
+
+// The root of the movable block g: its part placed against what is
+// outside it, by statement *by; -1 for none.
+static long block_root(const struct pcb *b, const char *g,
+		       const struct pcb_stmt **by)
+{
+	for (size_t k = 0; k < b->npart; k++) {
+		const struct pcb_stmt *st = NULL;
+		const char *a = NULL;
+
+		if (!of_group(b->part[k].name, g) || !b->part[k].fp) {
+			continue;
+		}
+		st = pcb_placed_by(b, k);
+		a = anchor_word(st);
+		if (a && strcmp(a, b->part[k].name) != 0 &&
+		    !of_group(a, g)) {
+			*by = st;
+			return (long)k;
+		}
+	}
+	return -1;
+}
+
+// How deep the places known lean on each other, at most: a chain longer
+// is taken for a loop, and its places for not known.
+enum { KNOWN_DEEP = 32 };
+
+static int block_known(const struct pcb *b, const char *g, double off[2],
+		       int deep);
+
+// Whether the place on the board of part k is known before a round: a
+// part fixed, where its fix statement puts it; of a block whose place
+// is known, as the block's section has it; of no block, as the board's
+// round placed it by its statement now.  Its place goes to p, its turn
+// to *rot.
+static int part_known(const struct pcb *b, size_t k, double p[2], int *rot,
+		      int deep)
+{
+	const struct pcb_stmt *st = pcb_placed_by(b, k);
+	long s = pcb_block_stmt(b, b->part[k].name);
+	const char *g = s >= 0 ? b->stmt[s].w[1] : NULL;
+	double off[2] = { 0, 0 };
+	struct sec_rec r = { 0, 0, 0, NULL };
+	int ok = 0;
+
+	if (st && !strcmp(st->w[0], "fix") && st->n >= FIX_AT_WORDS &&
+	    !strcmp(st->w[2], "at")) {
+		p[0] = strtod(st->w[3], NULL);
+		p[1] = strtod(st->w[4], NULL);
+		*rot = 0;
+		for (int j = FIX_AT_WORDS; j + 1 < st->n; j++) {
+			if (!strcmp(st->w[j], "rot")) {
+				*rot = (int)strtol(st->w[j + 1], NULL,
+						   DECIMAL);
+			}
+		}
+		return 1;
+	}
+	if (deep > KNOWN_DEEP || !st ||
+	    (g && !block_known(b, g, off, deep + 1)) ||
+	    !sec_rec(b, g, b->part[k].name, &r)) {
 		return 0;
 	}
-	for (size_t o = 0; o < b->nown; o++) {
-		if (o != s && b->stmt[o].n >= 2 &&
-		    of_group(g, b->stmt[o].w[1]) && fixed_other(b, o)) {
+	ok = 1;
+	if (!g) {
+		char *by = pcb_by(b, k, st);
+
+		ok = !strcmp(by, r.by);
+		free(by);
+	}
+	p[0] = r.x + off[0];
+	p[1] = r.y + off[1];
+	*rot = r.rot;
+	free(r.by);
+	return ok;
+}
+
+// Whether the place on the board of block g is known before its round,
+// and by how much its section is moved there, into off: a block with a
+// fixed part, its section on the board; a movable block whose root (at
+// the origin of its section) stands at an offset of a part whose place
+// is known; or one whose root the section of the round round it (the
+// board's, or its block's, of a place known) holds where the root's
+// statement now placed it.  Never a copy, nor a group in one.
+static int block_known(const struct pcb *b, const char *g, double off[2],
+		       int deep)
+{
+	const struct pcb_stmt *st = NULL;
+	long k = -1;
+	long s = -1;
+	const char *round = NULL;
+	double up[2] = { 0, 0 };
+	struct sec_rec r = { 0, 0, 0, NULL };
+	char *by = NULL;
+	int ok = 0;
+
+	off[0] = off[1] = 0;
+	if (deep > KNOWN_DEEP || copy_of(b, g) || no_pass(b, g)) {
+		return 0;
+	}
+	if (pcb_fixed_in(b, g)) {
+		return 1;
+	}
+	k = block_root(b, g, &st);
+	if (k < 0) {
+		return 0;
+	}
+	if (!strcmp(st->w[2], "at") && st->n >= PLACE_OF_WORDS) {
+		long a = part_named(b, anchor_word(st));
+		double pa[2] = { 0, 0 };
+		int ra = 0;
+		struct pcb_pt d = { strtod(st->w[3], NULL),
+				    strtod(st->w[4], NULL) };
+
+		if (a < 0 || !part_known(b, (size_t)a, pa, &ra, deep + 1)) {
+			return 0;
+		}
+		d = turn(ra, d);
+		off[0] = pa[0] + d.x;
+		off[1] = pa[1] + d.y;
+		return 1;
+	}
+	s = pcb_block_stmt(b, g);
+	round = s >= 0 ? b->stmt[s].w[1] : NULL;
+	if ((round && !block_known(b, round, up, deep + 1)) ||
+	    !sec_rec(b, round, b->part[k].name, &r)) {
+		return 0;
+	}
+	by = pcb_by(b, (size_t)k, st);
+	ok = !strcmp(by, r.by);
+	off[0] = r.x + up[0];
+	off[1] = r.y + up[1];
+	free(by);
+	free(r.by);
+	return ok;
+}
+
+int pcb_sees(const struct pcb *b, const char *g, const char *o)
+{
+	double off[2];
+
+	if (!strcmp(g, o) || of_group(o, g) || of_group(g, o) ||
+	    !block_known(b, g, off, 0) || !block_known(b, o, off, 0)) {
+		return 0;
+	}
+	// A block in another that the round sees is seen in that one's
+	// section.
+	for (size_t s = 0; s < b->nown; s++) {
+		const struct pcb_stmt *st = &b->stmt[s];
+
+		if (!strcmp(st->w[0], "block") && st->n == 2 &&
+		    of_group(o, st->w[1]) && pcb_sees(b, g, st->w[1])) {
 			return 0;
 		}
 	}
 	return 1;
 }
 
-// Takes in, as obstacles of the group laid out on the board, the parts
-// and copper of every other block with a fixed part as its section has
-// them: its parts outside, its copper of no connection here (link
-// PCB_FOREIGN), so neither is written.
-static void fixed_blocks(struct pcb *b)
+// Takes in, as obstacles of the round, the parts and copper of section
+// t, moved by d: its parts not placed here outside (PCB_FOREIGN_PART),
+// its copper of no connection here (link PCB_FOREIGN), so neither is
+// written.
+static void take_section(struct pcb *b, const char *t, const double d[2])
 {
 	char *buf = pcb_alloc(LINE);
 	char **w = (char **)pcb_alloc(WORDS * sizeof *w);
 
-	for (size_t s = 0; s < b->nown; s++) {
-		const char *t = fixed_other(b, s) ?
-					pcb_section(b, b->stmt[s].w[1]) :
-					NULL;
+	while (t && *t) {
+		const char *nl = strchr(t, '\n');
+		size_t len = nl ? (size_t)(nl - t) : strlen(t);
+		struct pcb_stmt r = { w, 0, 0 };
+		size_t nt = b->ntrack;
+		size_t nv = b->nvia;
+		long q = -1;
 
-		while (t && *t) {
-			const char *nl = strchr(t, '\n');
-			size_t len = nl ? (size_t)(nl - t) : strlen(t);
-			struct pcb_stmt r = { w, 0, 0 };
-			size_t nt = b->ntrack;
-			size_t nv = b->nvia;
-			long q = -1;
-
-			len = len < LINE - 1 ? len : LINE - 1;
-			memcpy(buf, t, len);
-			buf[len] = 0;
-			t = nl ? nl + 1 : t + len;
-			r.n = split(buf, w);
-			q = r.n >= 2 ? part_named(b, w[1]) : -1;
-			if (r.n >= PART_WORDS && !strcmp(w[0], "part") &&
-			    q >= 0 && !b->part[q].placed) {
-				lock_part(b, &r);
-				b->part[q].outside = PCB_FOREIGN_PART;
-			} else if (r.n >= TRACK_WORDS &&
-				   !strcmp(w[0], "track") &&
-				   (r.n - 4) % 2 == 0) {
-				lock_track(b, &r, -1);
-			} else if (r.n == VIA_WORDS && !strcmp(w[0], "via")) {
-				lock_via(b, &r, -1);
+		len = len < LINE - 1 ? len : LINE - 1;
+		memcpy(buf, t, len);
+		buf[len] = 0;
+		t = nl ? nl + 1 : t + len;
+		r.n = split(buf, w);
+		q = r.n >= 2 ? part_named(b, w[1]) : -1;
+		if (r.n >= PART_WORDS && !strcmp(w[0], "part") && q >= 0 &&
+		    !b->part[q].placed) {
+			lock_part(b, &r);
+			b->part[q].outside = PCB_FOREIGN_PART;
+			b->part[q].x += d[0];
+			b->part[q].y += d[1];
+		} else if (r.n >= TRACK_WORDS && !strcmp(w[0], "track") &&
+			   (r.n - 4) % 2 == 0) {
+			lock_track(b, &r, -1);
+		} else if (r.n == VIA_WORDS && !strcmp(w[0], "via")) {
+			lock_via(b, &r, -1);
+		}
+		for (; nt < b->ntrack; nt++) {
+			b->track_[nt].link = PCB_FOREIGN;
+			for (size_t j = 0; j < b->track_[nt].n; j++) {
+				b->track_[nt].xy[2 * j] += d[0];
+				b->track_[nt].xy[(2 * j) + 1] += d[1];
 			}
-			for (; nt < b->ntrack; nt++) {
-				b->track_[nt].link = PCB_FOREIGN;
-			}
-			for (; nv < b->nvia; nv++) {
-				b->via[nv].link = PCB_FOREIGN;
-			}
+		}
+		for (; nv < b->nvia; nv++) {
+			b->via[nv].link = PCB_FOREIGN;
+			b->via[nv].x += d[0];
+			b->via[nv].y += d[1];
 		}
 	}
 	free(buf);
 	free((void *)w);
+}
+
+// Takes in, as obstacles of the round of the group read, whose section
+// is moved by own on the board, the parts and copper of every block
+// whose place it knows (pcb_sees), as their sections have them, moved
+// to where they stand: so they stand where it works.  Of a movable
+// block, the parts fixed outside it are obstacles too, there.
+static void known_blocks(struct pcb *b, const double own[2])
+{
+	if (!b->onboard) {
+		for (size_t i = 0; i < b->npart; i++) {
+			struct pcb_part *q = &b->part[i];
+
+			if (q->outside) {
+				q->outside = PCB_FOREIGN_PART;
+				q->x -= own[0];
+				q->y -= own[1];
+			}
+		}
+	}
+	for (size_t s = 0; s < b->nown; s++) {
+		const struct pcb_stmt *st = &b->stmt[s];
+		double off[2] = { 0, 0 };
+		double d[2] = { 0, 0 };
+
+		if (strcmp(st->w[0], "block") != 0 || st->n != 2 ||
+		    !pcb_sees(b, b->group, st->w[1]) ||
+		    !block_known(b, st->w[1], off, 0)) {
+			continue;
+		}
+		d[0] = off[0] - own[0];
+		d[1] = off[1] - own[1];
+		take_section(b, pcb_section(b, st->w[1]), d);
+	}
 }
 
 void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
@@ -4204,12 +4532,17 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 		read_section(b, lock, group);
 	}
 	// A block with a fixed part is laid out where it stands, on the
-	// board, among the parts fixed outside it and the parts and copper
-	// of the other blocks with fixed parts.
-	if (group && pcb_fixed_in(b, group)) {
-		b->onboard = 1;
-		fix_outside(b);
-		fixed_blocks(b);
+	// board, among the parts fixed outside it; it, and a movable block
+	// whose place is known, among the parts and copper of the blocks
+	// whose places are known (pcb_sees), moved to stand where it works.
+	if (group) {
+		double at[2] = { 0, 0 };
+
+		b->onboard = pcb_fixed_in(b, group);
+		if (b->onboard || block_known(b, group, at, 0)) {
+			fix_outside(b);
+			known_blocks(b, at);
+		}
 	}
 	free(fs.dir[0]);
 	free((void *)fs.dir);

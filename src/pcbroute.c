@@ -5189,6 +5189,54 @@ static long top_block_of(const struct router *rt, const char *name)
 	return -1;
 }
 
+// Whether what is named, a part or the net of a track or via, is of the
+// block of group g: a part of it, or a net whose pads are all its own; a
+// net between blocks is the copper of the round round them.
+static int blocks_copper(const struct router *rt, const char *who,
+			 const char *g)
+{
+	for (size_t k = 0; k < rt->b.nnet; k++) {
+		if (strcmp(rt->b.net[k].name, who) != 0) {
+			continue;
+		}
+		for (size_t j = 0; j < rt->b.net[k].nend; j++) {
+			if (!of_group(rt->b.part[rt->b.net[k].end[j].part].name,
+				      g)) {
+				return 0;
+			}
+		}
+		return 1;
+	}
+	return 1;
+}
+
+// Which of the rounds of blocks g and o sees the other (pcb_sees), in
+// words, into s, n long.
+static void block_seen(const struct router *rt, const char *g, const char *o,
+		       char *s, size_t n)
+{
+	int a = pcb_sees(&rt->b, g, o);
+	int c = pcb_sees(&rt->b, o, g);
+
+	if (a && c) {
+		(void)snprintf(s, n,
+			       "the rounds of both see each other, as the "
+			       "lock had them before (pcb(5), Blocks)");
+	} else if (a || c) {
+		(void)snprintf(s, n,
+			       "the round of %s sees %s, as the lock had it "
+			       "before, and that of %s does not see %s "
+			       "(pcb(5), Blocks)",
+			       a ? g : o, a ? o : g, a ? o : g, a ? g : o);
+	} else {
+		(void)snprintf(s, n,
+			       "neither round sees the other: the place of %s "
+			       "or %s is known to no round before the "
+			       "board's (pcb(5), Blocks)",
+			       g, o);
+	}
+}
+
 // Whether the copper of connection l, a block's, not legal as br says,
 // comes on another block's part or copper: then it stays, as all of a
 // block's copper does, and the fault, told once for the block, says to
@@ -5208,21 +5256,24 @@ static int block_on_block(struct router *rt, size_t l,
 		*cut = '\0';
 	}
 	other = top_block_of(rt, who);
-	if (own < 0 || other < 0 || other == own) {
+	if (own < 0 || other < 0 || other == own ||
+	    !blocks_copper(rt, who, rt->b.stmt[other].w[1])) {
 		return 0;
 	}
 	if (!rt->told[own]) {
 		const struct pcb_stmt *st = &rt->b.stmt[own];
+		const char *o = rt->b.stmt[other].w[1];
+		char seen[2 * sizeof br->who];
 
 		rt->told[own] = 1;
 		pcb_breach_text(br, words, sizeof words);
+		block_seen(rt, st->w[1], o, seen, sizeof seen);
 		pcb_error(&rt->b, st->line,
 			  "block %s stands too near block %s: its copper of "
 			  "net %s, %s to %s, %s; a block's copper is kept as "
-			  "its lock has it: move the block",
-			  st->w[1], rt->b.stmt[other].w[1],
-			  rt->b.net[rt->b.link[l].net].name, rt->b.link[l].a,
-			  rt->b.link[l].b, words);
+			  "its lock has it: move the block; %s",
+			  st->w[1], o, rt->b.net[rt->b.link[l].net].name,
+			  rt->b.link[l].a, rt->b.link[l].b, words, seen);
 	}
 	return 1;
 }
