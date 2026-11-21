@@ -15,7 +15,7 @@
 // designator is a text record of its part (mirrored on the bottom), the
 // Gerber's strokes of it, so a viewer knows it for the part's label.
 // A part with no place (not placed, and no unplaced statement leaves it
-// off; of the group with -g) is not drawn: it is named on stderr, and
+// off) is not drawn: it is named on stderr, and
 // the exit status is 1.
 
 #include "pcbplot.h"
@@ -371,19 +371,16 @@ static void holes(struct vec_out *v)
 	v_end(v);
 }
 
-// Tells on stderr each part of the round (the board's, or the group's)
-// that has no place, which is not drawn; returns whether any has none.
-static int no_place(const struct pcb *b, const char *group)
+// Tells on stderr each part that has no place, which is not drawn;
+// returns whether any has none.
+static int no_place(const struct pcb *b)
 {
 	int none = 0;
 
 	for (size_t q = 0; q < b->npart; q++) {
 		const struct pcb_part *p = &b->part[q];
-		size_t n = group ? strlen(group) : 0;
 
-		if (!p->fp || p->placed ||
-		    (group && (strncmp(p->name, group, n) != 0 ||
-			       p->name[n] != '.'))) {
+		if (!p->fp || p->placed) {
 			continue;
 		}
 		(void)fprintf(stderr,
@@ -397,18 +394,14 @@ static int no_place(const struct pcb *b, const char *group)
 int main(int argc, char **argv)
 {
 	static const char usage[] =
-		"usage: pcbvec [-g GROUP] [-L LIB]... -o DIR board.pcb "
-		"< board.lock";
+		"usage: pcbvec [-L LIB]... -o DIR board.pcb < board.lock";
 	struct pcb b;
 	struct vec_out v = { &b, NULL, NULL, 1, 0, NULL, NULL, 0, 0, NULL };
 	struct pcb_lib lib = { NULL, 0, NULL, 0, 0, 0 };
-	const char *group = NULL;
 	int i = 1;
 
 	for (; i < argc && argv[i][0] == '-'; i++) {
-		if (!strcmp(argv[i], "-g") && i + 1 < argc) {
-			group = argv[++i];
-		} else if (!strcmp(argv[i], "-L") && i + 1 < argc) {
+		if (!strcmp(argv[i], "-L") && i + 1 < argc) {
 			pcb_add_lib(&lib, argv[++i]);
 		} else if (!strcmp(argv[i], "-o") && i + 1 < argc) {
 			v.dir = argv[++i];
@@ -420,10 +413,9 @@ int main(int argc, char **argv)
 		pcb_die("%s", usage);
 	}
 	memset(&b, 0, sizeof b);
-	// A block alone: its section of the lock, as its round left it.
-	pcb_read(&b, argv[i], &lib, stdin, group);
+	pcb_read(&b, argv[i], &lib, stdin, NULL);
 	pcb_regions(&b, 0);
 	pcb_plot(&b, &vec, &v);
 	holes(&v);
-	return no_place(&b, group) || b.failed;
+	return no_place(&b) || b.failed;
 }

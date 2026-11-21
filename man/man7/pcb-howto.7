@@ -111,15 +111,17 @@ When a block's round runs with no fault, check the board and read the
 block's lines, and render the block and look at it (LOOKING):
 .nf
 pcbcheck board.pcb < board.lock | grep GROUP
-mkdir -p GROUP.vec &&
-pcbvec -g GROUP -o GROUP.vec board.pcb < board.lock
-cd GROUP.vec && vecps -p GROUP edge.vec=.5,.5,.5,line \e
+mkdir -p vec && pcbvec -o vec board.pcb < board.lock
+cd vec && vecps -p GROUP edge.vec=.5,.5,.5,line \e
   top.vec=.8,.2,.2 topsilk.vec drill.vec=.2,.2,.2 |
   ps2pdf - ../GROUP.pdf
 .fi
 The check judges each block by its own section until the board's
 round places it, and each of its lines begins with the name it is
 about, a net's or a part's, so the grep finds the block's own.
+pcbvec draws what the board's section of the lock places, and vecps -p
+crops the drawing to the group: a block is drawn once the board's
+round has run with it.
 Fix what the check and the view show, and run again; then go on to the
 next block.
 .IP 6. 3
@@ -128,7 +130,7 @@ board into board.lock, then pcbcheck board.pcb < board.lock.
 It holds the fixed mechanics, the blocks placed whole by their roots'
 statements, and the statements of the nets between the blocks.
 Draw the outline round the placed blocks (BOARD AREA), render the
-board from its vec files without -g, look at it, and stop when it
+board from its vec files, look at it, and stop when it
 checks clean and reads right.
 .PD
 .SS Blocks with fixed parts

@@ -7,9 +7,6 @@ pcbvec \- write the layers of a board as vectors
 .SH SYNOPSIS
 .B pcbvec
 [
-.B \-g
-.I group
-] [
 .B \-L
 .I lib
 ] ...
@@ -50,22 +47,8 @@ mirrored one, of a negative size, on the bottom), so a viewer knows
 the label of a part from its drawing; the text statements of the
 board stay lines.
 .PP
-With
-.B \-g
-.I group
-it draws the block of the group alone, from its section of the lock as
-its round (pcbplace and pcbroute of the group) left it: at its origin, or, of a block with a fixed part, where it
-stands among the parts fixed (pcb(5), Blocks); the board's outline and
-planes stay as the source has them, but for a plane's region the
-block's round does not lay (of things not all in it, or of any block
-with no fixed part), which is not drawn; so the block is looked at with
-.B vecps \-p
-.IR group .
-.PP
 A part with no place (not placed, and no unplaced statement leaves it
-off; with
-.BR \-g ,
-a part of the group) is not drawn anywhere: it is named on stderr
+off) is not drawn anywhere: it is named on stderr
 (outputs.pcb: ref10m.tank.c1 (C103) has no place, and is not drawn),
 and the exit status is 1.
 .SH EXAMPLES
