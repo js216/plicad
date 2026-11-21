@@ -7,7 +7,7 @@ router4k \- place and route one group of a board, dumbly (experimental)
 .SH SYNOPSIS
 .B router4k
 [
-.B \-c
+.B \-v
 ] [
 .B \-L
 .I lib
@@ -78,6 +78,13 @@ If the thing the root is placed against stands in the round (a part
 fixed, or of a section on the board before it), the round, once its
 parts are placed, moves itself whole by the root's statement and is on
 the board; else the round round it so moves it.
+A root placed at DX DY of a part that stands on the board turns R from
+it; of a part that does not, it turns R from nothing (rot R is its
+turn), as the round round it moves it unturned.
+A round of several things, each placed against a thing outside it that
+stands on the board (test points by their rails), is laid on the board
+a thing at a time; if one of those things does not stand there yet, it
+is the fault of two roots: a group is one body.
 .PP
 A round sees, besides its own parts and its children: on the board, the
 outline, the cutouts, every part fixed, and the parts and copper of
@@ -103,21 +110,20 @@ a pin's pads), its origin, or the pad of
 on THING's middle across the way.
 .B from
 puts it beside the pin's part the way said, its pad of the pin's net on
-the pin across the way; without rot a part is turned so that pad lies
-farthest toward the pin.
-A part of
-.B of
-or
-.B near
-without rot takes, of the four turns, the one that brings its pads
-nearest the placed pads of their nets (unturned, of none).
+the pin across the way (of a group named by the statement, the middle
+of its box); without rot a part is turned so that pad lies farthest
+toward the pin, and so is a root of no statement of its own by the
+statement placing its group.
+Any other part without rot stands unturned.
 .B at
 is exact: the offset in PART's frame, turned R more than PART, on its
 side, with no slide and no push; a child placed so stands with its
 root there, unturned.
 A body whose spot is taken (a courtyard or keep-out of another part on
-its side, the copper of another net, off the board by its courtyard on
-the board but for a part rule edge excepts) slides across the way in
+its side, a plated hole; its pads and copper within the clearance of
+the copper and pads of another net, a via within the via gap of a pad
+of its net soldered or within rule drillgap of another via; off the
+board by its courtyard on the board but for a part rule edge excepts) slides across the way in
 0.025 mm steps up to half its width, the positive side first, then
 moves out along the way in 0.1 mm steps, to the board's edge on the
 board, 200 mm out in a frame.
@@ -160,32 +166,53 @@ A pad not on the layer of its connection
 .RI ( pcb (5):
 on) gets a via by the same rule, and the track starts there.
 .PP
-Each connection is one search: A* in eight ways with the octile
-distance to the target pad as its heuristic, over one grid of 0.05 mm
-cells for each signal layer, laid over the whole board (over the
-round's parts and 2 mm round them, in a frame), with no window, no
-coarse search, no rip-up and no retry.
+Each connection is one search: A* in eight ways, its heuristic the
+octile distance to the target pad weighted 1.5 (not admissible: the
+way is found sooner, a little longer than the shortest), its open list
+a queue of buckets by cost, over one grid of 0.05 mm cells for each
+signal layer, laid over the whole board (over the round's parts and
+2 mm round them, in a frame), with no window, no coarse search, no
+rip-up and no retry.
+Its end is any copper of a group of the net's pads the round joins,
+not its own: a pad, ended at its center, or a track or via of it, a
+tee, ended on its line or at the via's center.
+A target the cells round it, 20000 at most, wall in from the start is
+no way at once; a pair of pads whose search found no way is tried no
+more.
+A jog of the grid shorter than three cells is cut where the line past
+it keeps clear.
+Each cell holds the distance from its center to the nearest copper, in
+0.01 mm to 2.55 mm, the net of that copper, and the distance to the
+nearest copper of any other net: four bytes.
 A cell is free to a net when its center keeps the clearance and half
 the track's width, and 0.036 mm for the step between cells, from the
-copper of every other net, and on the board the edge rule from the
+copper of every other net (the start cell excepted), and on the board the edge rule from the
 outline and the cutouts; the cells of a pass or clear statement's
 boxes are closed to the nets they close.
 A turn costs a little more, so a track runs straight.
-The way found is tested with the rules of
-.IR pcbcheck (1)
-before it is laid.
+A via, and the copper of an exact statement, is judged by the shapes of
+pads (a box, a disk), tracks (a segment and its half width) and vias
+(a disk) against the copper and pads of other nets, its own grid only
+rejecting what is surely too near.
 No way: no copper, and a fault naming what stands where the search
 came nearest its target.
 .PP
-A round may take 2 s of CPU time at most; past it, it stops and the
-rest is a fault.
-.PP
+A round may take 2 s of CPU time at most; past it, it stops, writes
+what it laid, and the rest is a fault.
 With
-.BR \-c ,
-it checks the group's section instead: that it and every section before
-it are current, and that each connection of it keeps the rules of
-.IR pcbcheck (1)
-against the sections before it; it writes nothing.
+.B \-v
+each connection is told with its cells and time, and every run tells
+its CPU time and its peak memory on stderr.
+.SS Memory
+The memory is fixed, the same for every board: the grid, 4096 by 3072
+cells (204.8 by 153.6 mm) of 4 bytes for each of 2 signal layers at
+most, 100 MB; the search's costs (4 bytes a cell), ways (1 byte), open
+list and the cells it visits, 4 Mi entries each, 150 MB; and the board
+read, 4096 parts and nets, 16384 pads of footprints, 8192 statements,
+32768 connections and tracks, 1 Mi points, 16384 vias, 16 MB of names
+and 16 MB of lock, 40 MB: 283 MB in all, every array touched once.
+A board past one of them, or a round whose grid does not fit, is a
+fault that names the size it needs.
 .SS Not done
 Not done here, as
 .IR pcbplace (1)
@@ -193,8 +220,17 @@ and
 .IR pcbroute (1)
 do: block statements (every group is a round; block lines are read and
 mean nothing), copies (block COPY as SOURCE: write the copy's
-statements out), fork, pair, hop, keeping copper from the lock, and the
-tracks of decoupling capacitors to their pins.
+statements out), fork, pair, hop, keeping copper from the lock, the
+tracks of decoupling capacitors to their pins, the relief of the pads
+of a small part on a plane, the mask web (the clearance holds it), and
+a check of one section
+.RI ( pcbcheck (1)
+checks the board's section, which holds the whole board).
+The regions of a plane are cut as the source orders them, as the
+programs that draw them cut them.
+A lock of router4k holds no net and pad records, so
+.IR pcbcheck (1)
+tells no stale copper of it: the hashes do.
 A fork, pair or hop statement is a fault, and lays nothing.
 .SH EXAMPLES
 .nf
