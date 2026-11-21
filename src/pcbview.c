@@ -14,9 +14,10 @@
 // a layer shown (a pad, its silk, its courtyard) selects the part, of
 // the smallest such element, prints "select NAME", and draws it
 // brightened as KiCad does; a click on none clears it here alone.  A
-// click on a track selects its connected track, and one on the copper
-// of a zone (no track, pad or via there) the zone, each brightened, its
-// net in the corner.  The
+// click on a track selects its connected track, before any part, and
+// one on the copper of a zone (no track, via or element of a part there,
+// a courtyard's inside too) the zone, each brightened, its net in the
+// corner.  The
 // keys t and b show or hide the top and bottom copper, 1 to 9 the inner
 // layers, y the courtyards, s and k the top and bottom silkscreen, m the
 // solder mask, p the
@@ -60,7 +61,7 @@ static const char *const help[] = {
 	"Shift click     add a part to the selection, or take it out",
 	"Shift drag      add the parts of the box",
 	"click a track   select its connected track, its net named",
-	"click a zone    select it, its net named (tracks, pads first)",
+	"click a zone    select it, its net named (tracks, parts first)",
 	"space           fit all",
 	"F5              read the files again",
 	"Esc             deselect parts, tracks, zones; hide this help",
@@ -1651,10 +1652,10 @@ static void select_track(struct pcbv *pv, size_t l, const struct track *t)
 }
 
 // A click: on a key of the bar, as the key; on a track, out of the pads,
-// its connected track selected, the part cleared; else on the copper of
-// a zone, out of the pads and vias, the zone selected, the part cleared;
-// on none, the track or zone cleared, and the part is the viewer's to
-// pick.
+// its connected track selected, the part cleared; else on an element of
+// a part (within a courtyard too), the part the viewer's to pick; else
+// on the copper of a zone, out of the pads and vias, the zone selected,
+// the part cleared; on none, the track or zone cleared.
 static int click(struct vg *vg, int x, int y)
 {
 	struct pcbv *pv = vg->user;
@@ -1674,6 +1675,9 @@ static int click(struct vg *vg, int x, int y)
 		vg_select(&pv->vg, -1);
 		select_track(pv, l, t);
 		return 1;
+	}
+	if (pick(vg, w.x, w.y, 3 / pv->vg.zoom) >= 0) {
+		return 0;
 	}
 	z = zone_under(pv, w.x, w.y, &l);
 	if (z >= 0) {
