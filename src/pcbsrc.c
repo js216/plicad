@@ -1886,12 +1886,15 @@ static void st_rule(struct pcb *b, const struct pcb_stmt *st)
 		b->decap = v[0];
 	} else if (!strcmp(w[1], "probe") && n == 3) {
 		b->probe = v[0];
+	} else if (!strcmp(w[1], "zonegap") && n == 3) {
+		b->zonegap = v[0];
+		b->zoneline = st->line;
 	} else if (!strcmp(w[1], "edge") && number(w[2], &b->edge)) {
 		rule_except(b, st);
 	} else {
 		pcb_error(b, st->line,
 			  "rule clearance|track|via|viagap|maskweb|drillgap|"
-			  "planemargin|railtrack|decap|probe|edge ...");
+			  "planemargin|railtrack|decap|probe|zonegap|edge ...");
 	}
 }
 
@@ -3199,6 +3202,10 @@ char *pcb_section(const struct pcb *b, const char *group)
 #define RAILTRACK 10.0
 #define DECAP 2.5
 #define PROBE 1.5
+// Two zones of other nets on one layer, an ordinary pour or split
+// plane's gap: KiCad's zone clearance, and room for the etch of wide
+// copper and the registration of the inner layers.
+#define ZONEGAP 0.5
 
 // Reads the statements of the source f, the footprints from fs and the
 // pins of the netlist pending in pd.
@@ -3357,7 +3364,7 @@ static int cuts(const struct pcb_region *o, const struct pcb_region *r)
 }
 
 // Region g of a plane over things as cut: its box less the box of each
-// region before it that cuts it, grown by the clearance.
+// region before it that cuts it, grown by rule zonegap.
 static void region_cut(const struct pcb *b, struct pcb_region *g)
 {
 	struct pg_set box = { NULL, 0, 0 };
@@ -3370,7 +3377,7 @@ static void region_cut(const struct pcb *b, struct pcb_region *g)
 	pg_box(&box, g->box, 0);
 	for (const struct pcb_region *o = b->region; o < g; o++) {
 		if (cuts(o, g)) {
-			pg_box(&less, o->box, b->clearance);
+			pg_box(&less, o->box, b->zonegap);
 		}
 	}
 	g->cut = pg_op(&box, &less, PG_DIFF);
@@ -3755,14 +3762,37 @@ static void set_box(const struct pg_set *s, double c[4])
 	}
 }
 
-// Takes into s the rings of the pieces of a kept.
-static void kept_rings(const struct pcb_area *a, struct pg_set *s)
+// Takes into s the pieces of a kept grown by g (pg_grown), as far as
+// they reach box c: each ring of them that comes within g of c, and a
+// stadium along each of its edges that does; the rest is off c.
+static void kept_grown(const struct pcb_area *a, double g, const double c[4],
+		       struct pg_set *s)
 {
 	for (size_t i = 0; i < a->cut.n; i++) {
-		if (a->kept[a->cut.r[i].piece]) {
-			struct pg_set one = { &a->cut.r[i], 1, 0 };
+		const struct pg_ring *r = &a->cut.r[i];
+		struct pg_set one = { &a->cut.r[i], 1, 0 };
+		double rb[4];
 
-			pg_add(s, &one);
+		set_box(&one, rb);
+		if (!a->kept[r->piece] || !boxes_meet(rb, g, c)) {
+			continue;
+		}
+		pg_add(s, &one);
+		for (size_t j = 0; j < r->n; j++) {
+			const struct pg_pt *u = &r->p[j];
+			const struct pg_pt *v = &r->p[(j + 1) % r->n];
+			const double xy[4] = { (double)u->x * PG_UNIT,
+					       (double)u->y * PG_UNIT,
+					       (double)v->x * PG_UNIT,
+					       (double)v->y * PG_UNIT };
+			const double e[4] = { fmin(xy[0], xy[2]),
+					      fmin(xy[1], xy[3]),
+					      fmax(xy[0], xy[2]),
+					      fmax(xy[1], xy[3]) };
+
+			if (boxes_meet(e, g, c)) {
+				pg_stadium(s, xy, g);
+			}
 		}
 	}
 }
@@ -3825,12 +3855,8 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_region *r,
 
 		if (o->area && o->layer == r->layer && d->cut.n &&
 		    strcmp(o->name, r->name) != 0 &&
-		    boxes_meet(o->box, 2 * b->clearance, c)) {
-			struct pg_set k = { NULL, 0, 0 };
-
-			kept_rings(d, &k);
-			pg_grown(&less, &k, b->clearance);
-			pg_free(&k);
+		    boxes_meet(o->box, 2 * b->zonegap, c)) {
+			kept_grown(d, b->zonegap, c, &less);
 		}
 	}
 	a.cut = pg_op(&on, &less, PG_DIFF);
@@ -4134,6 +4160,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	b->railtrack = RAILTRACK;
 	b->decap = DECAP;
 	b->probe = PROBE;
+	b->zonegap = NAN;
 	// The project's own footprints come first: those next to the source.
 	fs.dir = (char **)pcb_alloc(fs.ndir * sizeof *fs.dir);
 	fs.dir[0] = pcb_alloc(dn + sizeof(own));
@@ -4148,6 +4175,15 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	}
 	read_source(b, f, &fs, &pd);
 	(void)fclose(f);
+	// The zones keep at least the clearance apart.
+	if (isnan(b->zonegap)) {
+		b->zonegap = fmax(ZONEGAP, b->clearance);
+	} else if (b->zonegap < b->clearance) {
+		pcb_error(b, b->zoneline,
+			  "rule zonegap %.3f: less than rule clearance %.3f",
+			  b->zonegap, b->clearance);
+		b->zonegap = b->clearance;
+	}
 	leave_unplaced(b, &pd);
 	for (size_t i = 0; i < b->npart; i++) {
 		if (!b->part[i].fp && !b->part[i].unplaced) {

@@ -111,7 +111,7 @@ struct pcb_layer {
 // y by turns) of the part, its one thing, turned and moved with it as
 // its pads are, and box the polygon's box on the board.  Cut, of a
 // region of a plane over things, is its box less the box of each region
-// before it of another net on its layer grown by the clearance
+// before it of another net on its layer grown by rule zonegap
 // (pcb_regions), the region as cut, which a via must stand in whole.
 struct pcb_region {
 	int layer, net, line, whole, open;
@@ -133,9 +133,10 @@ struct pcb_region {
 // (pcb_areas): cut, its pieces, each one outline and its holes; kept[p]
 // whether piece p is copper.  An area is its polygon or box, cut back by
 // rule edge from the outline and the cutouts, less the clearance round
-// the pads, holes, tracks and vias of other nets on its layer and round
-// the copper of each area before it of another net there; a piece of it
-// that holds no pad, hole or via of its net is dropped.  A region is
+// the pads, holes, tracks and vias of other nets on its layer, and less
+// rule zonegap round the copper of each area before it of another net
+// there; a piece of it that holds no pad, hole or via of its net is
+// dropped.  A region is
 // its box as cut, PCB_PLANE_INSET in from the edge, less the clearance
 // round what is not of its net and round each pad of its net it
 // relieves; every piece of it is copper.
@@ -232,6 +233,10 @@ struct pcb {
 	double decap;
 	// The least room from a test point's pad to another part's courtyard.
 	double probe;
+	// The least gap between two zones of other nets on one layer: the
+	// planes, the regions of planes and the areas.
+	double zonegap;
+	int zoneline; // The line of rule zonegap, 0 for none.
 	char **edge_except;
 	size_t nexcept;
 	struct pcb_layer *layer;

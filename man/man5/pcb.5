@@ -38,6 +38,7 @@ rule edge D [except PART...]
 rule railtrack L                     the longest track of a rail
 rule decap L                         the most copper from a decoupling
                                      capacitor to its pin
+rule zonegap D                       the gap between zones of two nets
 rule probe D                         the open room round a test point
 footprint MPN FP                     the footprint of a part number
                                      (or of a type, for a part without)
@@ -193,6 +194,20 @@ decap ps.pri.cspike.1 ps.xfmr.t.2 14.2
 faults a decap statement that names no two pins and a length.
 Rule probe, the least room from the pad of a test point on the top to
 the courtyard of any other part there that is not flat (1.5).
+Rule zonegap, the least gap between the copper of two zones of other
+nets on one layer, each zone a whole layer's plane, a region of a
+plane or an area (0.5, or rule clearance where that is more; less than
+rule clearance is a fault): a later region or area is cut round an
+earlier zone by it (below), and
+.IR pcbcheck (1)
+measures it on the zones as drawn.
+Pours and split planes carry their nets' currents side by side, and a
+wide gap keeps them apart past the etch of wide copper and the
+registration of an inner layer; 0.5 mm is KiCad's zone clearance and
+an ordinary split-plane gap (about 20 mil), more than twice an
+ordinary fab's least gap.
+A zone keeps rule clearance, not rule zonegap, from the pads, holes,
+tracks and vias of other nets.
 .PP
 A plane statement gives a net copper on a layer: layer NAME plane NET
 gives it the whole layer, and no other plane shares that layer.
@@ -221,8 +236,8 @@ A region names no coordinates: it follows its parts when they move.
 A net may have regions on several layers.
 .PP
 The regions of a layer are laid in the order of the source: a region
-is cut by rule clearance round the box of each region of another net
-before it on its layer (the box grown by the clearance, its corners
+is cut by rule zonegap round the box of each region of another net
+before it on its layer (the box grown by the zonegap, its corners
 round), so no two of them ever overlap, and a
 statement may name generous things, a group, a wide rule planemargin,
 the later region filling up to its neighbor and no farther:
@@ -233,7 +248,7 @@ layer in1 plane 15V_GND over ps.pos ps.neg ps.ctl.u
 .fi
 .PP
 lays SMPS_GND over the switcher and its control, and 15V_GND over the
-regulators and up to the clearance from SMPS_GND, though its box
+regulators and up to the zonegap from SMPS_GND, though its box
 reaches over the controller ps.ctl.u; to give the controller's ground
 to 15V_GND, write the 15V_GND statement first.
 The regions of one net on one layer are one copper where they overlap
@@ -605,10 +620,10 @@ net by tracks as before, so an area is copper more, never the only
 way.
 It makes its net no plane's: no pad gets a via for it.
 The areas of a layer are laid in the order of the source, as the
-regions of a plane are: an area is cut by rule clearance round the
-copper of each area of another net before it on its layer, as round
-pads, tracks and vias, so two areas never overlap and no box is a
-fault; a piece of the later area left with no pad, hole or via of its
+regions of a plane are: an area is cut by rule zonegap round the
+copper of each area of another net before it on its layer, so two
+areas never overlap and no box is a fault; a piece of the later area
+left with no pad, hole or via of its
 net is dropped as any other:
 .PP
 .nf
@@ -626,10 +641,12 @@ from the outline of the board and the cutouts (a region by 0.3 mm), and
 cut by the clearance round the copper of each other net on its layer,
 true to its shape: round a pad its shape grown by the clearance, its
 corners round; along a track a stadium of the track's width and the
-clearance on each side; round a via or a hole a circle; round an area
-before it its copper grown by the clearance.
+clearance on each side; round a via or a hole a circle; and cut round
+an area before it of another net by that area's copper grown by rule
+zonegap.
 An arc of these is drawn as chords that stand off it by at most 0.01
-mm, never inside it, so nothing comes nearer than the clearance.
+mm, never inside it, so nothing comes nearer than the clearance, and
+no zone nearer another than the zonegap.
 A neck of an area narrower than rule track is copper as any other and
 joins what it reaches.
 An area naming no signal layer, no net, or a thing that is no pin,

@@ -175,6 +175,9 @@ Pcbcheck faults a rail (a net of class power) with a connection of
 more track than rule railtrack (10 mm), off its areas, and a rail of
 more than 6 pads, or pads farther apart than that, with no plane,
 region or area; the fault names the pads and the statement to write.
+Two pours of other nets on one layer, regions and areas, stand rule
+zonegap (0.5 mm) apart: each later one is cut round those before it,
+and pcbcheck faults two nearer.
 .SH DECOUPLING
 A decoupling capacitor is one that joins a supply pin's net, of class
 power, to ground.

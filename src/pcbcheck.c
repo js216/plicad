@@ -11,6 +11,8 @@
 // net joins the plane.  Then:
 //   each net must be one piece of copper, and no piece may hold pads of
 //   two nets (a short);
+//   the zones of two nets on one layer, the regions of planes and the
+//   areas as drawn, keep rule zonegap apart;
 //   copper of two nets keeps the clearance apart, and the edge rule from
 //   the outline and the cutouts, measured from the copper itself to the
 //   round corners (but for the parts it excepts);
@@ -98,6 +100,9 @@
 #define RAIL_PADS 6
 #define RAIL_STEP 0.1 // The step along a rail's track over its areas, mm.
 #define FILL_CELL 0.25 // The cell of the board's empty room, in mm.
+// What rule zonegap lets go of the outlines' points, each rounded to a
+// whole unit of pgon.h, in mm.
+#define ZONE_SLACK (2 * PG_UNIT)
 enum {
 	FORK_WORDS = 6, // The words of fork NET PIN to PIN PIN.
 	NAME_LEN = 1200, // Room for a name in a message,
@@ -3553,6 +3558,215 @@ static void check_rails(struct check *ck)
 	}
 }
 
+// The gap from point p to segment s, into *d if less, and then the
+// middle of p and its foot on s into at.
+static void foot(struct pcb_pt p, struct pcb_seg s, double *d, double at[2])
+{
+	double dx = s.b.x - s.a.x;
+	double dy = s.b.y - s.a.y;
+	double ll = (dx * dx) + (dy * dy);
+	double t = ll > 0 ? (((p.x - s.a.x) * dx) + ((p.y - s.a.y) * dy)) / ll :
+			    0;
+	double fx = s.a.x + (fmin(1, fmax(0, t)) * dx);
+	double fy = s.a.y + (fmin(1, fmax(0, t)) * dy);
+	double g = hypot(p.x - fx, p.y - fy);
+
+	if (g < *d) {
+		*d = g;
+		at[0] = (p.x + fx) / 2;
+		at[1] = (p.y + fy) / 2;
+	}
+}
+
+// Edge i of ring r, from point i to the next, in mm, and its box.
+static struct pcb_seg ring_edge(const struct pg_ring *r, size_t i, double c[4])
+{
+	const struct pg_pt *p = &r->p[i];
+	const struct pg_pt *q = &r->p[(i + 1) % r->n];
+	struct pcb_seg e = { { (double)p->x * PG_UNIT, (double)p->y * PG_UNIT },
+			     { (double)q->x * PG_UNIT,
+			       (double)q->y * PG_UNIT } };
+
+	c[0] = fmin(e.a.x, e.b.x);
+	c[1] = fmin(e.a.y, e.b.y);
+	c[2] = fmax(e.a.x, e.b.x);
+	c[3] = fmax(e.a.y, e.b.y);
+	return e;
+}
+
+// The point where the segments e and f cross, into at.
+static void cross_at(struct pcb_seg e, struct pcb_seg f, double at[2])
+{
+	double ex = e.b.x - e.a.x;
+	double ey = e.b.y - e.a.y;
+	double fx = f.b.x - f.a.x;
+	double fy = f.b.y - f.a.y;
+	double den = (ex * fy) - (ey * fx);
+	double t = fabs(den) > 0 ?
+			   (((f.a.x - e.a.x) * fy) - ((f.a.y - e.a.y) * fx)) /
+				   den :
+			   0;
+
+	at[0] = e.a.x + (t * ex);
+	at[1] = e.a.y + (t * ey);
+}
+
+// The box of ring r, in mm.
+static void ring_box(const struct pg_ring *r, double c[4])
+{
+	for (int i = 0; i < 4; i++) {
+		c[i] = (double)r->box[i] * PG_UNIT;
+	}
+}
+
+// The least gap between rings r and o, if less than *d, into *d, and
+// the middle of the place into at.
+static void ring_gap(const struct pg_ring *r, const struct pg_ring *o,
+		     double *d, double at[2])
+{
+	double rb[4];
+	double ob[4];
+
+	ring_box(r, rb);
+	ring_box(o, ob);
+	for (size_t i = 0; pcb_box_gap(rb, ob) < *d && i < r->n; i++) {
+		double ec[4];
+		struct pcb_seg e = ring_edge(r, i, ec);
+
+		for (size_t j = 0; pcb_box_gap(ec, ob) < *d && j < o->n; j++) {
+			double fc[4];
+			struct pcb_seg f = ring_edge(o, j, fc);
+			struct pcb_seg two[2] = { e, f };
+			double g = *d;
+
+			if (pcb_box_gap(ec, fc) >= *d) {
+				continue;
+			}
+			foot(e.a, f, &g, at);
+			foot(e.b, f, &g, at);
+			foot(f.a, e, &g, at);
+			foot(f.b, e, &g, at);
+			if (pcb_seg_seg(two) <= 0) {
+				cross_at(e, f, at);
+				g = 0;
+			}
+			*d = g;
+		}
+	}
+}
+
+// Whether a point of a kept outline of zone a lies in a kept piece of
+// zone o, the two overlapping, into at.
+static int zone_in(const struct pcb_area *a, const struct pcb_area *o,
+		   double at[2])
+{
+	for (size_t i = 0; i < a->cut.n; i++) {
+		const struct pg_ring *r = &a->cut.r[i];
+		long p = -1;
+
+		if (r->hole || !a->kept[r->piece] || !r->n) {
+			continue;
+		}
+		at[0] = (double)r->p[0].x * PG_UNIT;
+		at[1] = (double)r->p[0].y * PG_UNIT;
+		p = pg_piece_at(&o->cut, at[0], at[1]);
+		if (p >= 0 && o->kept[p]) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The least gap between the copper of zones a and o, as drawn, if less
+// than most, else most; the middle of the place into at.
+static double zone_gap(const struct pcb_area *a, const struct pcb_area *o,
+		       double most, double at[2])
+{
+	double d = most;
+
+	if (zone_in(a, o, at) || zone_in(o, a, at)) {
+		return 0;
+	}
+	for (size_t i = 0; i < a->cut.n; i++) {
+		for (size_t j = 0; a->kept[a->cut.r[i].piece] && j < o->cut.n;
+		     j++) {
+			if (o->kept[o->cut.r[j].piece]) {
+				ring_gap(&a->cut.r[i], &o->cut.r[j], &d, at);
+			}
+		}
+	}
+	return d;
+}
+
+// The zones of two nets on one layer, the regions of planes and the
+// areas as drawn, keep rule zonegap apart: one fault a pair of
+// statements, at the nearest place.  A region's copper as drawn lies in
+// its box as cut, no nearer another zone than that, so a region is laid
+// and measured as drawn only where it is nearer than the rule as cut.
+// A whole layer's plane shares its layer with no other zone (pcb_read
+// faults one), so it meets none.
+static void check_zonegap(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	double most = b->zonegap - ZONE_SLACK;
+	struct pcb_area *a = pcb_areas(b, 0);
+	struct pcb_area *drawn = NULL;
+	struct pcb_area *z = pcb_alloc((b->nregion + 1) * sizeof *z);
+	size_t most_pieces = 0;
+	char *all = NULL;
+
+	for (size_t i = 0; i < b->nregion; i++) {
+		size_t n = b->region[i].cut.npiece;
+
+		most_pieces = n > most_pieces ? n : most_pieces;
+	}
+	all = pcb_alloc(most_pieces + 1);
+	memset(all, 1, most_pieces + 1);
+	// A region as cut: every piece of it copper.
+	for (size_t i = 0; i < b->nregion; i++) {
+		const struct pcb_region *r = &b->region[i];
+		const struct pcb_area cut = { r->cut, all };
+
+		z[i] = r->area ? a[i] : cut;
+	}
+	for (size_t i = 0; i < b->nregion; i++) {
+		const struct pcb_region *r = &b->region[i];
+
+		for (size_t j = i + 1; z[i].cut.n && j < b->nregion; j++) {
+			const struct pcb_region *o = &b->region[j];
+			double at[2] = { 0, 0 };
+			double d = NAN;
+			char msg[LONG_MSG_LEN];
+
+			if (o->layer != r->layer || !z[j].cut.n ||
+			    !strcmp(o->name, r->name) ||
+			    !(zone_gap(&z[i], &z[j], most, at) < most)) {
+				continue;
+			}
+			if (!drawn) {
+				drawn = pcb_areas(b, 1);
+			}
+			d = zone_gap(&drawn[i], &drawn[j], most, at);
+			if (d < most) {
+				(void)snprintf(msg, sizeof msg,
+					       "%s and %s on %s are %.3f mm "
+					       "apart, nearer than rule "
+					       "zonegap %.3f: line %d (%s) "
+					       "and line %d (%s)",
+					       r->name, o->name,
+					       b->layer[r->layer].name, d,
+					       b->zonegap, r->line, r->by,
+					       o->line, o->by);
+				fault(ck, msg, at[0], at[1]);
+			}
+		}
+	}
+	free(all);
+	free(z);
+	pcb_free_areas(b, drawn);
+	pcb_free_areas(b, a);
+}
+
 // The gap between boxes a and c, 0 where they meet.
 static double box_gap(const double a[4], const double c[4])
 {
@@ -3861,6 +4075,7 @@ int main(int argc, char **argv)
 	check_lock(&ctx);
 	check_nets(&ctx);
 	check_rails(&ctx);
+	check_zonegap(&ctx);
 	decaps(&ctx);
 	check_probes(&ctx);
 	notes(&ctx);
