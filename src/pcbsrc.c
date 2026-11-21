@@ -1859,12 +1859,14 @@ static void st_rule(struct pcb *b, const struct pcb_stmt *st)
 		b->planemargin = v[0];
 	} else if (!strcmp(w[1], "railtrack") && n == 3) {
 		b->railtrack = v[0];
+	} else if (!strcmp(w[1], "decap") && n == 3) {
+		b->decap = v[0];
 	} else if (!strcmp(w[1], "edge") && number(w[2], &b->edge)) {
 		rule_except(b, st);
 	} else {
 		pcb_error(b, st->line,
 			  "rule clearance|track|via|viagap|maskweb|drillgap|"
-			  "planemargin|railtrack|edge ...");
+			  "planemargin|railtrack|decap|edge ...");
 	}
 }
 
@@ -3121,6 +3123,7 @@ char *pcb_section(const struct pcb *b, const char *group)
 #define DRILLGAP 0.25
 #define PLANEMARGIN 0.5
 #define RAILTRACK 10.0
+#define DECAP 2.5
 
 // Reads the statements of the source f, the footprints from fs and the
 // pins of the netlist pending in pd.
@@ -4019,6 +4022,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	b->drillgap = DRILLGAP;
 	b->planemargin = PLANEMARGIN;
 	b->railtrack = RAILTRACK;
+	b->decap = DECAP;
 	// The project's own footprints come first: those next to the source.
 	fs.dir = (char **)pcb_alloc(fs.ndir * sizeof *fs.dir);
 	fs.dir[0] = pcb_alloc(dn + sizeof(own));

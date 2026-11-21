@@ -228,6 +228,8 @@ struct pcb {
 	// The longest track of a supply in one connection, on a board with
 	// inner layers, where a rail is a plane, a region or an area.
 	double railtrack;
+	// The most copper from a decoupling capacitor's pad to its pin.
+	double decap;
 	char **edge_except;
 	size_t nexcept;
 	struct pcb_layer *layer;

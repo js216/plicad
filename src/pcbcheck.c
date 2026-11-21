@@ -52,12 +52,14 @@
 // A note, not a fault, tells two tracks of one net that run side by
 // side, parallel and closer than a track's width apart along a stretch:
 // copper there twice.
+// A decoupling capacitor whose supply pad reaches its pin only through
+// the plane, or by more copper than rule decap (or its decap
+// statement), is a fault.
 // Each fault is one line, in the names of the source, with the place it
 // is at, and printed once; nothing is printed when all is well.  Notes,
 // not faults, tell what waits for parts not placed, and each decoupling
-// capacitor farther from its supply pin than its length, at its pin
-// with no track to it, past a bead, or with a bead against its ground
-// pad.
+// capacitor farther from its supply pin than its length, past a bead,
+// or with a bead against its ground pad.
 // With -l each net's track length and vias are printed too, one net a
 // line.
 
@@ -2502,10 +2504,66 @@ static int series_part(const struct pcb *b, struct pcb_end e)
 	       !pcb_ground(b, pcb_net_of(b, e.part, 1 - e.pad));
 }
 
+// The pin of pad k of part q as a statement names it, PART.PIN, the
+// part by its name in the source, the pin by its name if its symbol
+// names its pins (pcb_pin reads either); the caller frees it.
+static char *pin_word(const struct pcb *b, size_t q, size_t k)
+{
+	char *s = source_name(b, b->part[q].name);
+	const char *num = b->part[q].fp->pad[k].name;
+	const char *pin = num;
+	int len = (int)strlen(num);
+	const char *v = b->part[q].pins;
+	size_t room = 0;
+	char *t = NULL;
+
+	while (v && *v) {
+		const char *c = strchr(v, ':');
+		const char *e = strchr(v, ',');
+
+		if (!e) {
+			e = v + strlen(v);
+		}
+		if (c && c < e && (int)(e - c - 1) == len &&
+		    !strncmp(c + 1, num, (size_t)len)) {
+			pin = v;
+			len = (int)(c - v);
+			break;
+		}
+		v = *e ? e + 1 : e;
+	}
+	room = strlen(s) + (size_t)len + 2;
+	t = pcb_alloc(room);
+	(void)snprintf(t, room, "%s.%.*s", s, len, pin);
+	free(s);
+	return t;
+}
+
+// Whether part p is a series part on the supply of dc: a placed part
+// of two pads, the other on neither net of the capacitor (a bead, a
+// resistor), not a capacitor across the same two.
+static int in_series(const struct pcb *b, const struct pcb_decap *dc, size_t p)
+{
+	const struct pcb_part *q = &b->part[p];
+	int g = pcb_net_of(b, dc->part, 1 - dc->pad);
+	int n0 = 0;
+	int n1 = 0;
+
+	if (!q->placed || !q->fp || q->fp->npad != 2) {
+		return 0;
+	}
+	n0 = pcb_net_of(b, p, 0);
+	n1 = pcb_net_of(b, p, 1);
+	if (n0 == dc->net) {
+		return n1 != g && n1 != dc->net;
+	}
+	return n1 == dc->net && n0 != g && n0 != dc->net;
+}
+
 // Notes each series part with a pad on the supply of dc nearer the
-// capacitor's ground pad than its supply pad, when tracks join that
-// supply (no plane): the ground pad stands between, and splits the
-// supply node.
+// capacitor's ground pad than its supply pad, and within the
+// capacitor's length of it, when tracks join that supply (no plane):
+// the ground pad stands between, and splits the supply node.
 static void against_ground(struct check *ck, const struct pcb_decap *dc)
 {
 	const struct pcb *b = &ck->b;
@@ -2521,14 +2579,15 @@ static void against_ground(struct check *ck, const struct pcb_decap *dc)
 	for (size_t i = 0; i < nt->nend; i++) {
 		const struct pcb_part *p = &b->part[nt->end[i].part];
 		struct pcb_spot s;
+		double d = 0;
 
 		if (nt->end[i].part == dc->part ||
 		    !series_part(b, nt->end[i])) {
 			continue;
 		}
 		pcb_spot(b, p, nt->end[i].pad, &s);
-		if (pcb_spot_dist(&gnd, s.x, s.y) <
-		    pcb_spot_dist(&sup, s.x, s.y)) {
+		d = pcb_spot_dist(&gnd, s.x, s.y);
+		if (d < pcb_spot_dist(&sup, s.x, s.y) && d <= dc->len) {
 			printf("%s: note: %s stands against the ground pad of "
 			       "%s; the supply node goes round it\n",
 			       b->file, label(ck, p),
@@ -2537,13 +2596,276 @@ static void against_ground(struct check *ck, const struct pcb_decap *dc)
 	}
 }
 
-// Notes of each decoupling capacitor that stands farther from its pin
-// than its length, that stands at its pin with no track from the pin
-// to it or any part (each on its own via), that the copper from the pin
-// reaches only past the pad of another part (a bead), or with a series
-// part against its ground pad.
-static void decap_notes(struct check *ck)
+// The length of the shortest copper of net n from the center of pad a
+// to the center of pad c, through tracks, pads and vias (a plane, a
+// region or an area aside), or -1 for none.
+static double copper_len(struct check *ck, int n, struct pcb_end a,
+			 struct pcb_end c)
 {
+	size_t src = 0;
+	size_t dst = 0;
+	double *d = NULL;
+	char *done = NULL;
+	size_t *prev = NULL;
+	double len = -1;
+
+	net_graph(ck, n);
+	src = node_of(ck, a);
+	dst = node_of(ck, c);
+	if (src == (size_t)-1 || dst == (size_t)-1) {
+		return -1;
+	}
+	d = pcb_alloc(ck->nnodes * sizeof *d);
+	done = pcb_alloc(ck->nnodes);
+	prev = pcb_alloc(ck->nnodes * sizeof *prev);
+	for (size_t i = 0; i < ck->nnodes; i++) {
+		d[i] = FAR;
+	}
+	d[src] = 0;
+	for (;;) {
+		size_t u = nearest(ck, d, done);
+
+		if (u == (size_t)-1) {
+			break;
+		}
+		done[u] = 1;
+		if (u == dst) {
+			len = d[u];
+			break;
+		}
+		relax(ck, u, d, prev);
+	}
+	free(d);
+	free(done);
+	free((void *)prev);
+	return len;
+}
+
+// Whether pad at of the board is the pad e of a statement, read in the
+// source's names: the part of e is at's part, or its source's in a
+// copy, and the pads are of one pin number.
+static int stmt_pad(const struct pcb *b, struct pcb_end e, struct pcb_end at)
+{
+	char *s = source_name(b, b->part[at.part].name);
+	int same = !strcmp(s, b->part[e.part].name) && b->part[e.part].fp &&
+		   !strcmp(b->part[e.part].fp->pad[e.pad].name,
+			   b->part[at.part].fp->pad[at.pad].name);
+
+	free(s);
+	return same;
+}
+
+// The copper allowed from the capacitor of dc to its pin: of a statement
+// decap CAP.PIN PIN L naming the two, its line to *line; else rule
+// decap, *line 0.
+static double decap_allowed(struct check *ck, const struct pcb_decap *dc,
+			    int *line)
+{
+	const struct pcb *b = &ck->b;
+
+	*line = 0;
+	for (size_t i = 0; i < b->nown; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		struct pcb_end e[2];
+		char *end = NULL;
+		double l = 0;
+
+		if (strcmp(st->w[0], "decap") != 0) {
+			continue;
+		}
+		if (st->n == 4) {
+			l = strtod(st->w[3], &end);
+		}
+		if (st->n != 4 || !pcb_pin(b, st->w[1], &e[0]) ||
+		    !pcb_pin(b, st->w[2], &e[1]) || !end || *end || l <= 0) {
+			continue;
+		}
+		if (stmt_pad(b, e[0], (struct pcb_end){ dc->part, dc->pad }) &&
+		    stmt_pad(b, e[1], dc->pin)) {
+			*line = st->line;
+			return l;
+		}
+	}
+	return b->decap;
+}
+
+// Faults each decap statement of no form decap CAP.PIN PIN L: two pins
+// and a length.
+static void decap_stmts(struct check *ck)
+{
+	for (size_t i = 0; i < ck->b.nown; i++) {
+		const struct pcb_stmt *st = &ck->b.stmt[i];
+		struct pcb_end e;
+		char *end = NULL;
+		double l = 0;
+
+		if (strcmp(st->w[0], "decap") != 0) {
+			continue;
+		}
+		if (st->n == 4) {
+			l = strtod(st->w[3], &end);
+		}
+		if (st->n != 4 || !pcb_pin(&ck->b, st->w[1], &e) ||
+		    !pcb_pin(&ck->b, st->w[2], &e) || !end || *end || l <= 0) {
+			pcb_error(&ck->b, st->line,
+				  "decap CAP.PIN PIN L: a pin of a capacitor, "
+				  "the pin it decouples and the most copper "
+				  "between, in mm");
+		}
+	}
+}
+
+// The net of the pin w as the source names it (in a copy, the
+// source's), else n.
+static int src_net(const struct pcb *b, const char *w, int n)
+{
+	struct pcb_end e;
+	int m = -1;
+
+	if (pcb_pin(b, w, &e)) {
+		m = pcb_net_of(b, e.part, e.pad);
+	}
+	return m >= 0 ? m : n;
+}
+
+// Whether net n has a plane or a region of one.
+static int on_plane(const struct pcb *b, int n)
+{
+	if (b->net[n].plane >= 0) {
+		return 1;
+	}
+	for (size_t l = 0; l < b->nregion; l++) {
+		if (!b->region[l].area && b->region[l].net == n) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The area of net n that holds the center of pad at on its layer (a
+// hole on any), as region index times the pieces plus one plus the
+// piece, so two pads on one piece give the same; -1 for none.
+static long area_piece(const struct pcb *b, const struct pcb_area *a, int n,
+		       struct pcb_end at)
+{
+	struct pcb_spot s;
+
+	pcb_spot(b, &b->part[at.part], at.pad, &s);
+	for (size_t r = 0; a && r < b->nregion; r++) {
+		const struct pcb_region *g = &b->region[r];
+		long p = 0;
+
+		if (!g->area || g->net != n ||
+		    (s.layer >= 0 && s.layer != g->layer)) {
+			continue;
+		}
+		p = pg_piece_at(&a[r].cut, s.x, s.y);
+		if (p >= 0 && a[r].kept[p]) {
+			return ((long)r * ((long)a[r].cut.npiece + 1)) + p;
+		}
+	}
+	return -1;
+}
+
+// Faults a decoupling capacitor whose supply pad reaches its pin only
+// through the plane, or by more copper than allowed (decap_allowed),
+// pad center to pad center (a pad on one piece of an area, a as laid,
+// with the pin straight across it); with the statements that answer
+// it, the placement first; returns whether it did.  A capacitor on an
+// area of its net that the pin is not on is the pour's (a converter's
+// input or output), no fault.
+static int decap_far(struct check *ck, const struct pcb_decap *dc,
+		     const struct pcb_area *a)
+{
+	const struct pcb *b = &ck->b;
+	const struct pcb_part *p = &b->part[dc->part];
+	struct pcb_spot s;
+	int line = 0;
+	double max = decap_allowed(ck, dc, &line);
+	double len = copper_len(ck, dc->net, (struct pcb_end){ dc->part,
+							      dc->pad },
+				dc->pin);
+	int plane = on_plane(b, dc->net);
+	char what[LONG_MSG_LEN];
+	char over[NAME_LEN];
+	char hint[LONG_MSG_LEN];
+	char *cw = NULL;
+	char *pw = NULL;
+	char *pn = NULL;
+
+	long ca = area_piece(b, a, dc->net, (struct pcb_end){ dc->part,
+							     dc->pad });
+	struct pcb_spot c0;
+	struct pcb_spot c1;
+
+	if (ca >= 0 && ca != area_piece(b, a, dc->net, dc->pin)) {
+		return 0;
+	}
+	if (ca >= 0) {
+		pcb_spot(b, p, dc->pad, &c0);
+		pcb_spot(b, &b->part[dc->pin.part], dc->pin.pad, &c1);
+		if (len < 0 || hypot(c0.x - c1.x, c0.y - c1.y) < len) {
+			len = hypot(c0.x - c1.x, c0.y - c1.y);
+		}
+	}
+	if (len >= 0 && len <= max + SLACK) {
+		return 0;
+	}
+	if (line) {
+		(void)snprintf(over, sizeof over, "line %d (decap) %.2f", line,
+			       max);
+	} else {
+		(void)snprintf(over, sizeof over, "rule decap %.2f", max);
+	}
+	if (len >= 0) {
+		(void)snprintf(what, sizeof what,
+			       "%s decouples %s by %.2f mm of copper, over %s",
+			       label(ck, p), pin_label(ck, dc->pin), len, over);
+	} else {
+		(void)snprintf(what, sizeof what, "%s decouples %s, but %s",
+			       label(ck, p), pin_label(ck, dc->pin),
+			       plane ? "reaches it only through the plane"
+				     : "no track joins them");
+	}
+	cw = pin_word(b, dc->part, dc->pad);
+	pw = pin_word(b, dc->pin.part, dc->pin.pad);
+	pn = source_name(b, p->name);
+	if (dc->far > dc->len) {
+		(void)snprintf(hint, sizeof hint,
+			       "; try: place %s WAY from %s, then ", pn, pw);
+	} else {
+		(void)snprintf(hint, sizeof hint, "; try: ");
+	}
+	(void)snprintf(hint + strlen(hint), sizeof hint - strlen(hint),
+		       "%s %s %s %s; last, where no place is nearer, decap "
+		       "%s %s %.2f allows this one join",
+		       plane ? "on" : "path",
+		       plane ? b->layer[p->bottom ? b->nlayer - 1 : 0].name
+			     : b->net[src_net(b, cw, dc->net)].name,
+		       cw, pw, cw, pw, len > max ? len : max);
+	pcb_spot(b, p, dc->pad, &s);
+	fault_hint(ck, what, s.x, s.y, hint);
+	free(cw);
+	free(pw);
+	free(pn);
+	return 1;
+}
+
+// Each decoupling capacitor: a fault when its supply pad reaches its pin
+// only through the plane or by long copper (decap_far); else notes of
+// one farther from its pin than its length, or whose copper from the
+// pin reaches a series part (a bead) before it; and notes of a series
+// part against its ground pad.
+static void decaps(struct check *ck)
+{
+	struct pcb_area *a = NULL;
+
+	decap_stmts(ck);
+	for (size_t r = 0; r < ck->b.nregion; r++) {
+		if (ck->b.region[r].area && !a) {
+			a = pcb_areas(&ck->b, 0);
+		}
+	}
 	for (size_t q = 0; q < ck->b.npart; q++) {
 		struct pcb_decap dc;
 		long first = -1;
@@ -2552,26 +2874,27 @@ static void decap_notes(struct check *ck)
 		if (!pcb_decap(&ck->b, q, &dc)) {
 			continue;
 		}
-		if (dc.far > dc.len) {
-			printf("%s: note: %s decouples %s from %.1f mm away\n",
-			       ck->b.file, label(ck, &ck->b.part[q]),
-			       pin_label(ck, dc.pin), dc.far);
-		}
-		first = first_part(ck, &dc);
-		if (first < 0 && dc.far <= dc.len) {
-			printf("%s: note: %s decouples %s, but no track joins "
-			       "them\n",
-			       ck->b.file, label(ck, &ck->b.part[q]),
-			       pin_label(ck, dc.pin));
-		}
-		if (first >= 0 && (size_t)first != q) {
-			printf("%s: note: %s decouples %s, but %s comes "
-			       "before it\n",
-			       ck->b.file, label(ck, &ck->b.part[q]),
-			       pin_label(ck, dc.pin),
-			       label(ck, &ck->b.part[first]));
+		if (!decap_far(ck, &dc, a)) {
+			if (dc.far > dc.len) {
+				printf("%s: note: %s decouples %s from %.1f mm "
+				       "away\n",
+				       ck->b.file, label(ck, &ck->b.part[q]),
+				       pin_label(ck, dc.pin), dc.far);
+			}
+			first = first_part(ck, &dc);
+			if (first >= 0 && (size_t)first != q &&
+			    in_series(&ck->b, &dc, (size_t)first)) {
+				printf("%s: note: %s decouples %s, but %s "
+				       "comes before it\n",
+				       ck->b.file, label(ck, &ck->b.part[q]),
+				       pin_label(ck, dc.pin),
+				       label(ck, &ck->b.part[first]));
+			}
 		}
 		against_ground(ck, &dc);
+	}
+	if (a) {
+		pcb_free_areas(&ck->b, a);
 	}
 }
 
@@ -2788,7 +3111,6 @@ static void notes(struct check *ck)
 			       ck->b.file, ck->b.net[k].name);
 		}
 	}
-	decap_notes(ck);
 	for (size_t s = 0; s < ck->b.nstmt; s++) {
 		const struct pcb_stmt *st = &ck->b.stmt[s];
 
@@ -2960,20 +3282,6 @@ static int has_pour(const struct pcb *b, int n)
 	return 0;
 }
 
-// The pin of pad k of part q as a statement names it, PART.PIN, the
-// part by its name in the source; the caller frees it.
-static char *pin_word(const struct pcb *b, size_t q, size_t k)
-{
-	char *s = source_name(b, b->part[q].name);
-	const char *pin = b->part[q].fp->pad[k].name;
-	size_t room = strlen(s) + strlen(pin) + 2;
-	char *t = pcb_alloc(room);
-
-	(void)snprintf(t, room, "%s.%s", s, pin);
-	free(s);
-	return t;
-}
-
 // Whether the point (x, y) of a track of net n on layer l lies on the
 // copper of an area of the net there; a holds the areas laid, or NULL.
 static int on_area(const struct pcb *b, const struct pcb_area *a, int n, int l,
@@ -3055,10 +3363,31 @@ static double link_length(const struct pcb *b, const struct pcb_area *a,
 	return len;
 }
 
+// Whether a decap statement names the pads a and c, either way: a join
+// allowed its length.
+static int decap_named(const struct pcb *b, struct pcb_end a, struct pcb_end c)
+{
+	for (size_t i = 0; i < b->nown; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		struct pcb_end e[2];
+
+		if (strcmp(st->w[0], "decap") != 0 || st->n != 4 ||
+		    !pcb_pin(b, st->w[1], &e[0]) ||
+		    !pcb_pin(b, st->w[2], &e[1])) {
+			continue;
+		}
+		if ((stmt_pad(b, e[0], a) && stmt_pad(b, e[1], c)) ||
+		    (stmt_pad(b, e[0], c) && stmt_pad(b, e[1], a))) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Faults a connection of a rail longer than rule railtrack in track, on
 // a board with inner layers, where a rail is a plane, a region or an
-// area: its necks aside (pad to via, pad to plane), and a tap to a test
-// point; the nets told go to told.
+// area: its necks aside (pad to via, pad to plane), a tap to a test
+// point, and the join of a decap statement; the nets told go to told.
 static void long_rails(struct check *ck, const struct pcb_area *a, char *told)
 {
 	const struct pcb *b = &ck->b;
@@ -3080,7 +3409,8 @@ static void long_rails(struct check *ck, const struct pcb_area *a, char *told)
 		    !link_pad(ck, lk->net, lk->a, &e[0]) ||
 		    !link_pad(ck, lk->net, lk->b, &e[1]) ||
 		    is_testpoint(&b->part[e[0].part]) ||
-		    is_testpoint(&b->part[e[1].part])) {
+		    is_testpoint(&b->part[e[1].part]) ||
+		    decap_named(b, e[0], e[1])) {
 			continue;
 		}
 		len = link_length(b, a, l, &layer, at);
@@ -3280,6 +3610,7 @@ int main(int argc, char **argv)
 	check_lock(&ctx);
 	check_nets(&ctx);
 	check_rails(&ctx);
+	decaps(&ctx);
 	notes(&ctx);
 	doubled(&ctx);
 	paired(&ctx);

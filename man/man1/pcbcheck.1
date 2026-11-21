@@ -122,7 +122,8 @@ statement's too, or its pads heat unevenly (a thermal imbalance);
 on a board with inner layers, a rail (a net of class power) is a
 plane, a region or an area: no connection of it has more track than
 rule railtrack (10 mm) off the areas of its net, its necks aside (pad
-to via, pad to plane) and a tap to a test point (net +15V, a rail, is
+to via, pad to plane), a tap to a test point and the join a decap
+statement allows (net +15V, a rail, is
 a track 57.1 mm long from ps.pos.u.3 (U102) to ps.mb.j.4 (J103) on
 bottom, over rule railtrack 10.0: on a board with inner layers a rail
 is a plane, a region or an area at 49.530 1.905; try: layer LAYER
@@ -279,27 +280,54 @@ outputs.pcb:133: note: ref10m.fctl.trim has 4 parts loose in the
     ref10m.fctl.trim)
 .EE
 .PP
-It notes each decoupling capacitor out of place: a capacitor (its symbol capacitor) of
-two pins, one on a ground (a net whose name holds GND) and the other on a
+A decoupling capacitor is a capacitor (its symbol capacitor) of two
+pins, one on a ground (a net whose name holds GND) and the other on a
 net of class power that reaches a supply pin (a pad of a part of three
 pins or more); of the net's supply pins, it decouples the one nearest
 its center.
-It is noted when its center stands farther from that pin's copper than
-its own length (its pads end to end); when it stands that near but the
-copper from the pin reaches no pad of another part, so no track joins
-the two and each has only its own via; when the copper from the pin
-reaches the pad of another part (a bead) before it, past vias and the
-pin's own part; and when tracks join that net (it has no plane), a
-series part (two pins, the other on no ground: a bead, a resistor) is
-noted when its pad on that net stands nearer the capacitor's ground pad
-than its supply pad, so the ground pad splits the supply node:
+Its supply pad must reach that pin by copper of no more than rule decap
+(2.5 mm), or the length of a decap CAP.PIN PIN L statement naming the
+two, from pad center to pad center along the tracks, pads and vias of
+the net (a via that the capacitor and the pin share counts as copper);
+two pads on one piece of an area of the net reach each other straight
+across it.
+A capacitor that reaches its pin only through the plane, by no track,
+or by longer copper is a fault, naming the capacitor, the pin and the
+length, and the answers, the placement first (when the capacitor
+stands farther from the pin than its own length, its pads end to end),
+then the statement that joins the two (on LAYER, the capacitor's side,
+for a net of a plane; path for any other), last the decap statement
+for a join no place makes shorter:
+.PP
+.RS
+.nf
+outputs.pcb: outputs.ch1.vpos.c (C201) decouples
+    outputs.ch1.gain.amp.v+ (U201 pin 7) by 4.41 mm of copper, over
+    rule decap 2.50 at 97.639 -132.439; try: place outputs.ch1.vpos.c
+    WAY from outputs.ch1.gain.amp.v+, then path outputs.ch1.gain.vp
+    outputs.ch1.vpos.c.1 outputs.ch1.gain.amp.v+; last, where no place
+    is nearer, decap outputs.ch1.vpos.c.1 outputs.ch1.gain.amp.v+ 4.41
+    allows this one join
+.fi
+.RE
+.PP
+(on one line); the faults of a copy name the statements of its source.
+A capacitor on an area of its net that the pin is not on is the
+pour's (a converter's input or output, as the datasheet lays it), and
+no fault.
+It notes a decoupling capacitor that passes but stands farther from
+its pin than its own length; one the copper from the pin reaches past
+the pad of a series part before it (a part of two pins whose other pin
+is on neither net of the capacitor: a bead, a resistor; a second
+capacitor across the same two nets is none); and, when tracks join the
+supply (it has no plane), a series part whose pad on that net stands
+nearer the capacitor's ground pad than its supply pad, and within the
+capacitor's length of it, so the ground pad splits the supply node:
 .PP
 .RS
 .nf
 outputs.pcb: note: ref10m.vpos.c (C101) decouples
     ref10m.inv.amp.v+ (U101 pin 7) from 3.4 mm away
-outputs.pcb: note: ref10m.vpos.c (C101) decouples
-    ref10m.inv.amp.v+ (U101 pin 7), but no track joins them
 outputs.pcb: note: ref10m.vpos.c (C101) decouples
     ref10m.inv.amp.v+ (U101 pin 7), but ref10m.vpos.fb (FB101)
     comes before it

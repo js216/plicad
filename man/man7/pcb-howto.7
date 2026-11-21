@@ -185,10 +185,16 @@ its pin first.
 A bead or filter part goes on the rail side of the capacitor: never
 between the capacitor and the pin, and never against the capacitor's
 ground pad, so the supply node stays in one piece.
-Pcbcheck notes a capacitor farther from its pin than its own length,
-one the copper from the pin reaches only past another part's pad, and,
-on a supply joined by tracks (no plane), a series part (a bead, a
-resistor) against its ground pad.
+Pcbcheck faults a capacitor whose supply pad reaches its pin only
+through the plane, or by more copper than rule decap (2.5 mm, pad
+center to pad center); the fault names the place statement, then the
+joining statement, last decap CAP.PIN PIN L, which allows one join
+that no place makes shorter (a pin inside a transformer's courtyard by
+the board's edge), never the rule raised for the board.
+It notes a capacitor farther from its pin than its own length, one the
+copper from the pin reaches past a bead or resistor in series, and, on
+a supply joined by tracks (no plane), a series part against its ground
+pad.
 .SH TEST POINTS
 A test point is for a probe: on the top, in open room, not under or
 against another part, never under a plug-in module.
@@ -293,6 +299,8 @@ class CLASS width W                   track width of a class of nets
 via PIN WAY                           the way its via goes
 on LAYER NET | on LAYER PIN PIN       the net's tracks, or the track
                                       between two pins, on that layer
+decap PIN PIN L                       the copper allowed from a
+                                      decoupling capacitor to its pin
 area NET on LAYER over THING... [GAP] copper of the net over the pins,
                                       parts or groups, cut round the rest
 area NET on LAYER poly X Y... of PART the same, a polygon of the part

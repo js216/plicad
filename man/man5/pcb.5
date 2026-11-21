@@ -36,6 +36,8 @@ rule clearance D | track W | via DIA DRILL
 rule viagap D | maskweb D | drillgap D | planemargin D
 rule edge D [except PART...]
 rule railtrack L                     the longest track of a rail
+rule decap L                         the most copper from a decoupling
+                                     capacitor to its pin
 footprint MPN FP                     the footprint of a part number
                                      (or of a type, for a part without)
 block GROUP                          a group of the schematic, laid
@@ -64,6 +66,9 @@ via PIN WAY                          the way its via goes
 on LAYER NET                         its tracks run on that layer
 on LAYER PIN PIN                     the two pins joined by a track
                                      on that layer
+decap PIN PIN L                      the copper allowed from a
+                                     decoupling capacitor's pin to the
+                                     pin it decouples
 area NET on LAYER over THING... [GAP]
                                      copper of the net filling the box
                                      of the things on a signal layer
@@ -168,7 +173,18 @@ planemargin, how far the region of a plane reaches past the courtyards
 it is laid over (0.5); railtrack, on a board with inner layers, the
 longest track of a net of class power in one connection
 .RI ( pcbcheck (1),
-10).
+10); decap, the most copper from the supply pad of a decoupling
+capacitor to the pin it decouples, pad center to pad center (2.5).
+A statement decap CAP.PIN PIN L allows L mm for that one join, where
+no place is nearer (a pin inside a transformer's courtyard by the
+board's edge), never the rule raised for the whole board:
+.PP
+.nf
+decap ps.pri.cspike.1 ps.xfmr.t.2 14.2
+.fi
+.PP
+.IR pcbcheck (1)
+faults a decap statement that names no two pins and a length.
 .PP
 A plane statement gives a net copper on a layer: layer NAME plane NET
 gives it the whole layer, and no other plane shares that layer.
