@@ -296,6 +296,14 @@ struct router {
 	// in, in mm (0: it fit one window).
 	int *kept; // Of each connection: read from the lock and kept.
 	size_t nkept;
+	// Of each connection read: its net, as read; and, its copper
+	// dropped for a rule it breaks (keep_legal), the words of what it
+	// came too near, else NULL.
+	int *was;
+	char **why;
+	// Of each connection of a block's (from ours on), its block
+	// statement.
+	long *owner;
 	size_t ours; // The first connection of the blocks'.
 	// Of each connection the lock had of a block, the block's own
 	// (twin, -1 none); and whether it would be kept on its own, as it
@@ -5636,9 +5644,18 @@ static size_t block_copper(struct router *rt)
 {
 	size_t first = rt->b.nlink;
 
+	rt->owner = NULL;
 	for (size_t s = 0; s < rt->b.nstmt; s++) {
-		if (top_block(rt, s)) {
-			take_block(rt, &rt->b.stmt[s], first);
+		size_t from = rt->b.nlink;
+
+		if (!top_block(rt, s)) {
+			continue;
+		}
+		take_block(rt, &rt->b.stmt[s], first);
+		for (size_t l = from; l < rt->b.nlink; l++) {
+			rt->owner = pcb_grow(rt->owner, l - first,
+					     sizeof *rt->owner);
+			rt->owner[l - first] = (long)s;
 		}
 	}
 	return first;
@@ -6156,7 +6173,7 @@ static int block_on_block(struct router *rt, size_t l,
 	char who[sizeof br->who];
 	char words[2 * sizeof br->who];
 	char *cut = NULL;
-	long own = top_block_of(rt, rt->b.link[l].a);
+	long own = rt->owner[l - rt->ours];
 	long other = -1;
 
 	(void)snprintf(who, sizeof who, "%s", br->who);
@@ -6185,6 +6202,182 @@ static int block_on_block(struct router *rt, size_t l,
 			  rt->b.link[l].a, rt->b.link[l].b, words, seen);
 	}
 	return 1;
+}
+
+// Whose the thing a breach names is (its who, a part or a net), in
+// words, into s, n long: a block's (a part of it, or a net whose pads
+// are all its own), else this round's own; "" for another thing (the
+// edge, a statement).
+static void breach_whose(const struct router *rt, const struct pcb_breach *br,
+			 char *s, size_t n)
+{
+	char who[sizeof br->who];
+	char *cut = NULL;
+	int net = 0;
+	int part = 0;
+	long b = -1;
+
+	(void)snprintf(who, sizeof who, "%s", br->who);
+	cut = strstr(who, " (");
+	if (cut) {
+		*cut = '\0';
+	}
+	net = net_of_name(rt, who) >= 0;
+	for (size_t q = 0; !net && !part && q < rt->b.npart; q++) {
+		part = !strcmp(rt->b.part[q].name, who);
+	}
+	b = net || part ? top_block_of(rt, who) : -1;
+	if (!net && !part) {
+		s[0] = '\0';
+	} else if (b >= 0 && blocks_copper(rt, who, rt->b.stmt[b].w[1])) {
+		(void)snprintf(s, n, ", %s of block %s",
+			       net ? "the copper" : "a part",
+			       rt->b.stmt[b].w[1]);
+	} else {
+		(void)snprintf(s, n, ", this round's own %s",
+			       net ? "copper" : "part");
+	}
+}
+
+// Keeps the words of why connection l's copper is dropped in this round:
+// as breach br says, or, br NULL, a tee too wide to heat alike.
+static void drop_why(struct router *rt, size_t l, const struct pcb_breach *br)
+{
+	char words[2 * sizeof br->who];
+	char whose[sizeof br->who + 64];
+	size_t len = 0;
+
+	if (l >= rt->nkept || rt->why[l]) {
+		return;
+	}
+	if (br) {
+		pcb_breach_text(br, words, sizeof words);
+		breach_whose(rt, br, whose, sizeof whose);
+	} else {
+		(void)snprintf(words, sizeof words,
+			       "is wider than the neck of the pad whose copper "
+			       "it ends on, which must heat alike");
+		whose[0] = '\0';
+	}
+	len = strlen(words) + strlen(whose) + 1;
+	rt->why[l] = pcb_alloc(len);
+	(void)snprintf(rt->why[l], len, "%s%s", words, whose);
+}
+
+// Whether pad key of net n has a connection to its via, to its plane,
+// or as a tee to its net's copper.
+static int plane_way(const struct router *rt, int n, const char *key)
+{
+	for (size_t l = 0; l < rt->b.nlink; l++) {
+		const struct pcb_link *k = &rt->b.link[l];
+
+		if (k->net == n && !strcmp(k->a, key) &&
+		    (k->tee || !strcmp(k->b, "via") ||
+		     !strcmp(k->b, "plane"))) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether connection l of net n, its copper dropped, is made again, or
+// need not be: its pads of the net no longer, or not placed; to a via
+// or a plane, its pad joined by the connections there are to a pad
+// that has its way to the plane (plane_way), its own or another's, as
+// a decoupling capacitor's; else its two pads (a tee's, its pad and the
+// first pad of the copper it ends on) so joined.
+static int made_again(struct router *rt, size_t l, int n)
+{
+	const struct pcb_link *k = &rt->b.link[l];
+	int to_plane = !k->tee && (!strcmp(k->b, "via") ||
+				   !strcmp(k->b, "plane"));
+	long qa = part_of_key(rt, n, k->a, NULL);
+	long qb = to_plane ? qa : part_of_key(rt, n, k->b, NULL);
+	struct net_ends ne = { n, NULL, 0, NULL, 0, NULL };
+	char **key = NULL;
+	size_t x = 0;
+	size_t y = 0;
+	int joined = 0;
+
+	if (qa < 0 || qb < 0 || !rt->b.part[qa].placed ||
+	    !rt->b.part[qb].placed) {
+		return 1;
+	}
+	ne.m = top_ends(rt, n, &ne.e);
+	ne.g = pcb_alloc((ne.m + 1) * sizeof *ne.g);
+	key = (char **)pcb_alloc((ne.m + 1) * sizeof *key);
+	groups(rt, &ne);
+	x = y = ne.m;
+	for (size_t j = 0; j < ne.m; j++) {
+		key[j] = pcb_pad_key(&rt->b, ne.e[j].part, ne.e[j].pad);
+		x = !strcmp(key[j], k->a) ? j : x;
+		y = !to_plane && !strcmp(key[j], k->b) ? j : y;
+	}
+	for (size_t j = 0; x < ne.m && j < ne.m && !joined; j++) {
+		joined = to_plane ? ne.g[j] == ne.g[x] &&
+					    plane_way(rt, n, key[j]) :
+				    j == y && ne.g[x] == ne.g[y];
+	}
+	for (size_t j = 0; j < ne.m; j++) {
+		free(key[j]);
+	}
+	free((void *)key);
+	free(ne.e);
+	free(ne.g);
+	return joined;
+}
+
+// Tells each connection the lock had, of a block or the round's own,
+// whose copper went in the keep stage and that the round did not make
+// again: dropped for a rule it breaks (keep_legal), or a block's that
+// went with copper so dropped (a tee's, a fork's, a pair's, one ending
+// at a via) or whose via stands in no region.  A signal net the round
+// routes is routed anew whole, and its own faults tell what it could
+// not join; a net that waits keeps none.  So no connection is lost
+// untold.
+static void lost_faults(struct router *rt)
+{
+	for (size_t l = 0; l < rt->nkept && !rt->over; l++) {
+		int n = rt->was[l];
+		long own = l >= rt->ours ? rt->owner[l - rt->ours] : -1;
+		const char *why = rt->why[l];
+		char from[STUCK_LEN / 2];
+		char in[STUCK_LEN / 4];
+
+		if (n < 0 || rt->kept[l] || held(rt, (long)l) ||
+		    (!why && own < 0) || net_waits(rt, (size_t)n) ||
+		    (rt->b.net[n].plane < 0 && net_in_scope(rt, (size_t)n)) ||
+		    made_again(rt, l, n)) {
+			continue;
+		}
+		if (own >= 0) {
+			(void)snprintf(from, sizeof from,
+				       ", laid by the round of block %s,",
+				       rt->b.stmt[own].w[1]);
+		} else {
+			from[0] = '\0';
+		}
+		if (rt->scope) {
+			(void)snprintf(in, sizeof in, "the round of %s",
+				       rt->scope);
+		} else {
+			(void)snprintf(in, sizeof in, "the board's round");
+		}
+		if (!why) {
+			why = !link_in_region(rt, (long)l) ?
+				      "has a via in no region of its plane" :
+				      "goes with copper it is kept with that "
+				      "did not stay";
+		}
+		pcb_error(&rt->b, own >= 0 ? rt->b.stmt[own].line : 0,
+			  "net %s: the connection from %s to %s%s is lost in "
+			  "%s: its copper %s, and the round does not make it "
+			  "again; move %s or what is in the way, or name the "
+			  "way in a statement",
+			  rt->b.net[n].name, rt->b.link[l].a, rt->b.link[l].b,
+			  from, in, why,
+			  own >= 0 ? "the block" : "the part");
+	}
 }
 
 // Drops each connection kept whose copper is not legal among the copper
@@ -6220,6 +6413,7 @@ static int keep_legal(struct router *rt)
 		     (!pcb_link_legal(&rt->b, (long)l, !alone(rt), &br) &&
 		      !(l >= rt->ours && block_on_block(rt, l, &br))))) {
 			rt->kept[l] = 0;
+			drop_why(rt, l, hot ? NULL : &br);
 			rip(rt, n, (long)l);
 			// Its net stays, for the fork, pair and tee kept with it.
 			rt->b.link[l].net = n;
@@ -6657,6 +6851,12 @@ static int pass(const struct pcb_run *r)
 	doubled_nets(rt, fresh, ours);
 	rt->nkept = rt->b.nlink;
 	rt->kept = pcb_alloc((rt->nkept + 1) * sizeof *rt->kept);
+	rt->was = pcb_alloc((rt->nkept + 1) * sizeof *rt->was);
+	rt->why = (char **)pcb_alloc((rt->nkept + 1) * sizeof *rt->why);
+	for (size_t l = 0; l < rt->nkept; l++) {
+		rt->was[l] = rt->b.link[l].net;
+		rt->why[l] = NULL;
+	}
 	keep_links(rt, fresh, ours);
 	do {
 		twin_way(rt);
@@ -6680,6 +6880,7 @@ static int pass(const struct pcb_run *r)
 	rt->stage = "free connections";
 	left = route_all(rt, order);
 	plane_vias(rt, order, 1);
+	lost_faults(rt);
 	stage[3] = cpu();
 	if (vias_made) {
 		by_faults(rt);
@@ -6710,6 +6911,12 @@ static int pass(const struct pcb_run *r)
 	free(order);
 	free((void *)words);
 	free(rt->kept);
+	for (size_t l = 0; l < rt->nkept; l++) {
+		free(rt->why[l]);
+	}
+	free((void *)rt->why);
+	free(rt->was);
+	free(rt->owner);
 	free(rt->twin);
 	free(rt->own);
 	free(rt->told);

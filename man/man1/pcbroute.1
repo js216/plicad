@@ -348,6 +348,19 @@ near each other the later is kept, and a round's own over a block's),
 so an edit makes anew only the
 connections it touches; a tee keeps its copper only with the copper it
 ends on.
+A connection whose copper is so dropped, a block's or the round's own,
+or a block's that goes with it (a tee, a fork, a pair, a track ending at
+its via) or whose via stands in no region, and that the round does not
+make again (its net is not the round's, or a plane's whose statement is
+another round's) is a fault: it names the connection, the round, the
+block whose round laid it, what its copper came too near and whose that
+is (net GND: the connection from p.c.1 to p.top.a.u.1, laid by the
+round of block p.top.a, is lost in the round of p.top: its copper comes
+0.000 mm from a track of p.top.n2 at 9.175 10.800, under rule clearance
+0.200, this round's own copper, and the round does not make it again;
+move the block or what is in the way, or name the way in a statement).
+A signal net the round routes is routed anew, as any, and its faults
+tell what it could not join.
 A net two of whose tracks in the lock run side by side, the one doubling
 the other (as
 .IR pcbcheck (1)
