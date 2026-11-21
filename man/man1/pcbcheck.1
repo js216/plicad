@@ -11,6 +11,9 @@ pcbcheck \- check a board against its netlist and rules
 ] [
 .B \-r
 ] [
+.B \-g
+.I group
+] [
 .B \-L
 .I lib
 ] ...
@@ -18,7 +21,9 @@ pcbcheck \- check a board against its netlist and rules
 .RI < board.lock
 .SH DESCRIPTION
 .I Pcbcheck
-checks the whole board from its copper alone: pads, tracks and vias
+checks the whole board (or one block, with
+.BR \-g )
+from its copper alone: pads, tracks and vias
 join where they touch on a layer, vias and holes on every layer, and a
 via or hole of a plane's net, or a pad or track of it on the plane's
 layer, joins the plane (but a pad the plane relieves joins by its neck
@@ -395,10 +400,32 @@ outputs.pcb: note: the courtyards of the parts, both sides, cover 16%
 .PP
 Notes are not faults.
 .PP
+With
+.B \-g
+.I group
+it checks one block alone, from its section of the lock, as its round
+laid it out (pcb(5), Blocks): a block with a fixed part where it stands
+on the board, with the outline, the cutouts and the parts fixed
+outside it; any other in its own frame, with no outline.
+The parts and copper of the other blocks its round sees stand there
+too, but only the faults of the block are told: of its parts, of its
+copper (the nets its round routes, each in one piece, and each of its
+connections joining its two pads), and of the statements its round
+lays; a fault between the block and what it sees is told, one of the
+rest of the board is not, nor the note of how full the board is.
+So a block is checked before the board's round has run, when the
+board's section of the lock does not hold it yet: the check without
+.B \-g
+then faults every part with no place in the board's section, the
+block's fixed parts too, for the board is not laid out.
+A group that no block statement makes a block, or a copy, which is
+checked by its source, is a fault.
+.PP
 .SH EXAMPLES
 .nf
 pcbcheck -l outputs.pcb < outputs.lock | sort -k3 -n
 pcbcheck -l outputs.pcb < outputs.lock | awk '$1 == "loop"' | sort -k6 -n
+pcbcheck -g ps.mount ps.pcb < ps.lock
 .fi
 .SH SEE ALSO
 pcb(5), pcbroute(1), pcb-howto(7)

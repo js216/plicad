@@ -4907,6 +4907,104 @@ static void loose_parts(struct pcb *b)
 	free((void *)told);
 }
 
+int pcb_net_routed(const struct pcb *b, const char *scope, size_t n)
+{
+	int own = !scope;
+	int top = scope && b->onboard && pcb_block_stmt(b, scope) < 0;
+
+	for (size_t j = 0; scope && j < b->net[n].nend; j++) {
+		const struct pcb_part *q = &b->part[b->net[n].end[j].part];
+
+		if (of_group(q->name, scope)) {
+			own = 1;
+		} else if (!top || !q->outside ||
+			   pcb_block_stmt(b, q->name) >= 0) {
+			return 0;
+		}
+	}
+	return own;
+}
+
+// The group of the deepest block holding name, or NULL.
+static const char *home_block(const struct pcb *b, const char *name)
+{
+	long s = pcb_block_stmt(b, name);
+
+	return s < 0 ? NULL : b->stmt[s].w[1];
+}
+
+// Whether part q is fixed (a fix statement places it) and not of group.
+static int fixed_outside(const struct pcb *b, size_t q, const char *group)
+{
+	const struct pcb_stmt *st = pcb_placed_by(b, q);
+
+	return st && !strcmp(st->w[0], "fix") &&
+	       !of_group(b->part[q].name, group);
+}
+
+// Whether group is a copy (block GROUP as SRC) or in one.
+static int block_in_copy(const struct pcb *b, const char *group)
+{
+	for (size_t c = 0; c < b->ncopy; c++) {
+		if (!strcmp(group, b->copy[c].group) ||
+		    of_group(group, b->copy[c].group)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether the round of block home, one with a fixed part and no copy,
+// holds every pin statement st names, from word from to word to: each
+// of its parts; of a block in no other, each of a part fixed outside it
+// too, which its round knows.  A deeper block's round does not know
+// where the parts of the rounds round it stand, so the copper a
+// statement lays to a part outside it is that round's.
+static int stmt_held(const struct pcb *b, const struct pcb_stmt *st,
+		     int from, int to, const char *home)
+{
+	int top = -1; // Whether home is in no other block, once asked.
+
+	for (int k = from; k < to; k++) {
+		struct pcb_end at = { 0, 0 };
+
+		if (!pcb_pin(b, st->w[k], &at) ||
+		    of_group(b->part[at.part].name, home)) {
+			continue;
+		}
+		if (top < 0) {
+			top = pcb_block_stmt(b, home) < 0;
+		}
+		if (!top || !fixed_outside(b, at.part, home)) {
+			return 0;
+		}
+	}
+	return pcb_fixed_in(b, home) && !block_in_copy(b, home);
+}
+
+const char *pcb_stmt_home(const struct pcb *b, const struct pcb_stmt *st)
+{
+	int track = !strcmp(st->w[0], "track");
+	int from = strcmp(st->w[0], "width") != 0 && !track ? 2 : 1;
+	int to = track ? 3 : st->n; // A track statement's pins alone.
+
+	for (int j = from; j < to; j++) {
+		struct pcb_end at = { 0, 0 };
+		const char *home = NULL;
+
+		if (!pcb_pin(b, st->w[j], &at)) {
+			continue;
+		}
+		for (home = home_block(b, b->part[at.part].name); home;
+		     home = home_block(b, home)) {
+			if (stmt_held(b, st, from, to, home)) {
+				return home;
+			}
+		}
+	}
+	return NULL;
+}
+
 // Places each part fixed outside the group laid out on the board, as
 // its fix statement says: outside, so never written in the group's
 // section.
@@ -6042,6 +6140,10 @@ struct texts {
 // the outline and the cutouts.
 static int off_board(const struct pcb *b, const double t[4])
 {
+	// A group laid out alone, with no fixed part, has no outline.
+	if (b->group && !b->onboard) {
+		return 0;
+	}
 	return pcb_edge_dist(b, 1, t, 0, NULL) < b->edge;
 }
 

@@ -405,6 +405,16 @@ int pcb_fixed_in(const struct pcb *b, const char *group);
 // the other, no block holding o that the round sees holds it, and, of a
 // board read placing (placing), o's place leans on no part of g.
 int pcb_sees(const struct pcb *b, const char *g, const char *o);
+// Whether net n is routed in the round of group scope (NULL, the
+// board's): all its pads of the group; of a group laid out on the
+// board, in no other block, some, the rest on parts fixed outside it
+// of no block.
+int pcb_net_routed(const struct pcb *b, const char *scope, size_t n);
+// The block whose round lays statement st of tracks, or NULL for that
+// of its net (pcb_net_routed): of the pins it names in order, the first
+// whose deepest block, or a block holding that one, holds them all,
+// the deepest such (pcb(5), Blocks).
+const char *pcb_stmt_home(const struct pcb *b, const struct pcb_stmt *st);
 // The statement that places part k: a place or fix statement naming it
 // (the last), else one placing a group of it whole (the first), or NULL.
 const struct pcb_stmt *pcb_placed_by(const struct pcb *b, size_t k);

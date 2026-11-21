@@ -98,7 +98,7 @@
 // of all nets in the order of the source, those of the track statements
 // first (stmt_tracks), a statement
 // naming a block's pin and parts fixed outside it in that block's round
-// (stmt_home), a track statement again in a round round it whose kept
+// (pcb_stmt_home), a track statement again in a round round it whose kept
 // copper the block's track came too near; the other connections; the joins of pads with no room
 // for a via.  With -v each connection and via is told on stderr, and
 // the CPU time of each stage.
@@ -321,7 +321,7 @@ struct router {
 	int lead;
 	int *told; // Of each statement: its fault told already.
 	// Of each statement of tracks, the block whose round lays it
-	// (stmt_home): homed[s] 0 not told yet, 1 told, into home[s].
+	// (pcb_stmt_home): homed[s] 0 not told yet, 1 told, into home[s].
 	const char **home;
 	int *homed;
 	int pairs; // The pairs being routed, one for the next.
@@ -404,27 +404,10 @@ static int of_group(const char *name, const char *group)
 	return !strncmp(name, group, n) && name[n] == '.';
 }
 
-// Whether net n is routed here: all its pads of the group routed; of a
-// group laid out on the board, in no other block, some, the rest on
-// parts fixed outside it of no block.
+// Whether net n is routed here (pcb_net_routed).
 static int net_in_scope(struct router *rt, size_t n)
 {
-	int own = !rt->scope;
-	int top = rt->scope && rt->b.onboard &&
-		  pcb_block_stmt(&rt->b, rt->scope) < 0;
-
-	for (size_t j = 0; rt->scope && j < rt->b.net[n].nend; j++) {
-		const struct pcb_part *q =
-			&rt->b.part[rt->b.net[n].end[j].part];
-
-		if (of_group(q->name, rt->scope)) {
-			own = 1;
-		} else if (!top || !q->outside ||
-			   pcb_block_stmt(&rt->b, q->name) >= 0) {
-			return 0;
-		}
-	}
-	return own;
+	return pcb_net_routed(&rt->b, rt->scope, n);
 }
 
 // Whether the group routed is laid out alone, with no outline: a group
@@ -6637,100 +6620,15 @@ static int stmt_net(const struct router *rt, const struct pcb_stmt *st)
 	return -1;
 }
 
-// The group of the deepest block holding name, or NULL.
-static const char *block_of(const struct router *rt, const char *name)
-{
-	long s = pcb_block_stmt(&rt->b, name);
-
-	return s < 0 ? NULL : rt->b.stmt[s].w[1];
-}
-
-// Whether part q is fixed (a fix statement places it) and not of group.
-static int fixed_outside(const struct router *rt, size_t q, const char *group)
-{
-	const struct pcb_stmt *st = pcb_placed_by(&rt->b, q);
-
-	return st && !strcmp(st->w[0], "fix") &&
-	       !of_group(rt->b.part[q].name, group);
-}
-
-// Whether group is a copy (block GROUP as SRC) or in one.
-static int in_copy(const struct router *rt, const char *group)
-{
-	for (size_t c = 0; c < rt->b.ncopy; c++) {
-		if (!strcmp(group, rt->b.copy[c].group) ||
-		    of_group(group, rt->b.copy[c].group)) {
-			return 1;
-		}
-	}
-	return 0;
-}
-
-// Whether the round of block home, one with a fixed part and no copy,
-// holds every pin statement st names, from word from to word to: each
-// of its parts; of a block in no other, each of a part fixed outside it
-// too, which its round knows.  A deeper block's round does not know
-// where the parts of the rounds round it stand, so the copper a
-// statement lays to a part outside it is that round's.
-static int stmt_held(const struct router *rt, const struct pcb_stmt *st,
-		     int from, int to, const char *home)
-{
-	int top = -1; // Whether home is in no other block, once asked.
-
-	for (int k = from; k < to; k++) {
-		struct pcb_end at = { 0, 0 };
-
-		if (!pcb_pin(&rt->b, st->w[k], &at) ||
-		    of_group(rt->b.part[at.part].name, home)) {
-			continue;
-		}
-		if (top < 0) {
-			top = pcb_block_stmt(&rt->b, home) < 0;
-		}
-		if (!top || !fixed_outside(rt, at.part, home)) {
-			return 0;
-		}
-	}
-	return pcb_fixed_in(&rt->b, home) && !in_copy(rt, home);
-}
-
-// The block whose round lays statement st of tracks, or NULL for that
-// of its net (net_in_scope): of the pins it names in order, the first
-// whose deepest block, or a block holding that one, holds them all
-// (stmt_held), the deepest such.
-static const char *stmt_home(const struct router *rt,
-			     const struct pcb_stmt *st)
-{
-	int track = !strcmp(st->w[0], "track");
-	int from = strcmp(st->w[0], "width") != 0 && !track ? 2 : 1;
-	int to = track ? 3 : st->n; // A track statement's pins alone.
-
-	for (int j = from; j < to; j++) {
-		struct pcb_end at = { 0, 0 };
-		const char *home = NULL;
-
-		if (!pcb_pin(&rt->b, st->w[j], &at)) {
-			continue;
-		}
-		for (home = block_of(rt, rt->b.part[at.part].name); home;
-		     home = block_of(rt, home)) {
-			if (stmt_held(rt, st, from, to, home)) {
-				return home;
-			}
-		}
-	}
-	return NULL;
-}
-
 // Whether statement st of tracks, of net n, is laid in this round: in
-// its block's (stmt_home), else with its net.
+// its block's (pcb_stmt_home), else with its net.
 static int stmt_here(struct router *rt, const struct pcb_stmt *st, int n)
 {
 	size_t s = (size_t)(st - rt->b.stmt);
 	const char *home = NULL;
 
 	if (!rt->homed[s]) {
-		rt->home[s] = stmt_home(rt, st);
+		rt->home[s] = pcb_stmt_home(&rt->b, st);
 		rt->homed[s] = 1;
 	}
 	home = rt->home[s];
