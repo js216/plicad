@@ -464,7 +464,11 @@ fault, exit status 1, telling the stage it stopped in, the connections
 made of those tried and the time those took in all (a stage whose
 slowest connections took little spent it on many), the nets not
 routed, and the one or two connections (or vias, or hop statements,
-each timed whole) that took the most time:
+each timed whole) that took the most time; and each pad of a plane's
+net the stop left with no way to its plane (net GND:
+power.decoupling.in11.2 (C2069) is not joined to its plane: the round
+stopped before its via) is a fault of its own, so no connection the
+stop loses goes untold:
 .PP
 .RS
 .nf

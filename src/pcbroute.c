@@ -6832,6 +6832,35 @@ static void over_budget(struct router *rt, size_t left)
 		  rt->scope ? rt->scope : "the board", ROUND_BUDGET,
 		  rt->over_in, rt->made, rt->tried, rt->tried_t, left,
 		  *slow ? slow : "none was slow alone");
+	// Each pad of a plane's net the stop left with no way to its plane
+	// is a fault of its own: a connection lost is never silent.
+	for (size_t n = 0; n < rt->b.nnet; n++) {
+		for (size_t j = 0; rt->b.net[n].plane >= 0 &&
+				   j < rt->b.net[n].nend;
+		     j++) {
+			const struct pcb_end *e = &rt->b.net[n].end[j];
+			const struct pcb_part *q = &rt->b.part[e->part];
+			char *key = NULL;
+			int has = 0;
+
+			if (!q->placed || q->outside ||
+			    rt->onfrom[e->part][e->pad] ||
+			    pin_on_plane(rt, (int)n, *e)) {
+				continue;
+			}
+			key = pcb_pad_key(&rt->b, e->part, e->pad);
+			has = has_link(rt, (int)n, key, 1);
+			free(key);
+			if (!has) {
+				pcb_error(&rt->b, 0,
+					  "net %s: %s.%s (%s) is not joined to "
+					  "its plane: the round stopped before "
+					  "its via",
+					  rt->b.net[n].name, q->name,
+					  q->fp->pad[e->pad].name, pcb_ref(q));
+			}
+		}
+	}
 }
 
 // Makes each net with a pad on a part of the round that has no place
