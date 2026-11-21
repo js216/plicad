@@ -12,11 +12,21 @@ blocks are rigid and only the nets between them are routed.
 A place statement of a part of a group in the board's round is a fault
 of every program, and the board's round is not laid out while it
 stands (pcb(5), Blocks).
+.PP
+The procedure comes first; the sections after it are the practice
+every board follows, unless a note of the schematic says otherwise.
+Each rule that pcbcheck(1) enforces names its fault or note.
 .SH THE LOOP
 .PD 0
 .IP 1. 3
-In one call, read this page and the notes of the groups to lay out, in
-the schematic source: grep -nE '^ *(group|note|end)' board.sch.
+Read this page and the notes of the groups to lay out, in the
+schematic source, before anything else: grep -nE '^ *(group|note|end)'
+board.sch.
+The notes carry the designer's intent: what goes where, what is kept
+apart, which reference to follow.
+Then look for a reference (REFERENCE LAYOUTS): a board of the same
+designer with the same circuit, or the datasheet's layout.
+.IP 2. 3
 Write the block list, before any place statement: one block line for
 each group of the schematic, mirroring its tree (block main.filt, block
 main.filt.amp for a group amp in filt), but a group of one or two
@@ -35,20 +45,22 @@ block main.ch1
 block main.ch2 as main.ch1
 block main.ch3 as main.ch1
 .fi
-.IP 2. 3
-Write the statements of the deepest blocks, one block at a time, and
-lay each out alone in the same call: append with a here-document
-(cat >> board.pcb <<'EOF'), then
-pcbplace -g GROUP board.pcb board.lock | pcbroute -g GROUP board.pcb
-> new.lock and move new.lock over board.lock.
-Review each against its group's notes (step 5), then go on to the
-blocks round them, each laid out the same way with the blocks in it
-rigid, as their sections have them.
 .IP 3. 3
-Last the board's round, with make: pcbplace and pcbroute into
-board.lock, then pcbcheck board.pcb < board.lock.
-It holds the fixed mechanics, the blocks placed whole by their roots'
-statements, and the statements of the nets between the blocks.
+Write the statements of the deepest block, and lay it out alone in the
+same call: append with a here-document (cat >> board.pcb <<'EOF'),
+then
+.nf
+pcbplace -g GROUP board.pcb board.lock > placed.lock &&
+{ pcbroute -g GROUP board.pcb placed.lock > new.lock;
+  mv new.lock board.lock; }
+.fi
+A placer fault stops there: board.lock and the rendered views stay as
+they were, and the layout is not called current until the fault is
+fixed (THE LOCK).
+A router fault leaves new.lock with all the copper it made: fix every
+net it names in one round.
+Then go on to the blocks round it, each laid out the same way with the
+blocks in it rigid, as their sections have them.
 .IP 4. 3
 Fix what the faults and notes name, and run again.
 A note that a group has parts loose in a block's round says to make it
@@ -56,8 +68,6 @@ a block: add its block line and lay it out with -g first.
 Give each block a group ref for its designators (ref main.filt below),
 and fix each shrunk designator by its hint: its ref line, else make room
 where it says what is in the way; never ask for a smaller size.
-Placement and routing are best effort: the same source and lock need
-not give the same places or copper, so judge the board by its check.
 A block's round sees its own parts alone (and, of a block with a fixed
 part, the parts fixed): a part placed without rot is turned by its pads'
 nets to the parts of its round, a part near a pin takes the nearest room
@@ -67,25 +77,22 @@ the part, the place of a part by another (up of ... by PIN), via PIN
 WAY; pcbplace -v tells each block pushed, with what was in its way.
 .IP 5. 3
 When a block's round runs with no fault, render the block alone, from
-its section of the lock (the board's round, and its check, come at
-step 3):
-.RS
+its section of the lock, and look at it (LOOKING):
 .nf
-mkdir -p GROUP.vec && pcbvec -g GROUP -o GROUP.vec board.pcb < board.lock
+mkdir -p GROUP.vec &&
+pcbvec -g GROUP -o GROUP.vec board.pcb < board.lock
 cd GROUP.vec && vecps -p GROUP edge.vec=.5,.5,.5,line \e
-	top.vec=.8,.2,.2 topsilk.vec drill.vec=.2,.2,.2 |
-	ps2pdf - ../GROUP.pdf
+  top.vec=.8,.2,.2 topsilk.vec drill.vec=.2,.2,.2 |
+  ps2pdf - ../GROUP.pdf
 .fi
-.RE
-or, after the board's round, the same from the board's vec files
-without -g.
-and read it against the block's notes junction by junction: the chain in signal
-order, every connection short and direct, no part far from what it
-connects to, no detours, vias straight out of their pads, no doubled
-tracks, designators readable.
-Fix what it shows, and run again.
+Fix what it shows, and run again; then go on to the next block.
 .IP 6. 3
-Go on to the next block, or stop after the board's round, when it
+Last the board's round, with make: pcbplace and pcbroute into
+board.lock, then pcbcheck board.pcb < board.lock.
+It holds the fixed mechanics, the blocks placed whole by their roots'
+statements, and the statements of the nets between the blocks.
+Draw the outline round the placed blocks (BOARD AREA), render the
+board from its vec files without -g, look at it, and stop when it
 checks clean and reads right.
 .PD
 .SS Blocks with fixed parts
@@ -114,37 +121,145 @@ width main.filt.amp.out main.filt.rf.2 0.4
 .fi
 .PP
 A clean make prints nothing: no fault, no note.
-.SH STANDARD PRACTICE
-Every board does this, unless a note of the schematic says otherwise.
-A decoupling capacitor (one that joins a supply pin's net, of class
-power, to ground) stands right at its pin, joined by a short direct
-track, with its ground via right at its ground pad.
-The track goes from its pad to the pin's pad, not only through a via of
-each to the plane: the pin then draws its fast current from the
-capacitor round a short loop, not through two vias and the planes.
-Place the capacitor from the pin (place PART WAY from PIN); on a net of
-a plane the router then lays the track itself.
+.SH REFERENCE LAYOUTS
+Before inventing a placement, look at how an existing board of the
+same designer lays out the same circuit, and copy it as it is: the
+places and turns of the parts, the vias, the stubs and the pours.
+A datasheet's layout is followed the same way, its pours too.
+A proven arrangement is not rearranged to make room for the router:
+the router is helped by the statements of the nets (ROUTING), never by
+moving what the reference fixes.
+The forms that copy exactly:
+.PP
+.nf
+place PART at DX DY [rot R] of PART
+area NET on LAYER poly X Y X Y X Y... of PART
+block GROUP as GROUP
+.fi
+.PP
+The first puts a part at the reference's offset from another, in that
+part's frame, so the pair turns with its block; the second copies a
+pour as a polygon of a part, moving with it; the third copies a whole
+block already laid out on this board.
+A layout of one's own is written in relations (of, from, near).
+.SH LAYERS
+The top carries every signal and whatever else it can.
+On a board with inner layers, the first inner layer is ground, a plane,
+and the other inner layers are the power planes.
+The bottom carries the decoupling capacitors and their very short
+joins, and a very occasional short signal crossing.
+The pad-to-via stubs of the nets of planes (the necks) are fine and
+necessary.
+A part stands on the side of the part it is placed against; a part
+goes on the bottom by fix PART at X Y [rot R] bottom, and the parts
+placed against it follow it there.
+A signal that finds no way on the top is answered by placement first,
+then pass, then a short crossing on another layer (on LAYER PIN PIN),
+never by a long run on the bottom (ROUTING).
+.SH SUPPLIES
+On a board with inner layers a supply rail is a plane, a region of a
+plane (layer NAME plane NET over THING...) or an area (area NET on
+LAYER over THING...), never a long track.
+A track carries a supply only for a join of a few mm, or for a tap
+that draws milliamps.
+.SH DECOUPLING
+A decoupling capacitor is one that joins a supply pin's net, of class
+power, to ground.
+It stands right at its pin, its supply pad joined to the pin's pad by
+the shortest possible track, with its ground via right at its ground
+pad: the pin then draws its fast current round a short loop, not
+through two vias and the planes.
+Never a capacitor on a plane via of its own, away from its pin.
+Place it from the pin (place PART WAY from PIN): on a net of a plane
+the router then lays the track itself.
+A capacitor on the bottom, under its pin: the shortest track from the
+pin to a via, the via, the shortest track on the bottom to the
+capacitor, the via shared by the pin and the capacitor: on bottom
+CAP.PIN IC.PIN joins them so, the pin's via joining the plane for both.
+On a net with no plane, path NET CAP.PIN IC.PIN wires the capacitor to
+its pin first.
 A bead or filter part goes on the rail side of the capacitor: never
 between the capacitor and the pin, and never against the capacitor's
 ground pad, so the supply node stays in one piece.
 Pcbcheck notes a capacitor farther from its pin than its own length,
-one at its pin that no track joins to it, or
-one the copper from the pin reaches only past another part's pad, or,
-on a supply joined by tracks (no plane), with a series part (a bead, a
+one the copper from the pin reaches only past another part's pad, and,
+on a supply joined by tracks (no plane), a series part (a bead, a
 resistor) against its ground pad.
-A signal and its reference or return that go a long way go together:
-pair NET NET lays the second beside the first, at the clearance, so the
-loop between them stays small; it is no differential pair.
-A net that takes the wrong way round a cutout, a part or a group is
-told the side to pass it on: pass NET up of cutout keeps it from under
-the cutout, so it goes over the top.
+.SH TEST POINTS
+A test point is for a probe: on the top, in open room, not under or
+against another part, never under a plug-in module.
+The note of its group in the schematic says so, so the layout of the
+group keeps it.
+.SH BOARD AREA
+The board is not wasted: the blocks stand close together, each part
+next to what it serves.
+The outline is drawn round the placed blocks afterwards, not the
+blocks spread to fill an outline.
+After changing the outline, render the board and see that every block
+still stands inside it; pcbplace places nothing past the outline, and
+a block with no room is a fault, never a place to keep.
+.SH ROUTING
+Each statement of a net answers one thing:
+.TP
+.B pass NET WAY of THING
+the net takes the wrong way round a cutout, a part or a group: it
+names the side to pass it on (pass NET up of cutout goes over the
+top).
+.TP
+.B on LAYER PIN PIN
+a crossing that cannot be undone on the top: the connection moves to
+another signal layer at the price of a via at each end; for a short
+crossing only, never for room the top has elsewhere.
+.TP
+.B pair NET NET [GAP]
+a signal and its reference or return that go a long way: the second
+is laid beside the first, so the loop between them stays small; it is
+no differential pair.
+.TP
+.B clear PART|GROUP
+no other signal may run under a part (between the rows of an SO-8,
+between the pads of a capacitor): its courtyard is kept free of every
+track of a net with no pad on it.
+.TP
+.B path NET PIN PIN...
+the order the pins are wired in, as the schematic's notes say.
+.PP
+A net with no way is answered in this order: move what is in the way,
+or its part, to open the way; else pass; last, on LAYER PIN PIN.
 A board with grounds that must stay apart gives each its region of an
 inner layer, under its own circuit: layer in1 plane NET over GROUP...,
 a statement a net; regions of two nets that overlap are a fault naming
 both, answered by naming fewer things, and a via told to stand in no
 region of its net by naming the part it is of.
-A part no other signal may run under is cleared: clear PART keeps out
-of its courtyard every track of a net with no pad on it.
+.SS Slow rounds
+A round is to take milliseconds; one that takes over 2 seconds of CPU
+time stops, a fault (pcbroute(1)): the block is too big for one round,
+or a connection is left to a search across it.
+Split the block into blocks of its own (a block line for each group in
+it), or say the way of the connections the fault names as slow: path
+for their order, pass for the side of what they go round, on for their
+layer; never wait for a slow round to finish.
+.SH THE LOCK
+The lock is the layout: it is kept, and each run keeps what still
+matches and makes only what an edit reaches.
+It is not deleted, nor a block's section, to start again as a habit:
+an edit of the source is the answer, and the lock's diff is its review.
+A broken placement is never shown or kept: after any fault of
+pcbplace, the lock and the rendered views are left as they were, and
+the layout is not called current.
+.SH LOOKING
+Every drawing and layout is looked at before it is called done: render
+it, read it, and run pcbcheck; a count of faults is not a look.
+Read the block against its group's notes, junction by junction: the
+chain in signal order, every connection short and direct, no part far
+from what it connects to, no detours, vias straight out of their pads,
+no doubled tracks, designators readable.
+.SH HINTS
+A row of pull resistors across a bus goes in the order of the chip's
+pins, each turned so the pad of its line faces the chip.
+Before routing, look for a pin walled in by neighbors whose nets go
+elsewhere, and turn or move what walls it in.
+The comments of a module's footprint say which end its connector is.
 .SH STATEMENTS
 .nf
 fix PART at X Y [rot R] [bottom]      only where the mechanics put it
@@ -154,11 +269,18 @@ place PART WAY of THING [GAP] [rot R] [by PIN]
                                       PIN, its pad of the pin on the
                                       middle, a pin in line with a pair
 place PART WAY from PIN [rot R]       its pad of the pin's net by the pin
-place PART|GROUP near THING [WAY] [GAP]  the nearest clear room by a
-                                      part, group, pin, cutout N or edge
+place GROUP WAY from PIN              a block whole, as one part of two
+                                      sides
+place PART|GROUP near THING [WAY] [GAP] [rot R]
+                                      the nearest clear room by a part,
+                                      group, pin, cutout N or edge
+place PART at DX DY [rot R] of PART   at that offset from the second,
+                                      exact: a reference layout's
 block GROUP                           laid out alone, then moved whole
 block GROUP as GROUP                  a copy of the second block
 path NET PIN PIN...                   the net's pins wired in this order
+fork NET PIN to PIN PIN               the pin fed to the middle of the
+                                      copper between the two
 pair NET NET [GAP]                    the second net beside the first
 pass NET WAY of THING                 the net passes the cutout [N],
                                       part or group on that side only
@@ -169,11 +291,13 @@ on LAYER NET | on LAYER PIN PIN       the net's tracks, or the track
                                       between two pins, on that layer
 area NET on LAYER over THING... [GAP] copper of the net over the pins,
                                       parts or groups, cut round the rest
+area NET on LAYER poly X Y... of PART the same, a polygon of the part
 clear PART|GROUP                      no track of another net under it
 layer NAME plane NET over THING...    the net's plane on that layer,
                                       under those parts or groups only
-ref PART|GROUP SIDE [start|end] [rot 90]  its designator, by its
-                                      courtyard; a group's, its parts'
+ref PART|GROUP SIDE [ALIGN] [rot 90] [size H]
+                                      its designator, by its courtyard;
+                                      a group's, its parts'
 unplaced GROUP                        its parts off the board for now
 .fi
 .PP
@@ -210,11 +334,7 @@ not clear of, what blocks a plane via.
 A signal stays on its pads' layer unless a crossing forces it off.
 A net with no way names its two pads, its layer, the point where the
 search stopped, what is in the way there, and the answers in their
-order: move what is in the way or its part to open the way; else pass
-NET WAY of THING takes the other side of it; last, on LAYER PIN PIN
-moves the connection to another signal layer at the price of a via at
-each end, for a crossing that cannot be undone on this layer, never
-for room the layer has elsewhere.
+order (ROUTING).
 No room for a part WAY of its anchor means it ran off the board that
 way.
 The router is plain: the way of a connection longer than 7.4 mm is
@@ -228,15 +348,11 @@ A net that finds no way, or takes a long way round past such a gap,
 is helped by the source, not by another run: move a part to open the
 gap by a cell, or take away or turn the pass statement that closes the
 other ways.
+Placement and routing are best effort: the same source and lock need
+not give the same places or copper, so judge the board by its check
+and by looking at it.
 Move or turn the part named, or edit the statement of the line, and
 run again.
-A round is to take milliseconds, and one that takes over 2 seconds of
-CPU time stops, a fault (pcbroute(1)): the block is too big for one
-round, or a connection is left to a search across it.
-Split the block into blocks of its own (a block line for each group in
-it), or say the way of the connections the fault names as slow: path
-for their order, pass for the side of what they go round, on for their
-layer; never wait for a slow round to finish.
 .SH SEE ALSO
-pcb(5), pcbplace(1), pcbroute(1), pcbcheck(1), pcbfp(5), netlist(5),
-sch(5)
+pcb(5), pcbplace(1), pcbroute(1), pcbcheck(1), pcbvec(1), vecps(1),
+pcbfp(5), netlist(5), sch(5)
