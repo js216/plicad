@@ -5228,9 +5228,29 @@ static int on_kept(const struct router *rt, size_t l)
 	return 0;
 }
 
+// Whether a via of net n of a connection kept, or of connection l,
+// stands at p.
+static int kept_via_at(const struct router *rt, int n, long l,
+		       const double *p)
+{
+	for (size_t j = 0; j < rt->b.nvia; j++) {
+		const struct pcb_via *v = &rt->b.via[j];
+
+		if (v->net == n && v->link >= 0 &&
+		    (v->link == l || ((size_t)v->link < rt->nkept &&
+				      rt->kept[v->link])) &&
+		    hypot(v->x - p[0], v->y - p[1]) < TEE_ON) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Drops each connection kept with a track that ends at a via of another
 // connection of its net that is not kept: the via of a pad not on the
-// track's layer.  Returns whether it dropped any.
+// track's layer.  A via kept stands there too, the twin of the one not
+// kept (the lock's copy of a block's), and the track stays.  Returns
+// whether it dropped any.
 static int via_lost(struct router *rt)
 {
 	int changed = 0;
@@ -5246,12 +5266,14 @@ static int via_lost(struct router *rt)
 			const struct pcb_via *v = &rt->b.via[j];
 			const double *p = t->xy;
 			const double *q = t->xy + (2 * t->n) - 2;
+			int at_p = hypot(v->x - p[0], v->y - p[1]) < TEE_ON;
+			int at_q = hypot(v->x - q[0], v->y - q[1]) < TEE_ON;
 
 			if (v->net == t->net && v->link >= 0 &&
 			    v->link != t->link &&
 			    (size_t)v->link < rt->nkept && !rt->kept[v->link] &&
-			    (hypot(v->x - p[0], v->y - p[1]) < TEE_ON ||
-			     hypot(v->x - q[0], v->y - q[1]) < TEE_ON)) {
+			    ((at_p && !kept_via_at(rt, t->net, t->link, p)) ||
+			     (at_q && !kept_via_at(rt, t->net, t->link, q)))) {
 				rt->kept[t->link] = 0;
 				changed = 1;
 			}
