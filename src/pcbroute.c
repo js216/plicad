@@ -320,6 +320,10 @@ struct router {
 	// more than a quarter from it; 0 for any way.
 	int lead;
 	int *told; // Of each statement: its fault told already.
+	// Of each statement of tracks, the block whose round lays it
+	// (stmt_home): homed[s] 0 not told yet, 1 told, into home[s].
+	const char **home;
+	int *homed;
 	int pairs; // The pairs being routed, one for the next.
 	// Of each net: routed, 1, and with a connection lost, 2; and the
 	// connections of its statements that found no way (stmt_tracks).
@@ -5871,16 +5875,16 @@ static int stmt_lays(struct router *rt, long l)
 static int ours_still(struct router *rt, long l)
 {
 	const struct pcb_link *k = &rt->b.link[l];
-	size_t pad = 0;
-	long qa = part_of_key(rt, k->net, k->a, &pad);
-	long qb = pcb_is_neck(&rt->b, l) ? qa :
-					   part_of_key(rt, k->net, k->b, &pad);
+	size_t n = rt->scope ? strlen(rt->scope) : 0;
+	// A pad's key is PART.PAD: of a part of the group, GROUP.REST.PAD.
+	int own_a = rt->scope && !strncmp(k->a, rt->scope, n) &&
+		    k->a[n] == '.';
+	int own_b = pcb_is_neck(&rt->b, l) ||
+		    (rt->scope && !strncmp(k->b, rt->scope, n) &&
+		     k->b[n] == '.');
 
-	return !rt->scope || net_in_scope(rt, (size_t)k->net) ||
-	       (qa >= 0 && qb >= 0 &&
-		of_group(rt->b.part[qa].name, rt->scope) &&
-		of_group(rt->b.part[qb].name, rt->scope)) ||
-	       stmt_lays(rt, l);
+	return !rt->scope || (own_a && own_b) ||
+	       net_in_scope(rt, (size_t)k->net) || stmt_lays(rt, l);
 }
 
 static void keep_links(struct router *rt, const int *fresh, size_t ours)
@@ -6671,21 +6675,23 @@ static int in_copy(const struct router *rt, const char *group)
 static int stmt_held(const struct router *rt, const struct pcb_stmt *st,
 		     int from, int to, const char *home)
 {
-	int top = pcb_block_stmt(&rt->b, home) < 0;
+	int top = -1; // Whether home is in no other block, once asked.
 
-	if (!pcb_fixed_in(&rt->b, home) || in_copy(rt, home)) {
-		return 0;
-	}
 	for (int k = from; k < to; k++) {
 		struct pcb_end at = { 0, 0 };
 
-		if (pcb_pin(&rt->b, st->w[k], &at) &&
-		    !of_group(rt->b.part[at.part].name, home) &&
-		    !(top && fixed_outside(rt, at.part, home))) {
+		if (!pcb_pin(&rt->b, st->w[k], &at) ||
+		    of_group(rt->b.part[at.part].name, home)) {
+			continue;
+		}
+		if (top < 0) {
+			top = pcb_block_stmt(&rt->b, home) < 0;
+		}
+		if (!top || !fixed_outside(rt, at.part, home)) {
 			return 0;
 		}
 	}
-	return 1;
+	return pcb_fixed_in(&rt->b, home) && !in_copy(rt, home);
 }
 
 // The block whose round lays statement st of tracks, or NULL for that
@@ -6720,7 +6726,14 @@ static const char *stmt_home(const struct router *rt,
 // its block's (stmt_home), else with its net.
 static int stmt_here(struct router *rt, const struct pcb_stmt *st, int n)
 {
-	const char *home = stmt_home(rt, st);
+	size_t s = (size_t)(st - rt->b.stmt);
+	const char *home = NULL;
+
+	if (!rt->homed[s]) {
+		rt->home[s] = stmt_home(rt, st);
+		rt->homed[s] = 1;
+	}
+	home = rt->home[s];
 
 	if (home) {
 		return rt->scope && !strcmp(home, rt->scope);
@@ -6968,6 +6981,9 @@ static int pass(const struct pcb_run *r)
 	pcb_regions(&rt->b, !rt->scope);
 	pcb_index_build(&rt->b);
 	rt->told = pcb_alloc((rt->b.nstmt + 1) * sizeof *rt->told);
+	rt->home = (const char **)pcb_alloc((rt->b.nstmt + 1) *
+					    sizeof *rt->home);
+	rt->homed = pcb_alloc((rt->b.nstmt + 1) * sizeof *rt->homed);
 	memset(rt->told, 0, (rt->b.nstmt + 1) * sizeof *rt->told);
 	rt->done = pcb_alloc(rt->b.nnet + 1);
 	rt->slost = pcb_alloc((rt->b.nnet + 1) * sizeof *rt->slost);
@@ -7051,6 +7067,8 @@ static int pass(const struct pcb_run *r)
 	free(rt->twin);
 	free(rt->own);
 	free(rt->told);
+	free((void *)rt->home);
+	free(rt->homed);
 	free(rt->done);
 	free(rt->slost);
 	pcb_free_on_table(&rt->b, rt->onfrom);
