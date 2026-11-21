@@ -5575,13 +5575,26 @@ static int pad_to_pad(const struct router *rt, size_t l)
 	return found;
 }
 
+// Whether track t is of a tee that ends on the copper of the
+// connection of track u: a tee routed in sections runs beside that
+// copper until its last section, the only one that may end on it.
+static int tee_beside(const struct router *rt, const struct pcb_track *t,
+		      const struct pcb_track *u)
+{
+	const struct pcb_link *a = &rt->b.link[t->link];
+	const struct pcb_link *b = &rt->b.link[u->link];
+
+	return a->tee && !strcmp(a->b, b->a);
+}
+
 // Marks fresh each net two of whose tracks the lock made (of its
 // connections before ours, not a block's, nor the lock's copy of a
 // block's) run side by side, the one doubling the other
 // (pcb_side_by_side): copper made before a connection could end on its
 // net's copper, made anew whole.  The round's track beside a block's is
 // no such copper: the block's was there first; nor are two tracks the
-// round lays from pad to pad (pad_to_pad), as it lays them again.
+// round lays from pad to pad (pad_to_pad), as it lays them again, nor
+// a tee beside the copper it ends on (tee_beside).
 static void doubled_nets(const struct router *rt, int *fresh, size_t ours)
 {
 	for (size_t i = 0; i < rt->b.ntrack; i++) {
@@ -5601,7 +5614,9 @@ static void doubled_nets(const struct router *rt, int *fresh, size_t ours)
 					!block_track(rt, t) &&
 					!block_track(rt, u) &&
 					!(pad_to_pad(rt, (size_t)t->link) &&
-					  pad_to_pad(rt, (size_t)u->link));
+					  pad_to_pad(rt, (size_t)u->link)) &&
+					!tee_beside(rt, t, u) &&
+					!tee_beside(rt, u, t);
 		}
 	}
 }
