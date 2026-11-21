@@ -251,11 +251,16 @@ struct router {
 	unsigned char gt[WIN * WIN];
 	// Of each state: its cost, the way the state before it was entered,
 	// its place in the heap (-1 once taken off), valid while its stamp
-	// is the search's.
+	// is the search's; and of each place in the heap its state's key,
+	// set as the state's cost is.
 	float cost[NS];
 	unsigned char back[NS];
 	int place[NS];
 	int heap[NS];
+	double heapk[NS];
+	// The cells a search may reach at all, and their queue (can_reach).
+	unsigned char seen[WIN * WIN];
+	int flood[WIN * WIN];
 	int nheap;
 	unsigned char stamp[NS];
 	unsigned char search; // Set anew when search wraps.
@@ -785,16 +790,19 @@ static double key(struct router *rt, int s)
 static void swap_at(struct router *rt, int i, int j)
 {
 	int t = rt->heap[i];
+	double k = rt->heapk[i];
 
 	rt->heap[i] = rt->heap[j];
 	rt->heap[j] = t;
+	rt->heapk[i] = rt->heapk[j];
+	rt->heapk[j] = k;
 	rt->place[rt->heap[i]] = i;
 	rt->place[rt->heap[j]] = j;
 }
 
 static void sift_up(struct router *rt, int i)
 {
-	while (i > 0 && key(rt, rt->heap[(i - 1) / 2]) > key(rt, rt->heap[i])) {
+	while (i > 0 && rt->heapk[(i - 1) / 2] > rt->heapk[i]) {
 		swap_at(rt, i, (i - 1) / 2);
 		i = (i - 1) / 2;
 	}
@@ -809,6 +817,7 @@ static int pop(struct router *rt)
 	rt->place[top] = -1;
 	if (--rt->nheap > 0) {
 		rt->heap[0] = rt->heap[rt->nheap];
+		rt->heapk[0] = rt->heapk[rt->nheap];
 		rt->place[rt->heap[0]] = 0;
 	}
 	for (;;) {
@@ -816,12 +825,10 @@ static int pop(struct router *rt)
 		int r = l + 1;
 		int m = i;
 
-		if (l < rt->nheap &&
-		    key(rt, rt->heap[l]) < key(rt, rt->heap[m])) {
+		if (l < rt->nheap && rt->heapk[l] < rt->heapk[m]) {
 			m = l;
 		}
-		if (r < rt->nheap &&
-		    key(rt, rt->heap[r]) < key(rt, rt->heap[m])) {
+		if (r < rt->nheap && rt->heapk[r] < rt->heapk[m]) {
 			m = r;
 		}
 		if (m == i) {
@@ -853,11 +860,13 @@ static void reach(struct router *rt, struct step st)
 		rt->cost[s] = (float)c;
 		rt->back[s] = (unsigned char)d;
 		rt->place[s] = rt->nheap;
+		rt->heapk[rt->nheap] = key(rt, s);
 		rt->heap[rt->nheap++] = s;
 		sift_up(rt, rt->place[s]);
 	} else if (rt->place[s] >= 0 && c < rt->cost[s]) {
 		rt->cost[s] = (float)c;
 		rt->back[s] = (unsigned char)d;
+		rt->heapk[rt->place[s]] = key(rt, s);
 		sift_up(rt, rt->place[s]);
 	}
 }
@@ -1386,11 +1395,61 @@ static void expand(struct router *rt, int s)
 	}
 }
 
+// Whether the search from the start cells may reach the target's at
+// all: a flood of the cells, each step as the search takes it but for
+// its turns and its way out of a pad, so of more cells than the search
+// reaches.  If not, the cell of it nearest the target into *best, as
+// the search would tell it.
+static int can_reach(struct router *rt, int *best)
+{
+	double near = estimate(rt, *best);
+	int n = 0;
+
+	memset(rt->seen, 0, sizeof rt->seen);
+	for (int c = 0; c < WIN * WIN; c++) {
+		if (rt->ga[c]) {
+			rt->seen[c] = 1;
+			rt->flood[n++] = c;
+		}
+	}
+	for (int k = 0; k < n; k++) {
+		int c = rt->flood[k];
+		double e = estimate(rt, c);
+
+		if (e < near) {
+			near = e;
+			*best = c;
+		}
+		for (int nd = 0; nd < WAYS; nd++) {
+			int ni = (c % WIN) + way_di[nd];
+			int nj = (c / WIN) + way_dj[nd];
+			int nc = (nj * WIN) + ni;
+
+			if (ni < 0 || nj < 0 || ni >= WIN || nj >= WIN) {
+				continue;
+			}
+			if (rt->gb[nc]) {
+				return 1;
+			}
+			if (rt->seen[nc] || (rt->bad[nc] & 2U) ||
+			    (rt->bad[nc] && !rt->inq[nc] && !rt->inp[nc])) {
+				continue;
+			}
+			rt->seen[nc] = 1;
+			rt->flood[n++] = nc;
+		}
+	}
+	return 0;
+}
+
 // The search from the start cells to the target's: the state reached
 // there, or -1, the cell nearest the target in *best.
 static int search_to(struct router *rt, int *best)
 {
 	double near = estimate(rt, *best);
+	if (!can_reach(rt, best)) {
+		return -1;
+	}
 
 	for (int c = 0; c < WIN * WIN; c++) {
 		for (int d = 0; rt->ga[c] && d < WAYS; d++) {
