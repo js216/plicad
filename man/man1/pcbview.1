@@ -251,6 +251,13 @@ the opaque layers from the top down so each pixel is drawn about once.
 A layer's runs of records alike in polarity are drawn from the last to
 the first, each where none after it has drawn, so a clear record
 erases what came before it in its file, and no more.
+Each layer is drawn at the depth of its place in the order, the layer
+raised with Shift nearest, so it is drawn over every other layer shown,
+the silkscreen, the masks, the paste, the courtyards and the holes too;
+only the outline, the bar, the help and the corner stay over it.
+A selected track or zone is drawn brightened just over its own layer,
+so a layer raised over that one hides it; the names on the copper are
+just over their layer too.
 .SH EXAMPLES
 Two viewers cross-probe through two FIFOs:
 .PP
