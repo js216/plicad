@@ -30,6 +30,10 @@
 //   place PART|GROUP near THING [WAY] [GAP] [rot R]
 //                                        the nearest room by THING (a part,
 //                                        group, pin, cutout [N] or edge)
+//   place PART between A B [rot R]      centered in the gap of A and B
+//   row A B... [GAP], column A B...     B after A along A's x (y) axis
+// align SIDE after WAY of THING puts its SIDE edge in line with THING's;
+// these four are exact: no slide, no push.
 // A place statement of no such form, or a statement whose rot is not
 // 0, 90, 180 or 270, places nothing and is a fault, told once, naming
 // the word that is wrong.
@@ -799,7 +803,8 @@ static void thing_box(struct placer *pl, const char *th, double d[4])
 
 // What a part is placed against: the thing th, anchored on part a; the
 // way of it, the gap off it, the turn, and the pad of the part centered
-// across the way (-1 for its origin).
+// across the way (-1 for its origin); or, align (-1 none), the side of
+// its courtyard in line with th's.
 struct against {
 	const char *th;
 	size_t a;
@@ -807,6 +812,7 @@ struct against {
 	double gap;
 	int rot;
 	long by;
+	int align;
 };
 
 // Places part k against ag, centered across the way.
@@ -827,6 +833,12 @@ static void place_of(struct placer *pl, size_t k, const struct against *ag)
 	}
 	q->x = ((d[0] + d[2]) / 2) - own.x;
 	q->y = ((d[1] + d[3]) / 2) - own.y;
+	if (ag->align >= 0) {
+		int i = ag->align % 2 + (ag->align < 2 ? 2 : 0);
+		double *at = ag->align % 2 ? &q->y : &q->x;
+
+		*at = d[i] - c[i];
+	}
 	if (ag->way == 0) {
 		q->x = d[2] + ag->gap - c[0];
 	} else if (ag->way == 2) {
@@ -951,6 +963,45 @@ static int is_at(const struct pcb_stmt *st)
 	       !strcmp(st->w[2], "at");
 }
 
+// Whether st is place PART between A B [rot R].
+static int is_between(const struct pcb_stmt *st)
+{
+	return !strcmp(st->w[0], "place") && st->n >= 3 &&
+	       !strcmp(st->w[2], "between");
+}
+
+// The second part that part k is placed against (B of place PART
+// between A B), or -1.
+static long second_anchor(struct placer *pl, size_t k)
+{
+	const struct pcb_stmt *st =
+		pl->stmt_of[k] >= 0 ? &pl->b.stmt[pl->stmt_of[k]] : NULL;
+
+	return st && is_between(st) ? part_named(pl, st->w[4]) : -1;
+}
+
+// Whether a word is row or column (place B row of A, of row A B...).
+static int is_row(const char *w)
+{
+	return !strcmp(w, "row") || !strcmp(w, "column");
+}
+
+// The way after part a along its x axis (row) or y axis (column), as
+// a stands.
+static int row_way(const char *w, const struct pcb_part *a)
+{
+	int col = !strcmp(w, "column");
+	struct pcb_pt o = pcb_part_pt(a, 0, 0);
+	struct pcb_pt p = pcb_part_pt(a, col ? 0 : 1, col ? 1 : 0);
+	double dx = p.x - o.x;
+	double dy = p.y - o.y;
+
+	if (fabs(dx) > fabs(dy)) {
+		return dx > 0 ? 0 : 2;
+	}
+	return dy > 0 ? 1 : 3;
+}
+
 // Tells a fault of a statement once over all passes, the first only.
 static void fault_once(struct placer *pl, const struct pcb_stmt *st,
 		       const char *what)
@@ -1071,7 +1122,7 @@ static int place_form_ok(struct placer *pl, const struct pcb_stmt *st, int n)
 		form_fault(pl, st, "missing a way, or 'near'");
 	} else if (!strcmp(st->w[2], "near")) {
 		form_fault(pl, st, "missing the thing after 'near'");
-	} else if (way_word(st->w[2]) < 0) {
+	} else if (way_word(st->w[2]) < 0 && !(is_row(st->w[2]) && is_of)) {
 		(void)snprintf(what, sizeof what,
 			       "'%s' is not a way (right, left, up, down)",
 			       st->w[2]);
@@ -1150,6 +1201,66 @@ static int at_form_ok(struct placer *pl, const struct pcb_stmt *st)
 	return 0;
 }
 
+// The last word w of statement st, or -1.
+static int word_at(const struct pcb_stmt *st, const char *w)
+{
+	int at = -1;
+
+	for (int i = 0; i < st->n; i++) {
+		at = !strcmp(st->w[i], w) ? i : at;
+	}
+	return at;
+}
+
+// Whether the parts named x and y are of one block (or both of none).
+static int one_block(struct placer *pl, const char *x, const char *y)
+{
+	return part_named(pl, y) >= 0 &&
+	       pcb_block_stmt(&pl->b, x) == pcb_block_stmt(&pl->b, y);
+}
+
+// Whether place PART between A B [rot R] has its form, of three parts
+// of one block; if not, what is wrong is told.
+static int between_ok(struct placer *pl, const struct pcb_stmt *st, int n)
+{
+	if (n != PLACE_OF_WORDS || word_at(st, "align") >= 0 ||
+	    word_at(st, "by") >= 0) {
+		form_fault(pl, st, "place PART between A B [rot R]");
+	} else if (!one_block(pl, st->w[1], st->w[3]) ||
+		   !one_block(pl, st->w[1], st->w[4])) {
+		form_fault(pl, st,
+			   "between: A and B are parts of PART's block");
+	} else {
+		return 1;
+	}
+	return 0;
+}
+
+// Whether a row (place B row of A) is of two parts of one block, with
+// no rot or by, and an align SIDE goes with WAY of THING, across the
+// way and with no by; if not, what is wrong is told.
+static int relation_ok(struct placer *pl, const struct pcb_stmt *st, int n)
+{
+	int al = word_at(st, "align");
+	int side = al >= 0 && al + 1 < st->n ? way_word(st->w[al + 1]) : -1;
+	int way = way_word(st->w[2]);
+
+	if (is_row(st->w[2]) &&
+	    (n != st->n || !one_block(pl, st->w[1], st->w[4]))) {
+		form_fault(pl, st,
+			   "row A B... [GAP]: parts of one block, no rot");
+	} else if (al >= 0 && (way < 0 || strcmp(st->w[3], "of") != 0 ||
+			       word_at(st, "by") >= 0 || side < 0 ||
+			       side % 2 == way % 2)) {
+		form_fault(pl, st,
+			   "align SIDE goes with WAY of THING, SIDE across "
+			   "WAY, without by");
+	} else {
+		return 1;
+	}
+	return 0;
+}
+
 // Whether a fix or place statement turns its part one of the four ways
 // and, a place statement, has a form of pcb(5); if not, the word that
 // is wrong is told.  Of near, near_thing tells the rest; of fix, place.
@@ -1173,13 +1284,17 @@ static int form_ok(struct placer *pl, const struct pcb_stmt *st)
 	if (is_at(st)) {
 		return at_form_ok(pl, st);
 	}
-	for (int i = 0; i < 2; i++) {
+	for (int i = 0; i < 3; i++) {
 		if (n >= 2 && (!strcmp(st->w[n - 2], "rot") ||
-			       !strcmp(st->w[n - 2], "by"))) {
+			       !strcmp(st->w[n - 2], "by") ||
+			       !strcmp(st->w[n - 2], "align"))) {
 			n -= 2;
 		}
 	}
-	return place_form_ok(pl, st, n);
+	if (is_between(st)) {
+		return between_ok(pl, st, n);
+	}
+	return place_form_ok(pl, st, n) && relation_ok(pl, st, n);
 }
 
 // The parts of a group, a dot after its name.
@@ -1665,18 +1780,69 @@ static int place_near(struct placer *pl, struct placing *pg, int block)
 	return 1;
 }
 
+// Part k of placing pg, placed exactly (a row, an align, between),
+// where it stands: not clear, it is a fault naming what is in the way,
+// and it is not placed; no slide, no push.
+static int exact_clear(struct placer *pl, struct placing *pg)
+{
+	struct pcb_part *q = &pl->b.part[pg->k];
+	char what[WHY_LEN];
+
+	pg->way = -1;
+	q->placed = 1;
+	if (!in_way(pl, pg->k, what, sizeof what)) {
+		return 1;
+	}
+	q->placed = 0;
+	pcb_error(&pl->b, pg->st->line,
+		  "%s (%s) is not clear where it is placed: in the way, %s",
+		  q->name, pcb_ref(q), what);
+	return 0;
+}
+
+// place PART between A B [rot R]: centered in the gap between their
+// courtyards (across it, on the middle of their overlap), turned as A
+// unless said, on A's side; exact.
+static int place_between(struct placer *pl, struct placing *pg)
+{
+	struct pcb_part *q = &pl->b.part[pg->k];
+	const struct pcb_part *a = &pl->b.part[pl->anchor[pg->k]];
+	double c[4];
+	double d[4];
+	double e[4];
+
+	q->rot = pg->rot >= 0 ? pg->rot : a->rot;
+	q->bottom = a->bottom;
+	q->x = q->y = 0;
+	pcb_court(q, c);
+	pcb_court(a, d);
+	pcb_court(&pl->b.part[second_anchor(pl, pg->k)], e);
+	q->x = ((fmax(d[0], e[0]) + fmin(d[2], e[2]) - c[0] - c[2]) / 2);
+	q->y = ((fmax(d[1], e[1]) + fmin(d[3], e[3]) - c[1] - c[3]) / 2);
+	pg->how = "between";
+	return exact_clear(pl, pg);
+}
+
 // place PART WAY of THING [GAP]: as said, or turned the way of the
 // shortest ratsnest.
 static int place_of_stmt(struct placer *pl, struct placing *pg)
 {
 	const struct pcb_stmt *st = pg->st;
 	size_t k = pg->k;
-	struct against ag = { st->w[4], (size_t)pl->anchor[k], 0, GAP,
-			      0,	by_pad(pl, st, k) };
+	int al = word_at(st, "align");
+	struct against ag = { st->w[4],
+			      (size_t)pl->anchor[k],
+			      0,
+			      GAP,
+			      0,
+			      by_pad(pl, st, k),
+			      al >= 0 ? way_word(st->w[al + 1]) : -1 };
+	const struct pcb_part *a = &pl->b.part[ag.a];
+	int exact = is_row(st->w[2]) || ag.align >= 0;
 	double best = FAR;
 	int br = 0;
 
-	pg->way = way_word(st->w[2]);
+	pg->way = is_row(st->w[2]) ? row_way(st->w[2], a) : way_word(st->w[2]);
 	ag.way = pg->way;
 	if (pg->way < 0) {
 		pcb_error(&pl->b, st->line, "place PART WAY of THING [GAP]");
@@ -1685,18 +1851,19 @@ static int place_of_stmt(struct placer *pl, struct placing *pg)
 	if (pg->n == PLACE_GAP_WORDS) {
 		ag.gap = strtod(st->w[PLACE_GAP_WORDS - 1], NULL);
 	}
-	if (pg->rot >= 0) {
-		ag.rot = pg->rot;
+	if (pg->rot >= 0 || is_row(st->w[2])) {
+		ag.rot = pg->rot >= 0 ? pg->rot : a->rot;
 		place_of(pl, k, &ag);
-		pg->how = "said";
-		return 1;
+		pg->how = exact ? "exact" : "said";
+		return !exact || exact_clear(pl, pg);
 	}
 	for (int r = 0; r < TURN; r += QUARTER) {
 		double len = NAN;
 
 		ag.rot = r;
 		place_of(pl, k, &ag);
-		len = push(pl, k, &dirs[pg->way]) ? ratsnest(pl, k) : FAR;
+		len = exact || push(pl, k, &dirs[pg->way]) ? ratsnest(pl, k) :
+							     FAR;
 		if (len < best - TOUCH) {
 			best = len;
 			br = r;
@@ -1705,7 +1872,7 @@ static int place_of_stmt(struct placer *pl, struct placing *pg)
 	ag.rot = br;
 	place_of(pl, k, &ag);
 	pg->how = "shortest ratsnest";
-	return 1;
+	return !exact || exact_clear(pl, pg);
 }
 
 // The turn of part k placed from pin the way way that lays its pad of
@@ -1777,7 +1944,8 @@ static struct placing placing_of(const struct placer *pl, size_t k)
 		if (!strcmp(st->w[i], "rot")) {
 			pg.rot = (int)strtol(st->w[i + 1], NULL, DECIMAL);
 		}
-		if (!strcmp(st->w[i], "rot") || !strcmp(st->w[i], "by")) {
+		if (!strcmp(st->w[i], "rot") || !strcmp(st->w[i], "by") ||
+		    !strcmp(st->w[i], "align")) {
 			pg.n = i < pg.n ? i : pg.n;
 		}
 	}
@@ -1876,6 +2044,9 @@ static int place_by(struct placer *pl, struct placing *pg, int block)
 	}
 	if (is_at(st)) {
 		return place_offset(pl, pg);
+	}
+	if (is_between(st)) {
+		return place_between(pl, pg);
 	}
 	if (pg->n >= PLACE_OF_WORDS && !strcmp(st->w[3], "of")) {
 		return place_of_stmt(pl, pg);
@@ -2549,6 +2720,8 @@ static void take_place(struct placer *pl, size_t s, long k)
 	pl->stmt_of[k] = (long)s;
 	if (is_near(st)) {
 		pl->anchor[k] = near_anchor(pl, st);
+	} else if (is_between(st)) {
+		pl->anchor[k] = part_named(pl, st->w[3]);
 	} else if (is_at(st)) {
 		pl->anchor[k] = part_named(pl, st->w[st->n - 1]);
 		if (pl->anchor[k] < 0) {
@@ -2733,9 +2906,12 @@ static size_t keep_parts(struct placer *pl, int *kept, int *done)
 	for (int changed = 1; changed;) {
 		changed = 0;
 		for (size_t k = 0; k < pl->b.npart; k++) {
-			if (kept[k] && pl->anchor[k] >= 0 &&
-			    !kept[pl->anchor[k]] &&
-			    in_scope(pl, (size_t)pl->anchor[k])) {
+			long o = second_anchor(pl, k);
+
+			if (kept[k] &&
+			    ((pl->anchor[k] >= 0 && !kept[pl->anchor[k]] &&
+			      in_scope(pl, (size_t)pl->anchor[k])) ||
+			     (o >= 0 && !kept[o] && in_scope(pl, (size_t)o)))) {
 				kept[k] = 0;
 				changed = 1;
 			}
@@ -2786,6 +2962,8 @@ static long next_part(struct placer *pl, const int *done)
 			if (round) {
 				ready = (pl->anchor[k] < 0 ||
 					 done[pl->anchor[k]]) &&
+					(second_anchor(pl, k) < 0 ||
+					 done[second_anchor(pl, k)]) &&
 					group_ready(pl, k, done);
 			} else {
 				ready = !strcmp(pl->b.stmt[pl->stmt_of[k]].w[0],

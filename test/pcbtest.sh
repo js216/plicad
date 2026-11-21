@@ -352,4 +352,24 @@ check sh -c '"$1/gbrvec" "$2/g/top.gbr" | grep -qx "layer F.Cu" &&
 	"$1/gbrvec" "$2/g/bottomsilk.gbr" | grep -qx "layer B.Silkscreen" &&
 	"$1/gbrvec" "$2/g/edge.gbr" | grep -qx "layer Edge.Cuts" &&
 	"$1/gbrvec" "$2/g/drill.drl" | grep -qx "layer Drill"' - "$P" "$tmp"
+# The relations, exact: a row after a part at 180 runs leftward, a
+# column under it, a part between two in the middle of their gap, one
+# aligned by its left edge; a row the gap of which overlaps is told.
+name="row, column, between and align place exactly"
+check sh -c 'cd test && "$1/pcbplace" rel.g pcb_rel.pcb /dev/null |
+	cut -d" " -f1-7 > "$2/rel.lock" &&
+	grep -qx "part rel.g.b R2 6.5400 10.0000 180 top" "$2/rel.lock" &&
+	grep -qx "part rel.g.c R3 3.0800 10.0000 180 top" "$2/rel.lock" &&
+	grep -qx "part rel.g.d R5 10.0000 8.5400 180 top" "$2/rel.lock" &&
+	grep -qx "part rel.g.m C1 15.0000 10.0000 180 top" "$2/rel.lock" &&
+	grep -qx "part rel.g.n C2 19.2500 12.2100 90 top" "$2/rel.lock"' - "$P" "$tmp"
+mkdir "$tmp/rel"
+cp -r test/footprints test/pcb_rel.nl "$tmp/rel"
+sed "s/^row rel.g.a rel.g.b rel.g.c 0.5$/row rel.g.a rel.g.b rel.g.c -1/" \
+	test/pcb_rel.pcb > "$tmp/rel/pcb_rel.pcb"
+name="a row not clear is a fault, with what is in the way"
+check sh -c '! "$1/pcbplace" rel.g "$2/rel/pcb_rel.pcb" /dev/null \
+	2> "$2/out" > /dev/null &&
+	grep -q "rel.g.b (R2) is not clear where it is placed: in the way, the courtyard of rel.g.a (R1)" "$2/out"' \
+	- "$P" "$tmp"
 exit $fail

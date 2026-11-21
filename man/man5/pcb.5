@@ -60,8 +60,11 @@ block GROUP                          a group of the schematic, laid
                                      out alone, first (Blocks)
 block GROUP as GROUP                 a copy of the second, a block
 fix PART at X Y [rot R] [bottom]     where the mechanics put it
-place PART WAY of THING [GAP] [rot R] [by PIN]
+place PART WAY of THING [GAP] [rot R] [by PIN] [align SIDE]
                                      next to the part or group, centered
+place PART between A B [rot R]       centered in the gap of two parts
+row A B... [GAP]                     after A along its x axis, as A turns
+column A B... [GAP]                  the same along A's y axis
 place PART WAY from PIN [rot R]     its pad of the pin's net by the pin
 place GROUP WAY from PIN             a block, whole, as one part of two sides
 place PART|GROUP near THING [WAY] [GAP] [rot R]
@@ -572,6 +575,19 @@ ordinary way; an offset is for what a reference fixes:
 place power.supplies.v1v0.l at 3.2 -1.45 rot 90 of power.supplies.v1v0.u
 .fi
 .RE
+.PP
+Four relations are exact as the offset is, with no slide or push:
+a part not clear there is the same fault.
+align SIDE (across WAY) puts the part's courtyard's SIDE edge in line
+with THING's instead of centered.
+between puts the middle of the part's courtyard in the middle of the
+gap between the courtyards of A and B, across it on the middle of their
+overlap, turned as A (or R) on A's side.
+row puts B after A along A's x axis as A stands (rightward at rot 0,
+leftward at 180), turned as A, centered on it, the courtyards GAP mm
+apart (0), then C after B; column goes along A's y axis (upward at rot
+0, on the top).
+The parts of a between or row are of one block.
 .PP
 A near statement puts a part, or a block whole (its one part that no
 statement places is its root), at the nearest spot where its courtyard

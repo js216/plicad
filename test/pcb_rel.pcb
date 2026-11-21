@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# pcb_rel.pcb -- The relations of place: between, row, column, align
+# Copyright (c) 2026 Jakob Kastelic
+
+# A board made up for the tests: one block, two resistors fixed, one
+# turned 180, and the rest placed by relations, exact.
+netlist pcb_rel.nl
+board rect 0 0 40 30
+layer top signal
+layer bottom plane GND
+footprint resistor r0603
+footprint capacitor c0603
+block rel.g
+fix rel.g.a at 10 10 rot 180
+fix rel.g.z at 20 10
+row rel.g.a rel.g.b rel.g.c 0.5
+column rel.g.a rel.g.d
+place rel.g.m between rel.g.a rel.g.z
+place rel.g.n up of rel.g.z align left

@@ -206,8 +206,6 @@ block already laid out on this board.
 The first places a movable block whole, too, by its root at the
 reference's offset from a part outside it (a screw, the MOSFET under
 a controller, a part of the block beside it).
-No form puts a part centered between two parts: place it at DX DY of
-one of them, the offset the reference gives.
 A fine escape the router would not find, lines 0.2 mm apart up a gap
 between the pads of fine parts, is copied by track PIN PIN [on LAYER]
 [width W] poly X Y [via X Y]... of PART, the reference's segments
@@ -215,7 +213,8 @@ turned into points of the part's frame, laid exactly before the router
 joins the rest (pcb(5)); a reference's via of a pad, off the line out
 of it, by via PIN at DX DY of PART; a designator placed freely, by ref
 PART at DX DY [rot R] [size H] of PART, the middle of its text.
-A layout of one's own is written in relations (of, from, near).
+A layout of one's own is written in relations (of, from, near,
+between, row, column), never in offsets worked out by hand.
 A reference whose designators are smaller than 0.8 mm is copied with
 rule refsize at its size, once, a note beside it naming the reference;
 never to squeeze text onto a board with room.
@@ -385,6 +384,11 @@ place PART WAY of THING [GAP] [rot R] [by PIN]
                                       apart (0), centered on it; by
                                       PIN, its pad of the pin on the
                                       middle, a pin in line with a pair
+                                      [align SIDE]: SIDE edges in line
+place PART between A B [rot R]        centered in the gap of A and B
+row A B... [GAP] | column A B... [GAP]
+                                      B after A along A's x (y) axis,
+                                      turned as A; exact, as between
 place PART WAY from PIN [rot R]       its pad of the pin's net by the pin
 place GROUP WAY from PIN              a block whole, as one part of two
                                       sides

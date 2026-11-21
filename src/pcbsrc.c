@@ -2300,6 +2300,27 @@ static void keep_stmt(struct pcb *b, const struct pcb_stmt *st)
 	b->stmt[b->nstmt++] = k;
 }
 
+// row A B C... [GAP], or column: kept as place B row of A [GAP], place
+// C row of B [GAP] and so on, on its line.
+static void st_row(struct pcb *b, const struct pcb_stmt *st)
+{
+	char place[] = "place";
+	char of[] = "of";
+	double gap = 0;
+	int n = st->n - (number(st->w[st->n - 1], &gap) ? 1 : 0);
+	char *w[] = { place, NULL, st->w[0], of, NULL, st->w[st->n - 1] };
+	struct pcb_stmt k = { w, PLACE_OF_WORDS + (n < st->n), st->line };
+
+	if (n < 3) {
+		pcb_error(b, st->line, "%s A B... [GAP]", st->w[0]);
+	}
+	for (int i = 2; i < n; i++) {
+		w[1] = st->w[i];
+		w[4] = st->w[i - 1];
+		keep_stmt(b, &k);
+	}
+}
+
 // Reads one statement of the source that the reader itself carries out:
 // the netlist, the board, layers, rules, footprints and widths.  The
 // rest are kept for the programs, the footprints read from fs and the
@@ -2331,6 +2352,8 @@ static void statement(struct pcb *b, const struct pcb_stmt *st,
 		st_footprint(b, st, fs);
 	} else if (!strcmp(w[0], "note")) {
 		return;
+	} else if (!strcmp(w[0], "row") || !strcmp(w[0], "column")) {
+		st_row(b, st);
 	} else if (!strcmp(w[0], "text") && !text_ok(st)) {
 		pcb_error(b, st->line, "text TEXT at X Y [size H] [bottom]");
 	} else if (!strcmp(w[0], "ref") && !ref_words(w, n)) {
@@ -5208,7 +5231,7 @@ static const char *anchor_word(const struct pcb_stmt *st)
 		}
 		return NULL;
 	}
-	if (!strcmp(st->w[2], "near")) {
+	if (!strcmp(st->w[2], "near") || !strcmp(st->w[2], "between")) {
 		return st->w[3];
 	}
 	return st->n >= PLACE_OF_WORDS ? st->w[4] : NULL;
