@@ -98,7 +98,8 @@
 // of all nets in the order of the source, those of the track statements
 // first (stmt_tracks), a statement
 // naming a block's pin and parts fixed outside it in that block's round
-// (stmt_home); the other connections; the joins of pads with no room
+// (stmt_home), a track statement again in a round round it whose kept
+// copper the block's track came too near; the other connections; the joins of pads with no room
 // for a via.  With -v each connection and via is told on stderr, and
 // the CPU time of each stage.
 //
@@ -197,6 +198,8 @@ struct across {
 	int verbose;
 	char **told; // The parts with no place told of.
 	size_t ntold;
+	int *trk; // The lines of the track statements told not laid.
+	size_t ntrk;
 };
 
 // What a connection may end on, of the copper of its net joined so far:
@@ -2833,16 +2836,54 @@ static void track_near(const struct pcb_stmt *st, const struct pcb_trackst *t,
 	}
 }
 
+// Whether track statement st was told not laid in a round of this run
+// before this one: its pins are then joined by no connection, and it is
+// not told again.
+static int track_told(const struct router *rt, const struct pcb_stmt *st)
+{
+	for (size_t i = 0; i < rt->all->ntrk; i++) {
+		if (rt->all->trk[i] == st->line) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Notes track statement st (number si of the source) told not laid.
+static void track_mark(struct router *rt, const struct pcb_stmt *st,
+		       size_t si)
+{
+	struct across *all = rt->all;
+
+	rt->told[si] = 1;
+	all->trk = pcb_grow(all->trk, all->ntrk, sizeof *all->trk);
+	all->trk[all->ntrk++] = st->line;
+}
+
+// Tells that track statement st (number si of the source) is not laid,
+// and why: once in the run.
+static void track_fault(struct router *rt, const struct pcb_stmt *st,
+			size_t si, const char *why)
+{
+	track_mark(rt, st, si);
+	pcb_error(&rt->b, st->line, "track %s %s is not laid: %s", st->w[1],
+		  st->w[2], why);
+}
+
 // Lays the track statement st of the net of ne (pcb(5): track PIN PIN
 // [on LAYER] [width W] poly X Y [via X Y]... of PART) exactly as it
 // says, if its pins are not joined yet: one connection, its runs on
 // their layers and a via at each via point, tested with the checker's
-// rules (pcb_link_legal) before it is kept; one that breaks a rule is
-// not laid, and is a fault naming what it comes too near, by how much,
-// where and between which points.  Nothing is searched.
+// rules (pcb_link_legal) among the copper laid before it, the copper
+// kept first, before it is kept; one that breaks a rule is not laid,
+// and is a fault naming what it comes too near, by how much, where and
+// between which points, as is one the round has no time left for.  One
+// told so before, in this round or one before it, is not laid again.
+// Nothing is searched.
 static void track_stmt(struct router *rt, struct net_ends *ne,
 		       const struct pcb_stmt *st)
 {
+	size_t si = (size_t)(st - rt->b.stmt);
 	struct pcb *b = &rt->b;
 	struct pcb_trackst t;
 	struct pcb_trackrun *run = NULL;
@@ -2864,12 +2905,32 @@ static void track_stmt(struct router *rt, struct net_ends *ne,
 	a = end_of(rt, st->w[1], ne);
 	c = end_of(rt, st->w[2], ne);
 	if (t.net != ne->net || a >= ne->m || c >= ne->m ||
-	    ne->g[a] == ne->g[c] || !b->part[t.part].placed || spent(rt)) {
+	    ne->g[a] == ne->g[c] || (!rt->told[si] && track_told(rt, st))) {
+		pcb_free_trackst(&t);
+		return;
+	}
+	if (rt->told[si] || !b->part[t.part].placed || spent(rt)) {
+		if (rt->told[si]) {
+			// Told in this round already.
+		} else if (!b->part[t.part].placed) {
+			(void)snprintf(why, sizeof why,
+				       "its part %s has no place",
+				       st->w[st->n - 1]);
+			track_fault(rt, st, si, why);
+		} else {
+			(void)snprintf(why, sizeof why,
+				       "the round took over %.0f s before it "
+				       "(pcbroute(1))",
+				       ROUND_BUDGET);
+			track_fault(rt, st, si, why);
+		}
+		ne->lost++;
 		pcb_free_trackst(&t);
 		return;
 	}
 	run = pcb_alloc((t.n + 1) * sizeof *run);
 	if (!pcb_trackst_runs(b, &t, run, &nrun, why, sizeof why)) {
+		track_mark(rt, st, si);
 		pcb_error(b, st->line, "%s", why);
 		ne->lost++;
 		free(run);
@@ -2900,13 +2961,13 @@ static void track_stmt(struct router *rt, struct net_ends *ne,
 	if (!ok) {
 		char text[STUCK_LEN / 2];
 		char seg[STUCK_LEN / 4] = "";
+		char words[STUCK_LEN];
 
 		pcb_breach_text(&br, text, sizeof text);
 		track_near(st, &t, run, nrun, br.at, seg, sizeof seg);
-		pcb_error(b, st->line,
-			  "track %s %s is not laid: it %s, on its piece %s of "
-			  "%s",
-			  st->w[1], st->w[2], text, seg, st->w[st->n - 1]);
+		(void)snprintf(words, sizeof words, "it %s, on its piece %s of %s",
+			       text, seg, st->w[st->n - 1]);
+		track_fault(rt, st, si, words);
 		rip(rt, ne->net, l); // Frees the runs' points.
 	} else {
 		rt->made++;
@@ -6158,8 +6219,10 @@ static void on_vias(struct router *rt)
 // no way is a fault, and counted for its net.
 static void stmt_tracks(struct router *rt)
 {
-	// The track statements first, exactly as they say.
-	for (size_t i = 0; i < rt->b.nstmt && !spent(rt); i++) {
+	// The track statements first, exactly as they say: each of this
+	// round, and of a net routed here each a block's round laid whose
+	// copper did not stay (keep_legal); past the budget each is told.
+	for (size_t i = 0; i < rt->b.nstmt; i++) {
 		const struct pcb_stmt *st = &rt->b.stmt[i];
 		struct pcb_end at = { 0, 0 };
 		struct net_ends ne = { -1, NULL, 0, NULL, 0, NULL };
@@ -6171,7 +6234,8 @@ static void stmt_tracks(struct router *rt)
 		ne.net = pcb_net_of(&rt->b, at.part, at.pad);
 		if (ne.net < 0 || rt->b.net[ne.net].plane >= 0 ||
 		    net_waits(rt, (size_t)ne.net) ||
-		    !stmt_here(rt, st, ne.net)) {
+		    (!stmt_here(rt, st, ne.net) &&
+		     !net_in_scope(rt, (size_t)ne.net))) {
 			continue;
 		}
 		ne.m = top_ends(rt, ne.net, &ne.e);
@@ -6465,5 +6529,6 @@ int main(int argc, char **argv)
 		free(all.told[k]);
 	}
 	free((void *)all.told);
+	free(all.trk);
 	return failed;
 }

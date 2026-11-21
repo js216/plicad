@@ -112,7 +112,10 @@ plane's net has its plane's via for it, one via for both); the tracks
 of the track statements, of all nets, in the order of the source, each
 laid exactly as it says, its points and its vias, with no search, and
 not laid if it breaks a rule (pcb(5)), its two pins then joined by no
-other connection; the tracks the statements ask for, fork, path, width
+other connection; and, of a net it routes, each one a block's round
+laid whose copper did not stay here, laid again so: one that still
+breaks a rule is a fault naming the copper in its way, never a
+connection lost untold; the tracks the statements ask for, fork, path, width
 PIN PIN and on LAYER PIN PIN, of all nets, in the order of the source;
 then the other connections of
 each net, net by net; last, each pad with no room for its via joins the
@@ -502,7 +505,8 @@ under rule RULE V (or is in the keep-out of a hole, or runs where a
 statement lets none); try: width PIN PIN W, or move the part or what
 is in the way; or track PIN PIN is not laid: it comes D mm from WHAT
 at X Y, under rule RULE V, on its piece from POINT to POINT of PART
-(a pin, or point N (X Y) of the statement, in PART's frame); or the
+(a pin, or point N (X Y) of the statement, in PART's frame), or its
+part PART has no place, or the round took over 2 s before it; or the
 round of GROUP took over 2 s, in its stage
 STAGE; N connections made of M tried in T s, K nets not routed: a
 round is to take milliseconds: lay out smaller blocks, or say the way

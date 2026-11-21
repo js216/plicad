@@ -717,7 +717,18 @@ between two capacitors, jogged at its pad's tip onto its lane as the
 reference board has it, and over to the header.
 Copper kept in the lock is laid before it, so a track of another net
 in its way is the fault, until that copper is made anew (delete its
-lines from the lock).
+lines from the lock); nothing kept is moved for it.
+So in a round round its block: the track laid in the block's round
+is the block's copper there, and where it comes too near the copper
+that round keeps of another net (of a net between the blocks, or one
+it made in place of a block's), that kept copper stays and the track
+goes; the round then lays the statement itself, exactly, and as it
+comes on the same copper, it is the fault naming that copper, told by
+that round.
+A track not laid is always a fault, told once in a run: one that
+comes too near other copper, one whose PART has no place, and one its
+round has no time left for (past its 2 s,
+.BR pcbroute (1)).
 The lock keeps it as any connection; the statement is among those its
 net's copper was made from, so a change of it makes the net's copper
 anew, and
