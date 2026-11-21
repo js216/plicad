@@ -160,8 +160,9 @@ A pin an nc statement leaves unconnected is drawn with a small cross at
 its end.
 Where each pin meets its wire is written as a pin record, by its
 designator and number, and each flag's as a flag record, by its net, so
-the drawing alone tells what it joins: the tests check it against the
-netlist of
+the drawing alone tells what it joins: schdraw checks it against its
+nets once the wires are drawn (DIAGNOSTICS), and the tests check it
+against the netlist of
 .IR schnet (1)
 (a pin is on each wire that runs through or ends at it, two wires join
 where the end of one lies on the other, flags of one name join; each
@@ -234,6 +235,36 @@ net that cannot be routed; each fault of the check on one line.
 A fault of the source leaves out what it touches, and the rest is
 drawn: a part that finds no place is not drawn, nor its wires.
 Exit status 1 on any fault.
+.PP
+Once the wires of a page are drawn, where they stand, schdraw reads
+what the drawing joins from its geometry alone, on the grid, and
+checks it against the nets of the source: a pin, of a part or of a
+drawing, or a flag is on each wire that runs through or ends at it;
+two wires join where the end of one lies on the other, and two that
+cross join nowhere; pins and flags at one point join; flags of one
+name join.
+A junction dot is where it is drawn: at the end of a wire where three
+arms or more meet, one for each wire that ends there and two for each
+that runs through.
+The faults, each by the line of the part, or of the net for a wire,
+and where on the page, in points, are
+two nets that touch, once for each pair, naming the two things that
+meet; a pin of no net (one an nc statement leaves unconnected, too)
+that touches a wire, a pin or a flag; a pin or a flag not on the wires
+of its net, that is, apart from the piece of the drawing that holds
+the most pins and flags of the net; a wire that joins none of the pins
+of its net; a junction dot on a wire, pin or flag of another net; and
+a wire whose end touches nothing, no other wire, pin or flag:
+.PP
+.nf
+x.sch:29: the pin dsp.rails.iosw.EN (U1001.4) is not on the wires of its net +1.8V, at 389 166 of page 1
+x.sch:12: nets +1.8V and +3.3V touch: a wire of +1.8V meets a wire of +3.3V, at 338 180 of page 1
+x.sch:12: a junction dot of +1.8V stands on a wire of +3.3V, at 338 180 of page 1
+x.sch:16: a wire of SMPS_GND ends in mid-air, at 135 313 of page 1
+.fi
+.PP
+So no drawing that joins what its nets do not, or leaves apart what
+they join, passes without a fault.
 .PP
 A line that starts FILE: warning: or FILE:LINE: warning: is no fault
 and leaves the exit status alone.

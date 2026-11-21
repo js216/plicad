@@ -42,7 +42,9 @@
 //
 // The room the drawing keeps, round bodies and text, is the sheet
 // template's (its clear records); each pair of things too close is
-// printed, and the exit status is 1.  With -v each placement is told on
+// printed, and the exit status is 1.  So is each join of the drawing,
+// read from its wires, pins and flags alone, that its nets do not make,
+// and each pin its net's wires miss (check_joins).  With -v each placement is told on
 // stderr, with its line and the rule it came from.
 
 #include "schsrc.h"
@@ -2609,6 +2611,16 @@ static int end_told(const struct draw *dr, struct poly_end pe)
 	return j > 0 && p->n > 1 && p->xy[0] == x && p->xy[1] == y;
 }
 
+// Whether a junction dot is drawn at the end pe of a polyline: once at
+// each point of three arms or more.
+static int dot_drawn(struct draw *dr, struct poly_end pe)
+{
+	const struct poly *p = &dr->polys[pe.i];
+
+	return !end_told(dr, pe) &&
+	       dot_at(dr, p->xy[2 * pe.j], p->xy[(2 * pe.j) + 1]);
+}
+
 // Writes the junction dots of net k, once each, at the ends of its
 // polylines.
 static void net_dots(struct draw *dr, size_t k)
@@ -2620,8 +2632,7 @@ static void net_dots(struct draw *dr, size_t k)
 			int x = p->xy[2 * j];
 			int y = p->xy[(2 * j) + 1];
 
-			if (!end_told(dr, (struct poly_end){ i, j }) &&
-			    dot_at(dr, x, y)) {
+			if (dot_drawn(dr, (struct poly_end){ i, j })) {
 				printf("disk %.3f %.3f %.3f\n",
 				       dr->ox + (x * GRID * dr->sc),
 				       dr->oy + (y * GRID * dr->sc),
@@ -3497,6 +3508,359 @@ static void check_room(struct draw *dr)
 	free(ms.m);
 }
 
+// What the drawing joins, read from its geometry alone (check_joins): a
+// piece of a wire from point a to point b, or the end of a pin or the
+// point of a flag, a piece of no length; on the grid.  Its net is the
+// netlist's, -1 for a pin on none: the drawing is checked against it,
+// not read from it.  Of a pin or a flag, the part and the pin; of a
+// wire, its polyline.
+enum { JOINT_WIRE, JOINT_PIN, JOINT_FLAG };
+
+struct joint {
+	int a[2], b[2];
+	int kind, net;
+	size_t part, pin, poly;
+};
+
+struct joints {
+	struct joint *j;
+	size_t n, *up;
+	int *told; // The pairs of nets told touching, two to a pair,
+	size_t ntold; // and how many.
+};
+
+static void add_joint(struct joints *js, struct joint jt)
+{
+	js->j = xrealloc(js->j, (js->n + 1) * sizeof *js->j);
+	js->j[js->n++] = jt;
+}
+
+static size_t joint_root(struct joints *js, size_t i)
+{
+	while (js->up[i] != i) {
+		js->up[i] = js->up[js->up[i]];
+		i = js->up[i];
+	}
+	return i;
+}
+
+// Whether the point xy lies on the joint t, an end of it too.
+static int joint_on(const struct joint *t, const int *xy)
+{
+	return on_seg(xy[0], xy[1], t->a[0], t->a[1], t->b[0], t->b[1]);
+}
+
+// Whether the joints s and t touch: an end of one lies on the other;
+// where, into xy.  Two wires that cross touch nowhere.
+static int joints_touch(const struct joint *s, const struct joint *t, int xy[2])
+{
+	const int *e[4] = { s->a, s->b, t->a, t->b };
+
+	for (int k = 0; k < 4; k++) {
+		if (joint_on(k < 2 ? t : s, e[k])) {
+			xy[0] = e[k][0];
+			xy[1] = e[k][1];
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The name of joint t, as a fault tells it: the pin outputs.ch1.amp.out
+// (U401.6), the supply -12V, the gndsolid ps.g5, a wire of ocxo.ref.
+static void joint_name(const struct draw *dr, const struct joint *t, char *s,
+		       size_t n)
+{
+	const struct sch_part *q = &dr->sch.part[t->part];
+
+	if (t->kind == JOINT_PIN && q->dev->shape->drawing) {
+		(void)snprintf(s, n, "the %s %s", q->dev->shape->name, q->name);
+	} else if (t->kind == JOINT_PIN) {
+		(void)snprintf(s, n, "the pin %s.%s (%s.%s)", q->name,
+			       q->dev->shape->pin[t->pin].name, q->ref,
+			       sch_pnum(q->dev, t->pin));
+	} else if (t->kind == JOINT_FLAG) {
+		(void)snprintf(s, n, "the %s %s", q->dev->shape->flag, q->name);
+	} else {
+		(void)snprintf(s, n, "a wire of %s", dr->sch.net[t->net].name);
+	}
+}
+
+// The line of the source a fault on joint t is told by: of its part, or
+// of its net.
+static int joint_line(const struct draw *dr, const struct joint *t)
+{
+	return t->kind == JOINT_WIRE ? dr->sch.net[t->net].line :
+				       dr->sch.part[t->part].line;
+}
+
+// Tells a fault of the check of what the drawing joins: by the line of
+// joint t, what, and where, xy on the grid.
+static void join_fault(struct draw *dr, const struct joint *t, const char *what,
+		       const int xy[2])
+{
+	(void)fprintf(stderr, "%s:%d: %s, at %.0f %.0f of page %d\n",
+		      dr->sch.file, joint_line(dr, t), what,
+		      dr->ox + (xy[0] * GRID * dr->sc),
+		      dr->oy + (xy[1] * GRID * dr->sc), dr->sch.page);
+	dr->failed = 1;
+}
+
+// The joints of the drawing: each piece of each wire, the end of each
+// pin of a part or of a drawing, and the point of each flag.
+static void make_joints(struct draw *dr, struct joints *js)
+{
+	for (size_t i = 0; i < dr->npolys; i++) {
+		const struct poly *p = &dr->polys[i];
+
+		for (size_t j = 1; j < p->n; j++) {
+			struct joint jt = {
+				{ p->xy[(2 * j) - 2], p->xy[(2 * j) - 1] },
+				{ p->xy[2 * j], p->xy[(2 * j) + 1] },
+				JOINT_WIRE,
+				(int)p->net,
+				0,
+				0,
+				i
+			};
+
+			add_joint(js, jt);
+		}
+	}
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		const struct sch_part *q = &dr->sch.part[i];
+
+		for (size_t p = 0; p < q->dev->shape->npin; p++) {
+			struct sch_at at = sch_pin_at(q, p);
+			struct joint jt = { { at.x, at.y },
+					    { at.x, at.y },
+					    q->dev->shape->flag ? JOINT_FLAG :
+								  JOINT_PIN,
+					    net_of(dr, i, p),
+					    i,
+					    p,
+					    0 };
+
+			add_joint(js, jt);
+		}
+	}
+}
+
+// Whether the touch of nets a and b is told already; marks it told.
+static int touch_told(struct joints *js, int a, int b)
+{
+	int lo_net = a < b ? a : b;
+	int hi_net = a < b ? b : a;
+
+	for (size_t k = 0; k < js->ntold; k++) {
+		if (js->told[2 * k] == lo_net &&
+		    js->told[(2 * k) + 1] == hi_net) {
+			return 1;
+		}
+	}
+	js->told = xrealloc(js->told, 2 * (js->ntold + 1) * sizeof *js->told);
+	js->told[2 * js->ntold] = lo_net;
+	js->told[(2 * js->ntold) + 1] = hi_net;
+	js->ntold++;
+	return 0;
+}
+
+// Tells that the joints i and k, of two nets, or one or both a pin of
+// none, touch at xy: once for each pair of nets, and for each pin of no
+// net once for each net.
+static void tell_touch(struct draw *dr, struct joints *js, size_t i, size_t k,
+		       const int xy[2])
+{
+	const struct joint *s = &js->j[i];
+	const struct joint *t = &js->j[k];
+	char ns[NAME_LEN];
+	char nt[NAME_LEN];
+	char what[3 * NAME_LEN];
+
+	if (t->net < 0 && s->net >= 0) {
+		s = &js->j[k];
+		t = &js->j[i];
+	}
+	if (touch_told(js, s->net < 0 ? -2 - (int)(s - js->j) : s->net,
+		       t->net)) {
+		return;
+	}
+	joint_name(dr, s, ns, sizeof ns);
+	joint_name(dr, t, nt, sizeof nt);
+	if (s->net < 0) {
+		(void)snprintf(what, sizeof what, "%s, on no net, touches %s",
+			       ns, nt);
+	} else {
+		(void)snprintf(what, sizeof what,
+			       "nets %s and %s touch: %s meets %s",
+			       dr->sch.net[s->net].name,
+			       dr->sch.net[t->net].name, ns, nt);
+	}
+	join_fault(dr, s, what, xy);
+}
+
+// Joins the joints that touch, and those of the flags of one name;
+// tells each touch of two nets, and of a pin of no net with anything.
+static void join_joints(struct draw *dr, struct joints *js)
+{
+	for (size_t i = 0; i < js->n; i++) {
+		for (size_t k = i + 1; k < js->n; k++) {
+			const struct joint *s = &js->j[i];
+			const struct joint *t = &js->j[k];
+			int xy[2] = { 0, 0 };
+			int named = s->kind == JOINT_FLAG &&
+				    t->kind == JOINT_FLAG &&
+				    !strcmp(dr->sch.part[s->part].name,
+					    dr->sch.part[t->part].name);
+
+			if (!named && !joints_touch(s, t, xy)) {
+				continue;
+			}
+			if (!named && (s->net != t->net || s->net < 0)) {
+				tell_touch(dr, js, i, k, xy);
+			}
+			js->up[joint_root(js, i)] = joint_root(js, k);
+		}
+	}
+}
+
+// Tells each pin and flag of a net that is not on the wires of the net,
+// and each wire of a net that joins none of its pins: all but those of
+// the piece of the drawing that holds the most pins and flags of the
+// net.  count is room for a count for each joint.
+static void tell_apart(struct draw *dr, struct joints *js, size_t *count)
+{
+	char *told = sch_alloc(js->n + 1);
+
+	for (size_t k = 0; k < dr->sch.nnet; k++) {
+		size_t best = js->n;
+
+		memset(count, 0, js->n * sizeof *count);
+		memset(told, 0, js->n);
+		for (size_t i = 0; i < js->n; i++) {
+			if (js->j[i].net == (int)k &&
+			    js->j[i].kind != JOINT_WIRE) {
+				count[joint_root(js, i)]++;
+			}
+		}
+		for (size_t i = 0; i < js->n; i++) {
+			size_t r = joint_root(js, i);
+
+			if (count[r] &&
+			    (best == js->n || count[r] > count[best])) {
+				best = r;
+			}
+		}
+		for (size_t i = 0; best < js->n && i < js->n; i++) {
+			const struct joint *t = &js->j[i];
+			size_t r = joint_root(js, i);
+			char nt[NAME_LEN];
+			char what[2 * NAME_LEN];
+
+			if (t->net != (int)k || r == best ||
+			    (t->kind == JOINT_WIRE && told[r])) {
+				continue;
+			}
+			told[r] = 1;
+			joint_name(dr, t, nt, sizeof nt);
+			if (t->kind == JOINT_WIRE) {
+				(void)snprintf(what, sizeof what,
+					       "%s joins none of its pins", nt);
+			} else {
+				(void)snprintf(what, sizeof what,
+					       "%s is not on the wires of its "
+					       "net %s",
+					       nt, dr->sch.net[k].name);
+			}
+			join_fault(dr, t, what, t->a);
+		}
+	}
+	free(told);
+}
+
+// The arms of joint t at the point xy on it: one if a wire ends there,
+// two if it runs through, two for a pin or a flag, which a wire ends at.
+static int joint_arms(const struct joint *t, const int *xy)
+{
+	int end = (xy[0] == t->a[0] && xy[1] == t->a[1]) ||
+		  (xy[0] == t->b[0] && xy[1] == t->b[1]);
+
+	return t->kind == JOINT_WIRE && end ? 1 : 2;
+}
+
+// Tells each junction dot drawn on a joint of another net, and each end
+// of a wire that touches nothing: no other wire and no pin or flag.
+static void tell_ends(struct draw *dr, struct joints *js)
+{
+	for (size_t i = 0; i < dr->npolys; i++) {
+		const struct poly *p = &dr->polys[i];
+		struct joint jt = { { 0, 0 }, { 0, 0 }, JOINT_WIRE, 0, 0, 0, 0 };
+
+		jt.net = (int)p->net;
+		jt.poly = i;
+		for (size_t j = 0; p->n > 1 && j < p->n; j += p->n - 1) {
+			const int *xy = &p->xy[2 * j];
+			int dot = dot_drawn(dr, (struct poly_end){ i, j });
+			int arms_here = 0;
+			char what[2 * NAME_LEN];
+
+			for (size_t k = 0; k < js->n; k++) {
+				const struct joint *t = &js->j[k];
+				char nt[NAME_LEN];
+
+				if (!joint_on(t, xy)) {
+					continue;
+				}
+				arms_here += joint_arms(t, xy);
+				if (dot && t->net != (int)p->net) {
+					joint_name(dr, t, nt, sizeof nt);
+					(void)snprintf(what, sizeof what,
+						       "a junction dot of %s "
+						       "stands on %s",
+						       dr->sch.net[p->net].name,
+						       nt);
+					join_fault(dr, &jt, what, xy);
+					dot = 0;
+				}
+			}
+			if (arms_here < 2) {
+				(void)snprintf(what, sizeof what,
+					       "a wire of %s ends in mid-air",
+					       dr->sch.net[p->net].name);
+				join_fault(dr, &jt, what, xy);
+			}
+		}
+	}
+}
+
+// Checks that the drawing joins what the netlist joins, from what is
+// drawn alone: a pin or a flag is on each wire that runs through or ends
+// at it, two wires join where the end of one lies on the other (a dot
+// where three arms or more meet), pins at one point join, and flags of
+// one name join.  Each touch of two nets is a fault, so are a pin or a
+// flag not on the wires of its net, a wire that joins none of its net's
+// pins, a junction dot on a wire of another net and a wire that ends in
+// mid-air.
+static void check_joins(struct draw *dr)
+{
+	struct joints js = { NULL, 0, NULL, NULL, 0 };
+	size_t *count = NULL;
+
+	make_joints(dr, &js);
+	js.up = sch_alloc((js.n + 1) * sizeof *js.up);
+	count = sch_alloc((js.n + 1) * sizeof *count);
+	for (size_t i = 0; i < js.n; i++) {
+		js.up[i] = i;
+	}
+	join_joints(dr, &js);
+	tell_apart(dr, &js, count);
+	tell_ends(dr, &js);
+	free(count);
+	free(js.up);
+	free(js.told);
+	free(js.j);
+}
+
 // A thing of the drawing on one axis: its span, in grid units, the
 // part (with its label and the text of its flag) or the wire it is,
 // whether it is a flag, and the block it falls in.
@@ -4080,6 +4444,7 @@ int main(int argc, char **argv)
 		spread(&ctx, 0);
 		spread(&ctx, 1);
 		write_vec(&ctx);
+		check_joins(&ctx);
 		check_room(&ctx);
 		clear_page(&ctx);
 	}
