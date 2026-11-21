@@ -1193,22 +1193,26 @@ double pcb_neck_width(const struct pcb *b, size_t q, size_t k, int n)
 	return fmin(w, joint_width(b, q, 1 - k, o));
 }
 
-// Whether a statement on LAYER PIN PIN names pads a and bb, either way.
+// Whether a statement that lays a track from pad to pad names pads a
+// and bb, either way: on LAYER PIN PIN, or path naming them one after
+// the other.
 static int on_names(const struct pcb *b, const char *a, const char *bb)
 {
 	for (size_t i = 0; i < b->nstmt; i++) {
 		const struct pcb_stmt *st = &b->stmt[i];
-		char *k[2] = { NULL, NULL };
+		int on = !strcmp(st->w[0], "on") && st->n == ON_WORDS;
+		int path = !strcmp(st->w[0], "path") && st->n >= 4;
 		int hit = 0;
 
-		if (strcmp(st->w[0], "on") != 0 || st->n != ON_WORDS) {
-			continue;
+		for (int j = 2; (on || path) && !hit && j + 1 < st->n; j++) {
+			char *k[2] = { NULL, NULL };
+
+			k[0] = pin_key(b, st->w[j]);
+			k[1] = pin_key(b, st->w[j + 1]);
+			hit = keys_are((const char *const *)k, a, bb);
+			free(k[0]);
+			free(k[1]);
 		}
-		k[0] = pin_key(b, st->w[2]);
-		k[1] = pin_key(b, st->w[3]);
-		hit = keys_are((const char *const *)k, a, bb);
-		free(k[0]);
-		free(k[1]);
 		if (hit) {
 			return 1;
 		}

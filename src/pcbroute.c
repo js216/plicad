@@ -240,9 +240,13 @@ struct router {
 	// Of each pad, the on or path statement whose track joins it
 	// (pcb_on_from), or NULL.
 	const struct pcb_stmt ***onfrom;
-	// The via PIN by PIN2 statements, nby of them.
+	// The via PIN by PIN2 statements, nby of them; the pins joined by a
+	// statement's track from pad to pad, in pairs, nline pairs
+	// (stmt_lines).
 	const struct pcb_stmt **by;
 	size_t nby;
+	struct pcb_end *line;
+	size_t nline;
 	// The window: cell (i, j) is at ((x0 + i) cell + ox, (y0 + j) cell +
 	// oy), the grid laid through the center of the pad a connection
 	// leaves, the window about the middle of the section routed; every
@@ -4599,25 +4603,23 @@ static int via_way(const struct router *rt, struct via_pad *vp)
 // track of a capacitor to its pin, which the next run would make anew
 // as copper laid twice).
 // Whether neck t of the pad of vp runs along the line from that pad to
-// a pad on its layer of a pin via PIN by PIN2 names, PIN2 its pin: the
-// track the statement that joins the two lays there, after the vias.
-static int along_by(const struct router *rt, const struct via_pad *vp,
-		    const struct pcb_track *t)
+// another pad on its layer that a statement joins it to by a track laid
+// after the vias (rt->line: on LAYER PIN PIN, path, via PIN by PIN2):
+// the neck would double that track.
+static int along_line(const struct router *rt, const struct via_pad *vp,
+		      const struct pcb_track *t)
 {
 	const struct fp *f = vp->q->fp;
 
-	for (size_t i = 0; i < rt->nby; i++) {
-		const struct pcb_stmt *st = rt->by[i];
-		struct pcb_end p = { 0, 0 };
-		struct pcb_end o = { 0, 0 };
+	for (size_t i = 0; i < 2 * rt->nline; i++) {
+		struct pcb_end p = rt->line[i];
+		struct pcb_end o = rt->line[i ^ 1U];
 		struct pcb_spot sp;
 		double xy[4] = { 0, 0, vp->s.x, vp->s.y };
 		struct pcb_track u = { vp->net, vp->s.layer, -1, vp->w, xy, 2 };
 
-		if (!pcb_pin(&rt->b, st->w[3], &p) ||
-		    p.part != vp->e->part ||
+		if (p.part != vp->e->part ||
 		    strcmp(f->pad[p.pad].name, f->pad[vp->e->pad].name) != 0 ||
-		    !pcb_pin(&rt->b, st->w[1], &o) ||
 		    !rt->b.part[o.part].placed) {
 			continue;
 		}
@@ -4629,6 +4631,48 @@ static int along_by(const struct router *rt, const struct via_pad *vp,
 		}
 	}
 	return 0;
+}
+
+// Takes into rt->line the pairs of pins joined by a track a statement
+// lays from pad to pad after the vias: on LAYER PIN PIN, path (each pin
+// and the next), via PIN by PIN2; rt->by the via PIN by PIN2.
+static void stmt_lines(struct router *rt)
+{
+	size_t room = 1;
+
+	for (size_t i = 0; i < rt->b.nstmt; i++) {
+		room += (size_t)rt->b.stmt[i].n;
+	}
+	rt->line = pcb_alloc(2 * room * sizeof *rt->line);
+	rt->by = (const struct pcb_stmt **)pcb_alloc((rt->b.nstmt + 1) *
+						    sizeof *rt->by);
+	for (size_t i = 0; i < rt->b.nstmt; i++) {
+		const struct pcb_stmt *st = &rt->b.stmt[i];
+		int by = pcb_is_via_by(st);
+		int from = by ? 1 : 2;
+		int step = by ? 2 : 1;
+
+		if (by) {
+			rt->by[rt->nby++] = st;
+		} else if (!(!strcmp(st->w[0], "on") && st->n == 4) &&
+			   !(!strcmp(st->w[0], "path") && st->n >= 4)) {
+			continue;
+		}
+		for (int j = from; j + step < st->n; j += step) {
+			struct pcb_end a = { 0, 0 };
+			struct pcb_end c = { 0, 0 };
+
+			if (pcb_pin(&rt->b, st->w[j], &a) &&
+			    pcb_pin(&rt->b, st->w[j + step], &c)) {
+				rt->line[2 * rt->nline] = a;
+				rt->line[(2 * rt->nline) + 1] = c;
+				rt->nline++;
+			}
+			if (by) {
+				break;
+			}
+		}
+	}
 }
 
 static int neck_clear(const struct router *rt, const struct via_pad *vp,
@@ -4649,8 +4693,8 @@ static int neck_clear(const struct router *rt, const struct via_pad *vp,
 			return 0;
 		}
 	}
-	if (along_by(rt, vp, &t)) {
-		*who = "the track to a pin that shares its via, which it "
+	if (along_line(rt, vp, &t)) {
+		*who = "the track a statement lays to another pin, which it "
 		       "would double";
 		return 0;
 	}
@@ -6556,13 +6600,7 @@ static int pass(const struct pcb_run *r)
 	}
 	no_place(rt);
 	rt->onfrom = pcb_on_table(&rt->b);
-	rt->by = (const struct pcb_stmt **)pcb_alloc((rt->b.nstmt + 1) *
-						    sizeof *rt->by);
-	for (size_t i = 0; i < rt->b.nstmt; i++) {
-		if (pcb_is_via_by(&rt->b.stmt[i])) {
-			rt->by[rt->nby++] = &rt->b.stmt[i];
-		}
-	}
+	stmt_lines(rt);
 	rt->padnet = (int **)pcb_alloc((rt->b.npart + 1) * sizeof *rt->padnet);
 	rt->spot = (struct pcb_spot **)pcb_alloc((rt->b.npart + 1) *
 						 sizeof *rt->spot);
@@ -6660,6 +6698,7 @@ static int pass(const struct pcb_run *r)
 	free(rt->slost);
 	pcb_free_on_table(&rt->b, rt->onfrom);
 	free((void *)rt->by);
+	free(rt->line);
 	pcb_index_free(&rt->b);
 	pcb_free(&rt->b);
 	free(rt);

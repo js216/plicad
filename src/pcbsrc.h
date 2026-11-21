@@ -587,7 +587,8 @@ double pcb_neck_width(const struct pcb *b, size_t q, size_t k, int n);
 // a tee on the connection of pad bb): of a plane's net its neck
 // (pcb_neck_width: the track by which a pad with no room for its via
 // joins its net's copper, or a decoupling capacitor its pin), but for
-// the track of a statement on LAYER PIN PIN naming the two; that and
+// the track of a statement on LAYER PIN PIN or path naming the two (of
+// path, one after the other); that and
 // the copper of any other net pcb_link_width.  The router lays it and
 // the checker holds it to it.
 double pcb_pads_width(const struct pcb *b, int n, struct pcb_end e,

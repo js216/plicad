@@ -80,8 +80,10 @@ is in the way at that distance, and the pad joins no copper in its
 place; so does via PIN at DX DY of PART, at that point of PART's frame,
 its fault naming what is in the way, by how much and where.
 A neck never runs along a track of its own net, doubling it (the track
-of a decoupling capacitor to its pin, say): such a place is not clear,
-and the via goes the next way.
+of a decoupling capacitor to its pin, say), nor along the line to a pad
+a statement joins it to by a track laid after the vias (on LAYER PIN
+PIN, path, via PIN by PIN2): such a place is not clear, and the via
+goes the next way.
 A via kept in the lock that now breaks any of these (a part moved, a
 rule changed), or comes nearer than the clearance to a pad, track or
 via of another net on any layer, is made anew: the router lays no via
@@ -199,8 +201,9 @@ so shares its capacitor's.
 A pin via PIN by PIN2 names gets no via, and none is looked for: it is
 joined to PIN2 by the statement's track, laid after the vias, and
 through it to the plane; the neck of PIN2's via keeps off the line from
-PIN2 to it, which that track would double; PIN2 with no via to the
-plane once the vias are made is a fault naming the statement.
+PIN2 to it, as every neck keeps off a statement's track to come (above);
+PIN2 with no via to the plane once the vias are made is a fault naming
+the statement.
 The width of every track and neck is that of
 .IR pcbcheck (1),
 which holds the copper to it: the router and the checker take it from
