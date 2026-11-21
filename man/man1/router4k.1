@@ -63,6 +63,31 @@ group, a part, pin or group in it or a net with a pad on it; the
 mechanics (netlist, board, cutout, layer, rule, footprint, class, fix,
 unplaced, edge excepts); the footprints and pad nets of its parts; and
 the text of every section before it.
+A region of a plane,
+.B layer
+.I NAME
+.B plane
+.I NET
+.B over
+.IR THING ...,
+is no mechanics: it is an input of each group that holds all its
+things, the smallest (the group that owns it) and those round it, and
+of the board alone if no group holds them all; a later round takes it
+by the text of the sections before it.
+So a region added or changed turns its owner's section stale, never
+one before it.
+The layer declarations,
+.B layer
+.I NAME
+.B plane
+or
+.B signal
+and a whole layer
+.B layer
+.I NAME
+.B plane
+.IR NET ,
+are mechanics.
 A round refuses to build on a stale section, one whose hash its inputs
 no longer give, and names the first stale group: re-run it, and every
 group after it.
