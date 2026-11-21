@@ -472,6 +472,49 @@ double pcb_via_dist(const struct pcb_stmt *st);
 // The zone gap of layer l: its rule zonegap D on LAYER, else the
 // board's.
 double pcb_zonegap(const struct pcb *b, int l);
+// A statement track PIN PIN [on LAYER] [width W] poly X Y [via X Y]...
+// of PART, read: the pads of its two pins, their net, the layer said
+// (-1 for none), the width said (NAN for none), the part, and its n
+// points (x and y by turns in xy, in the part's frame), via[i] set of
+// a point where a via takes the track to the other layer.
+struct pcb_trackst {
+	struct pcb_end pin[2];
+	int net, layer;
+	double w;
+	size_t part, n;
+	double *xy;
+	char *via;
+};
+// Reads statement st as a track statement into t (freed by
+// pcb_free_trackst); returns 0 if it is none, and of one that is
+// malformed puts the fault into why of room len, unless why is NULL.
+int pcb_trackst(const struct pcb *b, const struct pcb_stmt *st,
+		struct pcb_trackst *t, char *why, size_t len);
+void pcb_free_trackst(struct pcb_trackst *t);
+// The point (x, y) of the frame of part q on the board: turned and
+// moved with the part as its pads are.
+struct pcb_pt pcb_part_pt(const struct pcb_part *q, double x, double y);
+// The layer a track statement's run goes on to at a via, from layer l:
+// the bottom from the top, else the top.
+int pcb_trackst_other(const struct pcb *b, int l);
+// A run of the copper of a track statement: its layer and its n points
+// on the board, x and y by turns.
+struct pcb_trackrun {
+	int layer;
+	double *xy;
+	size_t n;
+};
+// The copper of track statement t, its parts placed, as it stands: from
+// the center of its first pin's pad through its points to the center of
+// its second's, a run on each layer, each but the last ended by a via
+// (at its last point) to the next; the first on the layer said, else
+// that of the first pad (a hole: the top).  The runs go to run (room
+// for t->n + 1), their number to *nrun.  Returns 0, the fault in why of
+// room len, if a pad is not on the layer of its end of the copper; the
+// runs are then freed.
+int pcb_trackst_runs(const struct pcb *b, const struct pcb_trackst *t,
+		     struct pcb_trackrun *run, size_t *nrun, char *why,
+		     size_t len);
 // The keep-out of pad k of part q, a hole a screw goes through: its
 // center and radius on the board; returns 0 if it has none.
 int pcb_keepout(const struct pcb *b, const struct pcb_part *q, size_t k,

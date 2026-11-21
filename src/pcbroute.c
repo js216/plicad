@@ -41,6 +41,9 @@
 //   LAYER]                 the connection crosses the tracks of the nets
 //                          named by one run on the other layer, from a
 //                          via before the first to a via after the last
+//   track PIN PIN [on LAYER] [width W] poly X Y [via X Y]... of PART
+//                          the two pins joined by a track through the
+//                          points of the part's frame, laid exactly
 // A net of a plane layer gets a via by each of its pads, on a neck
 // track, the nearest place clear of all else straight out of the pad,
 // another way only if none is clear there; the via joins the pad to
@@ -92,7 +95,8 @@
 // A round lays, in order: the copper kept; the tracks of decoupling
 // capacitors at their pins; the vias of the plane nets' pads, then those
 // the on statements need (on_vias); the tracks the statements ask for,
-// of all nets in the order of the source (stmt_tracks), a statement
+// of all nets in the order of the source, those of the track statements
+// first (stmt_tracks), a statement
 // naming a block's pin and parts fixed outside it in that block's round
 // (stmt_home); the other connections; the joins of pads with no room
 // for a via.  With -v each connection and via is told on stderr, and
@@ -2788,6 +2792,145 @@ static void fork_net(struct router *rt, struct net_ends *ne,
 	}
 }
 
+// The words of the segment of the runs of track statement t nearest the
+// point at, by its points: the pads named by their pins, the points of
+// the statement by their number and in its part's frame, into buf.
+static void track_near(const struct pcb_stmt *st, const struct pcb_trackst *t,
+		       const struct pcb_trackrun *run, size_t nrun,
+		       const double at[2], char *buf, size_t len)
+{
+	struct pcb_pt p = { at[0], at[1] };
+	double best = FAR;
+	size_t from = 0;
+	size_t k = 0; // The point of the statement a run's point is.
+
+	for (size_t r = 0; r < nrun; r++) {
+		for (size_t j = 1; j < run[r].n; j++, k++) {
+			const double *e = &run[r].xy[(2 * j) - 2];
+			struct pcb_seg sg = { { e[0], e[1] }, { e[2], e[3] } };
+			double d = pcb_seg_dist(p, sg);
+
+			if (d < best) {
+				best = d;
+				from = k;
+			}
+		}
+	}
+	for (int e = 0; e < 2; e++) {
+		size_t i = from + (size_t)e; // 0 the first pad, n + 1 the last.
+		size_t used = strlen(buf);
+
+		if (i == 0 || i > t->n) {
+			(void)snprintf(buf + used, len - used, "%s%s",
+				       e ? " to " : "from ",
+				       st->w[i ? 2 : 1]);
+		} else {
+			(void)snprintf(buf + used, len - used,
+				       "%spoint %zu (%.4g %.4g)",
+				       e ? " to " : "from ", i,
+				       t->xy[2 * (i - 1)], t->xy[(2 * i) - 1]);
+		}
+	}
+}
+
+// Lays the track statement st of the net of ne (pcb(5): track PIN PIN
+// [on LAYER] [width W] poly X Y [via X Y]... of PART) exactly as it
+// says, if its pins are not joined yet: one connection, its runs on
+// their layers and a via at each via point, tested with the checker's
+// rules (pcb_link_legal) before it is kept; one that breaks a rule is
+// not laid, and is a fault naming what it comes too near, by how much,
+// where and between which points.  Nothing is searched.
+static void track_stmt(struct router *rt, struct net_ends *ne,
+		       const struct pcb_stmt *st)
+{
+	struct pcb *b = &rt->b;
+	struct pcb_trackst t;
+	struct pcb_trackrun *run = NULL;
+	struct pcb_breach br;
+	size_t nrun = 0;
+	size_t a = ne->m;
+	size_t c = ne->m;
+	char why[STUCK_LEN / 2] = "";
+	char *ka = NULL;
+	char *kb = NULL;
+	double t0 = cpu();
+	double w = NAN;
+	int ok = 0;
+	long l = -1;
+
+	if (!pcb_trackst(b, st, &t, NULL, 0)) {
+		return; // Told by the reader.
+	}
+	a = end_of(rt, st->w[1], ne);
+	c = end_of(rt, st->w[2], ne);
+	if (t.net != ne->net || a >= ne->m || c >= ne->m ||
+	    ne->g[a] == ne->g[c] || !b->part[t.part].placed || spent(rt)) {
+		pcb_free_trackst(&t);
+		return;
+	}
+	run = pcb_alloc((t.n + 1) * sizeof *run);
+	if (!pcb_trackst_runs(b, &t, run, &nrun, why, sizeof why)) {
+		pcb_error(b, st->line, "%s", why);
+		ne->lost++;
+		free(run);
+		pcb_free_trackst(&t);
+		return;
+	}
+	ka = pcb_pad_key(b, ne->e[a].part, ne->e[a].pad);
+	kb = pcb_pad_key(b, ne->e[c].part, ne->e[c].pad);
+	w = pcb_link_width(b, ne->net, ka, kb);
+	l = pcb_add_link(b, ne->net, ka, kb, w);
+	for (size_t r = 0; r < nrun; r++) {
+		struct pcb_track tr = { ne->net, run[r].layer, (int)l, w,
+					run[r].xy, run[r].n };
+
+		b->track_ = pcb_grow(b->track_, b->ntrack, sizeof *b->track_);
+		b->track_[b->ntrack++] = tr;
+		if (r + 1 < nrun) {
+			struct pcb_via v = { ne->net, (int)l,
+					     run[r].xy[(2 * run[r].n) - 2],
+					     run[r].xy[(2 * run[r].n) - 1],
+					     b->via_dia, b->via_drill };
+
+			b->via = pcb_grow(b->via, b->nvia, sizeof *b->via);
+			b->via[b->nvia++] = v;
+		}
+	}
+	ok = pcb_link_legal(b, l, !alone(rt), &br);
+	if (!ok) {
+		char text[STUCK_LEN / 2];
+		char seg[STUCK_LEN / 4] = "";
+
+		pcb_breach_text(&br, text, sizeof text);
+		track_near(st, &t, run, nrun, br.at, seg, sizeof seg);
+		pcb_error(b, st->line,
+			  "track %s %s is not laid: it %s, on its piece %s of "
+			  "%s",
+			  st->w[1], st->w[2], text, seg, st->w[st->n - 1]);
+		rip(rt, ne->net, l); // Frees the runs' points.
+	} else {
+		rt->made++;
+		groups(rt, ne);
+		if (rt->all->verbose) {
+			(void)fprintf(stderr,
+				      "%s: %s to %s, %.3f wide, as line %d "
+				      "says, %zu points, %zu vias\n",
+				      b->net[ne->net].name,
+				      pad_label(rt, &ne->e[a]),
+				      pad_label(rt, &ne->e[c]), w, st->line,
+				      t.n, nrun - 1);
+		}
+	}
+	ne->lost += !ok;
+	rt->tried++;
+	rt->tried_t += cpu() - t0;
+	note_slow(rt, ne->net, ka, kb, cpu() - t0);
+	free(ka);
+	free(kb);
+	free(run);
+	pcb_free_trackst(&t);
+}
+
 // Carries out statement st of the net of ne, a path, a width or an on
 // of two pins: joins the pins it names.
 static void path_net(struct router *rt, struct net_ends *ne,
@@ -3564,20 +3707,25 @@ static void pair_net(struct router *rt, struct net_ends *ne,
 
 // Leaves out the first pin of statement st, on LAYER PIN PIN of the net
 // of ne, if its track found no way (its fault told): the pin is joined
-// by no other connection, never tried twice.
+// by no other connection, never tried twice; of a track statement not
+// laid, both its pins.
 static void on_out(const struct router *rt, const struct net_ends *ne,
 		   const struct pcb_stmt *st, unsigned char *out)
 {
 	size_t a = ne->m;
 	size_t b = ne->m;
+	int k = !strcmp(st->w[0], "track") ? 1 : 2;
 
-	if (strcmp(st->w[0], "on") != 0 || st->n != 4) {
+	if ((strcmp(st->w[0], "on") != 0 || st->n != 4) &&
+	    (k != 1 || st->n < 3)) {
 		return;
 	}
-	a = end_of(rt, st->w[2], ne);
-	b = end_of(rt, st->w[3], ne);
+	a = end_of(rt, st->w[k], ne);
+	b = end_of(rt, st->w[k + 1], ne);
 	if (a < ne->m && b < ne->m && ne->g[a] != ne->g[b]) {
 		out[a] = 1;
+		// A track statement's two pins alike, as a hop's.
+		out[b] = out[b] || k == 1;
 	}
 }
 
@@ -4080,6 +4228,12 @@ static int route_net(struct router *rt, int n, int stmts)
 	why = (char **)pcb_alloc((ne.m + 1) * sizeof *why);
 	groups(rt, &ne);
 	ne.lost = stmts ? 0 : rt->slost[n];
+	for (size_t i = 0;
+	     stmts && goes_on(rt, &ne) && !plane && i < rt->b.nstmt; i++) {
+		if (!strcmp(rt->b.stmt[i].w[0], "track")) {
+			track_stmt(rt, &ne, &rt->b.stmt[i]);
+		}
+	}
 	for (size_t i = 0;
 	     stmts && goes_on(rt, &ne) && !plane && i < rt->b.nstmt; i++) {
 		if (is_fork(rt, &rt->b.stmt[i], n)) {
@@ -5926,9 +6080,11 @@ static int in_copy(const struct router *rt, const char *group)
 static const char *stmt_home(const struct router *rt,
 			     const struct pcb_stmt *st)
 {
-	int from = strcmp(st->w[0], "width") != 0 ? 2 : 1;
+	int track = !strcmp(st->w[0], "track");
+	int from = strcmp(st->w[0], "width") != 0 && !track ? 2 : 1;
+	int to = track ? 3 : st->n; // A track statement's pins alone.
 
-	for (int j = from; j < st->n; j++) {
+	for (int j = from; j < to; j++) {
 		struct pcb_end at = { 0, 0 };
 		const char *home = NULL;
 		int all = 1;
@@ -5940,7 +6096,7 @@ static const char *stmt_home(const struct router *rt,
 		if (!home || !pcb_fixed_in(&rt->b, home) || in_copy(rt, home)) {
 			continue;
 		}
-		for (int k = from; all && k < st->n; k++) {
+		for (int k = from; all && k < to; k++) {
 			all = !pcb_pin(&rt->b, st->w[k], &at) ||
 			      of_group(rt->b.part[at.part].name, home) ||
 			      fixed_outside(rt, at.part, home);
@@ -5994,13 +6150,38 @@ static void on_vias(struct router *rt)
 	}
 }
 
-// Lays the tracks the statements ask for (fork, path, width PIN PIN, on
-// LAYER PIN PIN), of every net routed here, in the order of the source;
+// Lays the tracks the statements ask for: first those of the track
+// statements, exactly (track_stmt); then fork, path, width PIN PIN, on
+// LAYER PIN PIN, of every net routed here, in the order of the source;
 // of a plane's net, those of on and path; of a net not routed here
 // whole, those laid in this round (stmt_here).  A connection that finds
 // no way is a fault, and counted for its net.
 static void stmt_tracks(struct router *rt)
 {
+	// The track statements first, exactly as they say.
+	for (size_t i = 0; i < rt->b.nstmt && !spent(rt); i++) {
+		const struct pcb_stmt *st = &rt->b.stmt[i];
+		struct pcb_end at = { 0, 0 };
+		struct net_ends ne = { -1, NULL, 0, NULL, 0, NULL };
+
+		if (strcmp(st->w[0], "track") != 0 || st->n < 3 ||
+		    !pcb_pin(&rt->b, st->w[1], &at)) {
+			continue;
+		}
+		ne.net = pcb_net_of(&rt->b, at.part, at.pad);
+		if (ne.net < 0 || rt->b.net[ne.net].plane >= 0 ||
+		    net_waits(rt, (size_t)ne.net) ||
+		    !stmt_here(rt, st, ne.net)) {
+			continue;
+		}
+		ne.m = top_ends(rt, ne.net, &ne.e);
+		ne.g = pcb_alloc((ne.m + 1) * sizeof *ne.g);
+		groups(rt, &ne);
+		track_stmt(rt, &ne, st);
+		rt->slost[ne.net] += ne.lost;
+		free(ne.e);
+		free(ne.g);
+	}
 	for (size_t i = 0; i < rt->b.nstmt && !spent(rt); i++) {
 		const struct pcb_stmt *st = &rt->b.stmt[i];
 		int n = stmt_net(rt, st);

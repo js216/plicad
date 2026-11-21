@@ -79,6 +79,9 @@ hop NET under NET... [on LAYER]      its connection crossing the
 hop PIN PIN under NET... [on LAYER]  tracks of the nets after under
                                      by one run between two vias,
                                      the rest on its own layer
+track PIN PIN [on LAYER] [width W] poly X Y [via X Y]... of PART
+                                     the two pins joined by a track
+                                     through the points of a part
 area NET on LAYER over THING... [GAP]
                                      copper of the net filling the box
                                      of the things on a signal layer
@@ -677,6 +680,55 @@ hop dsp.board.sw3.sc.A8 under dsp.board.sw1.sa.A5
 A connection with no way whose obstacle is a track names the hop
 before on LAYER PIN PIN among its answers.
 .PP
+A track statement is the form for copying a reference board's fine
+escapes, as area ... poly ... of PART copies its pours: a fan-out of
+lines 0.2 mm apart between the pads of fine parts, where pass statements
+are too coarse and the router's cheapest path is another.
+track PIN PIN [on LAYER] [width W] poly X Y [via X Y]... of PART joins
+the two pins, of one net with no plane, by one connection laid exactly:
+from the center of the first pin's pad through the points X Y (one or
+more, in mm, y up, each relative to PART's origin and turned with it,
+as the points of an area's polygon are) to the center of the second's.
+It runs on LAYER, else on the layer of the first pin's pad (of a hole,
+the top), as wide as W, else as any copper between the two pins (a
+width statement naming them, else the net's, its class's or rule
+track).
+A point after the word via is a via, of rule via, where the track goes
+on to the other signal layer: the bottom from the top, else the top; so
+a track crosses others on the bottom by two vias, and each pin's pad is
+on the layer of its end of the track or is a plated hole, else it is a
+fault.
+The track is laid in the round that lays the net's statements of
+tracks (Blocks), the first of them, after the vias of the planes, and
+it searches nothing: tested with the checker's rules before it is
+kept, one that breaks a rule is not laid and is a fault naming what it
+comes too near, by how much, at which point and on which of its pieces
+(between which of the points), and its two pins are joined by no
+other connection; the router joins the rest of the net as ever:
+.PP
+.nf
+track dsp.board.core.u.99 dsp.board.jtag.j.6 poly 2.6 7.9944
+    3.019 8.4134 3.019 11.7905 10.4 11.7905 11.005 11.185
+    of dsp.board.core.u
+.fi
+.PP
+(on one line) runs data out from its pin of a processor up a gap
+between two capacitors, jogged at its pad's tip onto its lane as the
+reference board has it, and over to the header.
+Copper kept in the lock is laid before it, so a track of another net
+in its way is the fault, until that copper is made anew (delete its
+lines from the lock).
+The lock keeps it as any connection; the statement is among those its
+net's copper was made from, so a change of it makes the net's copper
+anew, and
+.IR pcbcheck (1)
+faults its track missing or changed in the lock.
+A track statement of malformed words, of pins of no one net, of a
+net of a plane, or of a PART that is no part is a fault.
+The parts and their relations stay as ever, written by place
+statements, and the router lays the rest of the copper the ordinary
+way: a track is for what a reference fixes.
+.PP
 An area statement fills a box of a signal layer with copper of a net,
 for current and for heat: the ground round a controller, the wide
 copper at a rectifier's pads.
@@ -894,8 +946,8 @@ One in no other block also routes its nets
 whose other pads are on parts fixed outside any block (ref10m.ocxo.ref,
 from the OCXO's fixed header to the trimmer, is routed with
 ref10m.fctl, and so is a pair with it).
-A statement of tracks (on LAYER PIN PIN, path, fork, width PIN PIN)
-that names a pin of a block with a fixed part, all its other pins of
+A statement of tracks (on LAYER PIN PIN, path, fork, width PIN PIN,
+track) that names a pin of a block with a fixed part, all its other pins of
 that block or of parts fixed outside it (in no block or in another
 block), is laid in that block's round, a plane's net too, the fixed
 parts' pads ends it routes to, never moved: of the pins it names, the
@@ -980,8 +1032,8 @@ from SOURCE's in each run, after SOURCE is laid out.
 The statements of SOURCE about its parts and nets (its blocks, the
 place statements against its own parts, and its ref (of a part, of a
 group in it or of itself), width, path, fork, pair, pass, clear,
-via, on and area statements naming none outside it) hold for the copy,
-renamed, so an area of a part of SOURCE is the copy's part's too;
+via, on, hop, track and area statements naming none outside it) hold
+for the copy, renamed, so an area of a part of SOURCE is the copy's part's too;
 so the copy's parts need no statements of their own, and a statement
 of the copy placing what one of SOURCE's places is a fault, naming the
 part.
@@ -1045,7 +1097,7 @@ All a program needs to tell what is stale is there in plain words.
 A part is listed with its designator, where it stands, the net of each
 of its pads (its turn depends on them) and the statement it was placed
 by; a net with the statements its copper was made from (path, fork, pair, via,
-joined by ;) and, a pad a line, each of its pads as it stood then:
+on, hop, track, joined by ;) and, a pad a line, each of its pads as it stood then:
 its part and name, the part's designator, its center, its size along x
 and y, and its side.
 The copper is kept by connection: a link names the two pads it joins

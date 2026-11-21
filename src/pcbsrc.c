@@ -1019,6 +1019,11 @@ char *pcb_net_words(const struct pcb *b, size_t k)
 			about = !strcmp(st->w[1], b->net[k].name) ||
 				(pcb_pin(b, st->w[1], &at) &&
 				 pcb_net_of(b, at.part, at.pad) == (int)k);
+		} else if (!strcmp(st->w[0], "track") && st->n >= 3) {
+			struct pcb_end at = { 0, 0 };
+
+			about = pcb_pin(b, st->w[1], &at) &&
+				pcb_net_of(b, at.part, at.pad) == (int)k;
 		}
 		if (about) {
 			char *w = pcb_words(st->w, st->n);
@@ -1082,14 +1087,35 @@ static int keys_are(const char *const k[2], const char *a, const char *bb)
 		(!strcmp(k[0], bb) && !strcmp(k[1], a)));
 }
 
+// The word W of statement st, a track statement saying width W
+// (track PIN PIN [on LAYER] width W poly ...), or NULL.
+static const char *track_width_word(const struct pcb_stmt *st)
+{
+	if (strcmp(st->w[0], "track") != 0) {
+		return NULL;
+	}
+	for (int i = 3; i + 1 < st->n && i < 6; i++) {
+		if (!strcmp(st->w[i], "width")) {
+			return st->w[i + 1];
+		}
+	}
+	return NULL;
+}
+
 double pcb_link_width(const struct pcb *b, int n, const char *a, const char *bb)
 {
+	double w = b->net[n].width;
+	int stated = 0;
+
+	// A track statement's width W holds over a width statement's.
 	for (size_t i = 0; i < b->nstmt; i++) {
 		const struct pcb_stmt *st = &b->stmt[i];
+		const char *tw = track_width_word(st);
 		char *k[2] = { NULL, NULL };
 		int hit = 0;
 
-		if (strcmp(st->w[0], "width") != 0 || st->n != 4) {
+		if ((stated || strcmp(st->w[0], "width") != 0 || st->n != 4) &&
+		    !tw) {
 			continue;
 		}
 		k[0] = pin_key(b, st->w[1]);
@@ -1097,11 +1123,15 @@ double pcb_link_width(const struct pcb *b, int n, const char *a, const char *bb)
 		hit = keys_are((const char *const *)k, a, bb);
 		free(k[0]);
 		free(k[1]);
+		if (hit && tw) {
+			return strtod(tw, NULL);
+		}
 		if (hit) {
-			return strtod(st->w[3], NULL);
+			w = strtod(st->w[3], NULL);
+			stated = 1;
 		}
 	}
-	return b->net[n].width;
+	return w;
 }
 
 // The width of the copper that joins pad k of part q on net o, not a
@@ -2497,9 +2527,9 @@ static int copy_alike(struct pcb *b, struct pcb_copy *cp, int tell)
 // Whether statement st of the source is the copy's too, renamed: a
 // block statement of a group in the source; a place statement of a
 // part or group of the source against one of it; a ref, width, path,
-// fork, pair, pass, clear, via, on or area statement naming a part, pin
-// or net of the source (a net the copy has another of) and no part or
-// pin outside it.
+// fork, pair, pass, clear, via, on, area, hop or track statement
+// naming a part, pin or net of the source (a net the copy has another
+// of) and no part or pin outside it.
 static int copied(const struct pcb *b, const struct pcb_copy *cp,
 		  const struct pcb_stmt *st)
 {
@@ -2527,7 +2557,7 @@ static int copied(const struct pcb *b, const struct pcb_copy *cp,
 	    strcmp(k, "pair") != 0 && strcmp(k, "pass") != 0 &&
 	    strcmp(k, "clear") != 0 && strcmp(k, "via") != 0 &&
 	    strcmp(k, "on") != 0 && strcmp(k, "area") != 0 &&
-	    strcmp(k, "hop") != 0) {
+	    strcmp(k, "hop") != 0 && strcmp(k, "track") != 0) {
 		return 0;
 	}
 	for (int i = 1; i < st->n; i++) {
@@ -3401,8 +3431,12 @@ static int thing_box(const struct pcb *b, const char *thing, double box[4])
 static struct pcb_pt poly_at(const struct pcb_region *r,
 			     const struct pcb_part *q, size_t i)
 {
-	struct pcb_pt d = fp_at(q, (struct pcb_pt){ r->poly[2 * i],
-						    r->poly[(2 * i) + 1] });
+	return pcb_part_pt(q, r->poly[2 * i], r->poly[(2 * i) + 1]);
+}
+
+struct pcb_pt pcb_part_pt(const struct pcb_part *q, double x, double y)
+{
+	struct pcb_pt d = fp_at(q, (struct pcb_pt){ x, y });
 
 	return (struct pcb_pt){ q->x + d.x, q->y + d.y };
 }
@@ -3830,6 +3864,210 @@ void pcb_free_on_table(const struct pcb *b, const struct pcb_stmt ***t)
 		free((void *)t[q]);
 	}
 	free((void *)t);
+}
+
+// The form of a track statement, for its faults.
+#define TRACK_WHY 512 // Room for the fault of a track statement.
+#define TRACK_FORM                                                   \
+	"track PIN PIN [on LAYER] [width W] poly X Y [via X Y]... of " \
+	"PART"
+
+void pcb_free_trackst(struct pcb_trackst *t)
+{
+	free(t->xy);
+	free(t->via);
+	t->xy = NULL;
+	t->via = NULL;
+	t->n = 0;
+}
+
+int pcb_trackst_other(const struct pcb *b, int l)
+{
+	return l == 0 ? (int)b->nlayer - 1 : 0;
+}
+
+// Reads the points of track statement st, from word i (after poly) up
+// to its last two words (of PART), into t; returns 0 if they are no
+// pairs of numbers, each pair after the word via or not.
+static int track_points(const struct pcb_stmt *st, int i,
+			struct pcb_trackst *t)
+{
+	size_t room = (size_t)st->n;
+
+	t->xy = pcb_alloc(room * sizeof *t->xy);
+	t->via = pcb_alloc(room);
+	while (i < st->n - 2) {
+		int via = !strcmp(st->w[i], "via");
+
+		i += via;
+		if (i + 1 >= st->n - 2 ||
+		    !numbers(&st->w[i], 2, &t->xy[2 * t->n])) {
+			return 0;
+		}
+		t->via[t->n++] = (char)via;
+		i += 2;
+	}
+	return t->n > 0;
+}
+
+int pcb_trackst(const struct pcb *b, const struct pcb_stmt *st,
+		struct pcb_trackst *t, char *why, size_t len)
+{
+	int i = 3;
+	long q = -1;
+	int k = -1;
+	char scrap[2];
+
+	memset(t, 0, sizeof *t);
+	t->layer = -1;
+	t->w = NAN;
+	if (!why) {
+		why = scrap;
+		len = sizeof scrap;
+	}
+	*why = '\0';
+	if (strcmp(st->w[0], "track") != 0) {
+		return 0;
+	}
+	if (st->n > i + 1 && !strcmp(st->w[i], "on")) {
+		t->layer = pcb_layer(b, st->w[i + 1]);
+		if (t->layer < 0 || b->layer[t->layer].kind != LAYER_SIGNAL) {
+			(void)snprintf(why, len, "track: no signal layer %s",
+				       st->w[i + 1]);
+			return 0;
+		}
+		i += 2;
+	}
+	if (st->n > i + 1 && !strcmp(st->w[i], "width")) {
+		if (!number(st->w[i + 1], &t->w) || !(t->w > 0)) {
+			(void)snprintf(why, len, "track: width %s: no width",
+				       st->w[i + 1]);
+			return 0;
+		}
+		i += 2;
+	}
+	if (st->n < i + 5 || strcmp(st->w[i], "poly") != 0 ||
+	    strcmp(st->w[st->n - 2], "of") != 0 ||
+	    !track_points(st, i + 1, t)) {
+		(void)snprintf(why, len, "%s", TRACK_FORM);
+		pcb_free_trackst(t);
+		return 0;
+	}
+	q = part_named(b, st->w[st->n - 1]);
+	if (q < 0 || !b->part[q].fp) {
+		(void)snprintf(why, len, "track: %s is no part",
+			       st->w[st->n - 1]);
+		pcb_free_trackst(t);
+		return 0;
+	}
+	t->part = (size_t)q;
+	if (!pcb_pin(b, st->w[1], &t->pin[0]) ||
+	    !pcb_pin(b, st->w[2], &t->pin[1]) ||
+	    same_pin(b, t->pin[0], t->pin[1]) ||
+	    (k = pcb_net_of(b, t->pin[0].part, t->pin[0].pad)) < 0 ||
+	    k != pcb_net_of(b, t->pin[1].part, t->pin[1].pad)) {
+		(void)snprintf(why, len, "%s, of two pins of one net",
+			       TRACK_FORM);
+		pcb_free_trackst(t);
+		return 0;
+	}
+	t->net = k;
+	if (b->net[k].plane >= 0) {
+		(void)snprintf(why, len,
+			       "track: %s has a plane; say on LAYER PIN PIN "
+			       "for a track of it",
+			       b->net[k].name);
+		pcb_free_trackst(t);
+		return 0;
+	}
+	return 1;
+}
+
+// Adds point p to run r, its xy with room for it.
+static void run_add(struct pcb_trackrun *r, struct pcb_pt p)
+{
+	r->xy[2 * r->n] = p.x;
+	r->xy[(2 * r->n) + 1] = p.y;
+	r->n++;
+}
+
+int pcb_trackst_runs(const struct pcb *b, const struct pcb_trackst *t,
+		     struct pcb_trackrun *run, size_t *nrun, char *why,
+		     size_t len)
+{
+	const struct pcb_part *q = &b->part[t->part];
+	struct pcb_spot s[2];
+	size_t m = t->n + 2; // The most points of a run.
+	int ly = t->layer;
+
+	for (int k = 0; k < 2; k++) {
+		pcb_spot(b, &b->part[t->pin[k].part], t->pin[k].pad, &s[k]);
+	}
+	if (ly < 0) {
+		ly = s[0].layer >= 0 ? s[0].layer : 0;
+	}
+	*nrun = 1;
+	run[0].layer = ly;
+	run[0].n = 0;
+	run[0].xy = pcb_alloc(2 * m * sizeof *run[0].xy);
+	run_add(&run[0], (struct pcb_pt){ s[0].x, s[0].y });
+	for (size_t i = 0; i < t->n; i++) {
+		struct pcb_pt p =
+			pcb_part_pt(q, t->xy[2 * i], t->xy[(2 * i) + 1]);
+		struct pcb_trackrun *r = &run[*nrun - 1];
+
+		run_add(r, p);
+		if (t->via[i]) {
+			r = &run[(*nrun)++];
+			r->layer = pcb_trackst_other(b, r[-1].layer);
+			r->n = 0;
+			r->xy = pcb_alloc(2 * m * sizeof *r->xy);
+			run_add(r, p);
+		}
+	}
+	run_add(&run[*nrun - 1], (struct pcb_pt){ s[1].x, s[1].y });
+	for (int k = 0; k < 2; k++) {
+		int at = k ? run[*nrun - 1].layer : run[0].layer;
+
+		if (s[k].layer >= 0 && s[k].layer != at) {
+			char *key = pad_key(&b->part[t->pin[k].part],
+					    t->pin[k].pad);
+
+			(void)snprintf(why, len,
+				       "track: the pad %s (%s) is on %s, the "
+				       "track at it on %s; put a via X Y "
+				       "among the points, or say on LAYER",
+				       key, pcb_ref(&b->part[t->pin[k].part]),
+				       b->layer[s[k].layer].name,
+				       b->layer[at].name);
+			free(key);
+			for (size_t i = 0; i < *nrun; i++) {
+				free(run[i].xy);
+			}
+			*nrun = 0;
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Checks the track statements (pcb_trackst); a copy's is told of its
+// source's alone.
+static void read_tracks(struct pcb *b)
+{
+	for (size_t i = 0; i < b->nown; i++) {
+		struct pcb_trackst t;
+		char why[TRACK_WHY];
+
+		if (strcmp(b->stmt[i].w[0], "track") != 0) {
+			continue;
+		}
+		if (pcb_trackst(b, &b->stmt[i], &t, why, sizeof why)) {
+			pcb_free_trackst(&t);
+		} else {
+			pcb_error(b, b->stmt[i].line, "%s", why);
+		}
+	}
 }
 
 // Checks the on statements: on LAYER NET, of a signal layer and a net
@@ -4757,6 +4995,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	net_widths(b);
 	read_widths(b);
 	read_ons(b);
+	read_tracks(b);
 	read_vias(b);
 	loose_parts(b);
 	b->mute = 0;

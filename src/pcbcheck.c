@@ -1112,6 +1112,145 @@ static void check_on(struct check *ck)
 	}
 }
 
+// Whether track u of the lock is run r, layer and points, within ON.
+static int run_is(const struct pcb_track *u, const struct pcb_trackrun *r,
+		  double at[2])
+{
+	size_t n = u->n < r->n ? u->n : r->n;
+
+	at[0] = r->xy[0];
+	at[1] = r->xy[1];
+	for (size_t j = 0; j < n; j++) {
+		if (hypot(u->xy[2 * j] - r->xy[2 * j],
+			  u->xy[(2 * j) + 1] - r->xy[(2 * j) + 1]) > ON) {
+			at[0] = r->xy[2 * j];
+			at[1] = r->xy[(2 * j) + 1];
+			return 0;
+		}
+	}
+	return u->layer == r->layer && u->n == r->n;
+}
+
+// Whether the copper of connection l is the runs of a track statement,
+// nrun of them at run, of width w: its tracks the runs in order, its
+// vias at their joints; the first point that differs goes to at.
+static int link_is(const struct pcb *b, long l, const struct pcb_trackrun *run,
+		   size_t nrun, double w, double at[2])
+{
+	size_t r = 0;
+	size_t v = 0;
+
+	at[0] = run[0].xy[0];
+	at[1] = run[0].xy[1];
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *u = &b->track_[i];
+
+		if (u->link != l) {
+			continue;
+		}
+		if (r >= nrun || fabs(u->w - w) > ON ||
+		    !run_is(u, &run[r], at)) {
+			return 0;
+		}
+		r++;
+	}
+	for (size_t i = 0; i < b->nvia; i++) {
+		const struct pcb_via *u = &b->via[i];
+		int joint = 0;
+
+		if (u->link != l) {
+			continue;
+		}
+		for (size_t k = 0; k + 1 < nrun; k++) {
+			const double *e = &run[k].xy[(2 * run[k].n) - 2];
+
+			joint = joint || hypot(u->x - e[0], u->y - e[1]) <= ON;
+		}
+		if (!joint) {
+			at[0] = u->x;
+			at[1] = u->y;
+			return 0;
+		}
+		v++;
+	}
+	return r == nrun && v + 1 == nrun;
+}
+
+// The track statements (pcb(5)): each a connection of the lock between
+// its two pins whose copper is exactly what it says, else a fault: none
+// joins them, or it is changed.  One whose parts have no place is told
+// by them.
+static void check_tracks(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t s = 0; s < b->nstmt; s++) {
+		const struct pcb_stmt *st = &b->stmt[s];
+		struct pcb_trackst t;
+		struct pcb_trackrun *run = NULL;
+		size_t nrun = 0;
+		char why[LONG_MSG_LEN / 2];
+		char msg[LONG_MSG_LEN];
+		char *k[2] = { NULL, NULL };
+		long l = -1;
+		double at[2] = { 0, 0 };
+
+		if (!pcb_trackst(b, st, &t, NULL, 0)) {
+			continue; // Told by the reader.
+		}
+		if (!b->part[t.pin[0].part].placed ||
+		    !b->part[t.pin[1].part].placed ||
+		    !b->part[t.part].placed) {
+			pcb_free_trackst(&t);
+			continue;
+		}
+		run = pcb_alloc((t.n + 1) * sizeof *run);
+		if (!pcb_trackst_runs(b, &t, run, &nrun, why, sizeof why)) {
+			struct pcb_spot sp;
+
+			pcb_spot(b, &b->part[t.pin[0].part], t.pin[0].pad, &sp);
+			(void)snprintf(msg, sizeof msg, "line %d: %s", st->line,
+				       why);
+			fault(ck, msg, sp.x, sp.y);
+			free(run);
+			pcb_free_trackst(&t);
+			continue;
+		}
+		k[0] = pcb_pad_key(b, t.pin[0].part, t.pin[0].pad);
+		k[1] = pcb_pad_key(b, t.pin[1].part, t.pin[1].pad);
+		for (size_t i = 0; l < 0 && i < b->nlink; i++) {
+			const struct pcb_link *c = &b->link[i];
+
+			if (c->net == t.net && !c->tee &&
+			    ((!strcmp(c->a, k[0]) && !strcmp(c->b, k[1])) ||
+			     (!strcmp(c->a, k[1]) && !strcmp(c->b, k[0])))) {
+				l = (long)i;
+			}
+		}
+		if (l < 0) {
+			(void)snprintf(msg, sizeof msg,
+				       "line %d: no track joins %.300s to "
+				       "%.300s as its track statement says",
+				       st->line, st->w[1], st->w[2]);
+			fault(ck, msg, run[0].xy[0], run[0].xy[1]);
+		} else if (!link_is(b, l, run, nrun,
+				    pcb_link_width(b, t.net, k[0], k[1]), at)) {
+			(void)snprintf(msg, sizeof msg,
+				       "line %d: the track of %.300s to %.300s "
+				       "is not as its track statement says",
+				       st->line, st->w[1], st->w[2]);
+			fault(ck, msg, at[0], at[1]);
+		}
+		for (size_t r = 0; r < nrun; r++) {
+			free(run[r].xy);
+		}
+		free(run);
+		free(k[0]);
+		free(k[1]);
+		pcb_free_trackst(&t);
+	}
+}
+
 // Piece a of copper against the edge: the outline and the cutouts, but
 // for the parts it excepts.
 static void edge_gap(struct check *ck, const struct pcb_piece *a)
@@ -4073,6 +4212,7 @@ int main(int argc, char **argv)
 	check_widths(&ctx);
 	check_closed(&ctx);
 	check_on(&ctx);
+	check_tracks(&ctx);
 	check_silk(&ctx);
 	check_parts(&ctx);
 	check_outline(&ctx);

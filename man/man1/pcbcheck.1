@@ -116,6 +116,12 @@ statement says, but the neck of a pad's via (a track of ps.sw.s runs on
 top where line 131 (on LAYER NET) says bottom), and a track on LAYER
 joins the two pins of each on LAYER PIN PIN (line 133: no track on
 bottom joins ps.mb.j.1 to ps.input.j.3);
+the two pins of each track statement are joined by a connection whose
+copper is exactly what it says, its tracks on their layers through its
+points and its vias, as wide as it says (line 571: no track joins
+dsp.board.core.u.99 to dsp.board.jtag.j.6 as its track statement says;
+or line 571: the track of dsp.board.core.u.99 to dsp.board.jtag.j.6 is
+not as its track statement says, at the first point that differs);
 no track runs in the strip a pass statement closes to its
 net, on any layer
 .RI ( pcb (5):
