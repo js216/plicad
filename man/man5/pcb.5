@@ -417,15 +417,20 @@ track, or on a via of it; with none there, at the other pad, by its via.
 Each layer is routed among its own obstacles: the pads on it, the
 holes, its tracks, and the vias, which stand on every layer.
 No layer is ever chosen for a connection: one that finds no way on its
-layer is a fault that names what is in the way and the statement that
-moves it, for each other signal layer, the pins by the numbers of
-their pads:
+layer is a fault that names what is in the way and the answers, the
+plainest first: move what is in the way or its part, pass to take the
+other side of it, and last the statement that moves the connection to
+another signal layer, the pins by the numbers of their pads, at the
+price of a via at each end:
 .PP
 .nf
 ps.pcb: net ps.ctl.g2: no way from ps.ctl.rg2.2 (R103) to
     ps.sw.q2.1 (Q102) on top, stuck at 31.560 6.530; in the way:
-    ps.sw.s; on bottom ps.ctl.rg2.2 ps.sw.q2.1 moves it to that
-    layer
+    ps.sw.s; move it or its part to open the way, or pass ps.ctl.g2
+    WAY of THING takes the other side of it; last, on bottom
+    ps.ctl.rg2.2 ps.sw.q2.1 moves the connection to that layer at the
+    price of a via at each end: use it for a crossing that cannot be
+    undone on this layer
 .fi
 .PP
 (on one line).

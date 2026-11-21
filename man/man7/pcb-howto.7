@@ -207,11 +207,16 @@ pad as outputs.ch1.gain.rf.1 (R401).
 Faults name what is in the way: both courtyards that overlap, both
 pieces of copper too near and their distance, the part a fixed part is
 not clear of, what blocks a plane via.
+A signal stays on its pads' layer unless a crossing forces it off.
 A net with no way names its two pads, its layer, the point where the
-search stopped, what is in the way there, and the statement that moves
-the connection to another signal layer (on bottom PIN PIN): add it, or
-make room on the layer; no room for a part WAY of its anchor means it ran off the
-board that way.
+search stopped, what is in the way there, and the answers in their
+order: move what is in the way or its part to open the way; else pass
+NET WAY of THING takes the other side of it; last, on LAYER PIN PIN
+moves the connection to another signal layer at the price of a via at
+each end, for a crossing that cannot be undone on this layer, never
+for room the layer has elsewhere.
+No room for a part WAY of its anchor means it ran off the board that
+way.
 The router is plain: the way of a connection longer than 7.4 mm is
 looked for in coarse cells (about 0.06 mm for each 10 mm between its
 ends; the fault tells them), and a gap that fits the track with less

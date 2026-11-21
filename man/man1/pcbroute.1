@@ -321,9 +321,13 @@ pcb(5), pcbplace(1), pcbcheck(1), pcbgerber(1)
 FILE: net NAME: and what failed: no way from PAD to PAD on LAYER, stuck
 at X Y (the point of the search nearest the target, in the last section
 tried, or the joint on the straight line that found no clear place); in
-the way: the part, net, statement or edge nearest that point; on LAYER
-PIN PIN moves it to that layer (for a board of more signal layers than
-one: the statement to add); of a connection routed in sections also:
+the way: the part, net, statement or edge nearest that point; then
+the answers, the plainest first: move it or its part to open the way,
+or pass NET WAY of THING (the part in the way, when it is one) takes
+the other side of it; last, for a board of more signal layers than
+one, on LAYER PIN PIN moves the connection to that layer at the price
+of a via at each end: use it for a crossing that cannot be undone on
+this layer; of a connection routed in sections also:
 its way was looked for in cells of C mm, and a gap with less room to
 spare is found only by chance; or no room for the via of PAD; in the
 way WAY of the pad: WHAT; try: via PIN WAY; exit status 1.

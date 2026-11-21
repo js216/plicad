@@ -1796,38 +1796,64 @@ static const char *in_way(const struct router *rt, const struct conn *cn,
 	return "nothing near";
 }
 
+// The part that who, what is in the way, names (its label, NAME
+// (REF)), or "THING" if it names none.
+static const char *way_part(const struct router *rt, const char *who)
+{
+	for (size_t q = 0; q < rt->b.npart; q++) {
+		const char *n = rt->b.part[q].name;
+		size_t len = strlen(n);
+
+		if (!strncmp(who, n, len) && !strncmp(who + len, " (", 2)) {
+			return n;
+		}
+	}
+	return "THING";
+}
+
 // Tells in stuck where the connection cn from pad a to pad b (to, the
 // words between them) found no way: the point near, what is in the way
-// there, and the statement that moves the connection to another signal
-// layer, if the board has one.
+// there, and the answers, the plainest first: move what is in the way
+// or its part; pass, to take the other side of it; last, if the board
+// has another signal layer, the statement that moves the connection
+// there, at the price of two vias.
 static void tell_stuck(struct router *rt, const struct conn *cn,
 		       const struct pcb_end *a, const struct pcb_end *b,
 		       const char *to, const double near[2])
 {
 	const struct pcb_part *pa = &rt->b.part[a->part];
 	const struct pcb_part *pb = &rt->b.part[b->part];
-	char on[STUCK_LEN / 2] = "";
+	const char *who = in_way(rt, cn, near);
+	char what[STUCK_LEN / 4];
+	char on[STUCK_LEN / 4] = "";
 	size_t len = 0;
 
+	// who may be the label of a part, kept in a buffer of its own.
+	(void)snprintf(what, sizeof what, "%s", who);
 	for (size_t l = 0; l < rt->b.nlayer && len + 1 < sizeof on; l++) {
 		if (rt->b.layer[l].kind == LAYER_SIGNAL &&
 		    (int)l != cn->layer) {
 			len += (size_t)snprintf(on + len, sizeof on - len,
-						"%s%s", len ? "|" : "; on ",
+						"%s%s", len ? "|" : "; last, on ",
 						rt->b.layer[l].name);
 		}
 	}
 	if (len && len + 1 < sizeof on) {
 		(void)snprintf(on + len, sizeof on - len,
-			       " %s.%s %s.%s moves it to that layer", pa->name,
-			       pa->fp->pad[a->pad].name, pb->name,
+			       " %s.%s %s.%s moves the connection to that "
+			       "layer at the price of a via at each end: use "
+			       "it for a crossing that cannot be undone on "
+			       "this layer",
+			       pa->name, pa->fp->pad[a->pad].name, pb->name,
 			       pb->fp->pad[b->pad].name);
 	}
 	(void)snprintf(rt->stuck, sizeof rt->stuck,
-		       "%s %s %s on %s, stuck at %.3f %.3f; in the way: %s%s",
+		       "%s %s %s on %s, stuck at %.3f %.3f; in the way: %s; "
+		       "move it or its part to open the way, or pass %s WAY "
+		       "of %s takes the other side of it%s",
 		       pad_label(rt, a), to, pad_label(rt, b),
-		       rt->b.layer[cn->layer].name, near[0], near[1],
-		       in_way(rt, cn, near), on);
+		       rt->b.layer[cn->layer].name, near[0], near[1], what,
+		       rt->b.net[cn->net].name, way_part(rt, what), on);
 }
 
 // Routes the connection cn of sn from sn->pa to sn->pb in sections,
