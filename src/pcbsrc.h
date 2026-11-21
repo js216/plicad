@@ -8,6 +8,7 @@
 #ifndef PCBSRC_H
 #define PCBSRC_H
 
+#include "pgon.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -107,7 +108,10 @@ struct pcb_layer {
 // copper of its net, which is no plane's for it; or, of area NET on
 // LAYER poly X Y... of PART, the polygon of the npoly points poly (x and
 // y by turns) of the part, its one thing, turned and moved with it as
-// its pads are, and box the polygon's box on the board.
+// its pads are, and box the polygon's box on the board.  Cut, of a
+// region of a plane over things, is its box less the box of each region
+// before it of another net on its layer grown by the clearance
+// (pcb_regions), the region as cut, which a via must stand in whole.
 struct pcb_region {
 	int layer, net, line, whole, open;
 	char *name, *by;
@@ -118,20 +122,24 @@ struct pcb_region {
 	double gap;
 	double *poly;
 	size_t npoly;
+	struct pg_set cut;
 };
 
-// The copper of an area as cells: nx by ny of them, cell wide, the
-// first centered at (x0, y0), each copper whole or not at all;
-// piece[j * nx + i] is -1 where the area is cut (the cell comes within
-// the clearance of copper of another net on its layer, an earlier
-// area's of another net too, or the edge rule of the edge), else the
-// number, from 1, of the piece of copper the cell is of; kept[p] tells
-// whether piece p holds a pad, a hole or a via of the net: a piece that
-// holds none is dropped.
+// How far a plane keeps in from the outline and the cutouts, in mm.
+#define PCB_PLANE_INSET 0.3
+
+// The copper of an area, or of a region of a plane over things, as laid
+// (pcb_areas): cut, its pieces, each one outline and its holes; kept[p]
+// whether piece p is copper.  An area is its polygon or box, cut back by
+// rule edge from the outline and the cutouts, less the clearance round
+// the pads, holes, tracks and vias of other nets on its layer and round
+// the copper of each area before it of another net there; a piece of it
+// that holds no pad, hole or via of its net is dropped.  A region is
+// its box as cut, PCB_PLANE_INSET in from the edge, less the clearance
+// round what is not of its net and round each pad of its net it
+// relieves; every piece of it is copper.
 struct pcb_area {
-	double x0, y0, cell;
-	int nx, ny, npiece;
-	int *piece;
+	struct pg_set cut;
 	char *kept;
 };
 
@@ -378,32 +386,24 @@ void pcb_closed(struct pcb *b);
 // the courtyards of the parts named, or of the groups', or of the pads
 // of the pins, grown by rule planemargin.  For a group laid out alone every region is open, and
 // for a group laid out on the board each of things not all placed in
-// its round: the regions hold on the board.  With tell, the faults: a
-// thing that is no part, group or pin, and a net not of the netlist.
+// its round: the regions hold on the board.  Then each region over
+// things as cut (its cut).  With tell, the faults: a thing that is no
+// part, group or pin, and a net not of the netlist.
 void pcb_regions(struct pcb *b, int tell);
 // Whether the region g of a plane holds the disk at (x, y) of radius r
-// whole: in its box, and clear of the boxes cut from it, each region
-// before it of another net on its layer grown by the clearance.
+// whole: in its box as cut (its cut).
 int pcb_region_holds(const struct pcb *b, const struct pcb_region *g,
 		     double x, double y, double r);
-// The copper of the region g of a plane as boxes, *n of them, that
-// together are its box less the boxes cut from it (pcb_region_holds);
-// freed by the caller.
-double (*pcb_region_rects(const struct pcb *b, const struct pcb_region *g,
-			  size_t *n))[4];
 // The region of the plane of net n on layer l (on any layer, for l < 0)
 // that holds the disk at (x, y) of radius r, or NULL; an area is none.
 const struct pcb_region *pcb_region_at(const struct pcb *b, int n, int l,
 				       double x, double y, double r);
-// The cells of area r (pcb_regions made its box), cut round the copper
-// of the areas before it of other nets on its layer as round the copper
-// of other nets; freed by the caller, piece and kept.
-struct pcb_area pcb_area(const struct pcb *b, const struct pcb_region *r);
-// The box of the cells i0 to i1 of row j of area a, whole.
-void pcb_area_run(const struct pcb_area *a, int j, int i0, int i1,
-		  double t[4]);
-// The piece of the area at (x, y), 0 for none.
-int pcb_area_at(const struct pcb_area *a, double x, double y);
+// The copper of each region of b as laid, by its index: of each area,
+// laid in the order of the source, and with planes of each region of a
+// plane over things; of any other region none (no rings).  Freed by
+// pcb_free_areas.
+struct pcb_area *pcb_areas(const struct pcb *b, int planes);
+void pcb_free_areas(const struct pcb *b, struct pcb_area *a);
 // Whether box c is closed to the tracks of net n.
 int pcb_closed_to(const struct pcb *b, const struct pcb_closed *c, int n);
 // Makes of a box the strip a net passing it on the way (0 right, 1 up,

@@ -763,74 +763,70 @@ static void join_planes(struct check *ck, size_t i, size_t base)
 	}
 }
 
-// Joins the copper of the net of area r, of the cells a, that stands on
-// one piece of it (its nodes from base): a pad by its middle, a via or
-// hole by its center, a track by either end; and notes each piece
-// dropped, which holds no pad, hole or via of the net.
+// Joins the copper of the net of area r, laid as a, that stands on one
+// piece of it (its nodes from base): a pad by its middle, a via or hole
+// by its center, a track by either end; and notes each piece dropped,
+// which holds no pad, hole or via of the net, at a corner of it.
 static void join_area(struct check *ck, const struct pcb_region *r,
 		      const struct pcb_area *a, size_t base)
 {
-	char *told = pcb_alloc((size_t)a->npiece + 1);
-
-	memset(told, 0, (size_t)a->npiece + 1);
 	for (size_t i = 0; i < ck->nitems; i++) {
 		const struct item *it = &ck->items[i];
-		int p = pcb_area_at(a, (it->ax + it->bx) / 2,
-				    (it->ay + it->by) / 2);
-		int q = pcb_area_at(a, it->bx, it->by);
+		long p = -1;
+		long q = -1;
 
 		if (it->net != r->net || r->net < 0 ||
 		    (it->layer >= 0 && it->layer != r->layer)) {
 			continue;
 		}
 		if (!it->rect && it->layer >= 0) {
-			p = pcb_area_at(a, it->ax, it->ay);
-			if (q) {
-				ck->up[find(ck, i)] =
-					find(ck, base + (size_t)q);
-			}
+			p = pg_piece_at(&a->cut, it->ax, it->ay);
+			q = pg_piece_at(&a->cut, it->bx, it->by);
+		} else {
+			p = pg_piece_at(&a->cut, (it->ax + it->bx) / 2,
+					(it->ay + it->by) / 2);
 		}
-		if (p) {
+		if (p >= 0) {
 			ck->up[find(ck, i)] = find(ck, base + (size_t)p);
 		}
+		if (q >= 0) {
+			ck->up[find(ck, i)] = find(ck, base + (size_t)q);
+		}
 	}
-	for (long k = 0; k < (long)a->nx * a->ny; k++) {
-		int p = a->piece[k];
+	for (size_t k = 0; k < a->cut.n; k++) {
+		const struct pg_ring *g = &a->cut.r[k];
 
-		if (p > 0 && !a->kept[p] && !told[p]) {
-			told[p] = 1;
+		if (!g->hole && !a->kept[g->piece]) {
 			printf("%s:%d: note: %s: a piece of it at %.3f %.3f "
 			       "holds no pad of its net, and is dropped\n",
 			       ck->b.file, r->line, r->by,
-			       a->x0 + ((double)(k % a->nx) * a->cell),
-			       a->y0 + ((double)(k / a->nx) * a->cell));
+			       (double)g->p[0].x * PG_UNIT,
+			       (double)g->p[0].y * PG_UNIT);
 		}
 	}
-	free(told);
 }
 
 // Joins the copper each area joins, its nodes after those of ck->up
 // so far, n of them.
 static void join_areas(struct check *ck, size_t n)
 {
+	struct pcb_area *a = pcb_areas(&ck->b, 0);
+
 	for (size_t l = 0; l < ck->b.nregion; l++) {
 		const struct pcb_region *r = &ck->b.region[l];
-		struct pcb_area a;
 
 		if (!r->area) {
 			continue;
 		}
-		a = pcb_area(&ck->b, r);
-		ck->up = pcb_grow(ck->up, n + (size_t)a.npiece + 1,
+		ck->up = pcb_grow(ck->up, n + a[l].cut.npiece + 1,
 				  sizeof *ck->up);
-		for (size_t k = n; k <= n + (size_t)a.npiece; k++) {
+		for (size_t k = n; k <= n + a[l].cut.npiece; k++) {
 			ck->up[k] = k;
 		}
-		join_area(ck, r, &a, n);
-		n += (size_t)a.npiece + 1;
-		free(a.piece);
-		free(a.kept);
+		join_area(ck, r, &a[l], n);
+		n += a[l].cut.npiece + 1;
 	}
+	pcb_free_areas(&ck->b, a);
 }
 
 // A via of a plane's net that no copper joins to a region of the plane:
@@ -1004,14 +1000,11 @@ static void check_shorts(struct check *ck)
 }
 
 // Whether regions o and r, of one net on one layer, overlap, as they
-// are cut round the regions before them (pcb_region_rects).
+// are cut round the regions before them (their cut).
 static int regions_meet(const struct check *ck, const struct pcb_region *o,
 			const struct pcb_region *r)
 {
-	size_t m = 0;
-	size_t n = 0;
-	double(*a)[4] = NULL;
-	double(*c)[4] = NULL;
+	struct pg_set both = { NULL, 0, 0 };
 	int meet = 0;
 
 	if (o->net != r->net || o->layer != r->layer || o->area || r->area ||
@@ -1019,16 +1012,10 @@ static int regions_meet(const struct check *ck, const struct pcb_region *o,
 	    o->box[1] >= r->box[3] || r->box[1] >= o->box[3]) {
 		return 0;
 	}
-	a = pcb_region_rects(&ck->b, o, &m);
-	c = pcb_region_rects(&ck->b, r, &n);
-	for (size_t i = 0; !meet && i < m; i++) {
-		for (size_t j = 0; !meet && j < n; j++) {
-			meet = a[i][0] < c[j][2] && c[j][0] < a[i][2] &&
-			       a[i][1] < c[j][3] && c[j][1] < a[i][3];
-		}
-	}
-	free(a);
-	free(c);
+	(void)ck;
+	both = pg_op(&o->cut, &r->cut, PG_COMMON);
+	meet = both.n > 0;
+	pg_free(&both);
 	return meet;
 }
 

@@ -189,7 +189,8 @@ A net may have regions on several layers.
 .PP
 The regions of a layer are laid in the order of the source: a region
 is cut by rule clearance round the box of each region of another net
-before it on its layer, so no two of them ever overlap, and a
+before it on its layer (the box grown by the clearance, its corners
+round), so no two of them ever overlap, and a
 statement may name generous things, a group, a wide rule planemargin,
 the later region filling up to its neighbor and no farther:
 .PP
@@ -516,9 +517,19 @@ area +19VDC on bottom over ps.fan.j.1 ps.pos.u.1 1.2
 fills the ground round the fan connector's ground pin and the
 capacitor's, and +19VDC the rest of its box, round them; the earlier
 statement has the copper both boxes reach.
-An area is copper in whole cells of 0.05 mm, each at least rule
-clearance from copper of another net (and rule edge from the edge),
-so its edges step by a cell.
+An area, and a region of a plane, is drawn as what it is: each piece
+of it one outline and the outlines of its holes.
+Its outline is its box's (or its polygon's), cut back by rule edge
+from the outline of the board and the cutouts (a region by 0.3 mm), and
+cut by the clearance round the copper of each other net on its layer,
+true to its shape: round a pad its shape grown by the clearance, its
+corners round; along a track a stadium of the track's width and the
+clearance on each side; round a via or a hole a circle; round an area
+before it its copper grown by the clearance.
+An arc of these is drawn as chords that stand off it by at most 0.01
+mm, never inside it, so nothing comes nearer than the clearance.
+A neck of an area narrower than rule track is copper as any other and
+joins what it reaches.
 An area naming no signal layer, no net, or a thing that is no pin,
 part or group is a fault.
 .PP
@@ -537,8 +548,8 @@ area +6V_UNREG on top poly -0.21 -0.55 -7.32 -0.55 -7.32 -3.98
 .fi
 .PP
 (on one line).
-It takes no GAP; its cells are those whose middles stand in the
-polygon, and it is cut and laid as any area: round the copper of
+It takes no GAP; its copper is the polygon's, and it is cut and laid
+as any area: round the copper of
 other nets and of the areas of other nets before it, the edge rule
 from the edge, the pads of its net solid in it, a piece with no pad,
 hole or via of its net dropped.

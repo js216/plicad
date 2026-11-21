@@ -36,11 +36,12 @@ B.Mask, B.Paste, B.Silkscreen, B.Courtyard, Edge.Cuts, Drill), so a
 viewer knows it by
 what it is, not by its name.
 The records of a part are bracketed by its name, and those of a net by
-its; a plane is a zone of its net, and each region of a plane laid
-over things (pcb(5)) a zone of its own, its boxes cut to the outline,
-as is each area of a signal layer, drawn as
+its; a plane is a zone of its net, and each piece of the regions of a
+plane laid over things (pcb(5)), and of the areas of a signal layer,
+a zone of its own, drawn as
 .IR pcbgerber (1)
-draws them;
+draws them: its outline a dark polygon, and each of its holes a clear
+one after it;
 each part's box is named, for
 .IR pcbview (1).
 A designator on the silkscreen is a text record of its part, where

@@ -12,8 +12,6 @@
 #include <string.h>
 
 #define PI 3.14159265358979323846
-#define PLANE_INSET 0.3 // How far a plane keeps in from the outline, in mm.
-#define SAME_PLOT 1e-6 // Edges closer than this are one, in mm.
 #define MASK_GROW 0.05 // How far the mask opens round a pad, in mm.
 enum {
 	RECT_PTS = 5, // The points of the outline of a rectangle, closed.
@@ -26,6 +24,7 @@ struct plotter {
 	const struct pcb *b;
 	const struct pcb_plot *p;
 	void *ctx;
+	struct pcb_area *pour; // The areas and regions as laid, pcb_areas.
 };
 
 // A layer of the pads of one side: its file, how far each pad grows on
@@ -129,7 +128,7 @@ static const char *copper_pos(const struct pcb *b, int l)
 	return l == (int)b->nlayer - 1 ? "Bot" : "Inr";
 }
 
-// The copper of a region of a plane: its boxes (pcb_region_rects).
+// The copper of a whole plane: its box, cut to the outline.
 struct reg {
 	const struct pcb_region *r;
 	double (*rect)[4];
@@ -210,70 +209,144 @@ static void plane_tracks(const struct plotter *pl, const struct reg *rg)
 	}
 }
 
-// Area r as the copper of its pieces kept (pcb_area), which never
-// comes within the clearance of copper of another net, so nothing is
-// cleared from it: each run of its cells along x, a rectangle, one run
-// grown by those of the rows above it that are as long.
-static void area(const struct plotter *pl, const struct pcb_region *r)
+// A piece of copper of a pour of a layer: its net's name, the set of the
+// net's pieces it is of, its first ring (its outline) and how many
+// outlines of other pieces it lies inside.
+struct pour_piece {
+	const char *net;
+	const struct pg_set *set;
+	size_t ring;
+	size_t depth;
+};
+
+static int by_depth(const void *a, const void *c)
 {
-	struct pcb_area a = pcb_area(pl->b, r);
-	double(*run)[4] = pcb_alloc((((size_t)a.nx * (size_t)a.ny) + 1) *
-				    sizeof *run);
-	size_t n = 0;
+	const struct pour_piece *x = a;
+	const struct pour_piece *y = c;
 
-	for (int j = 0; j < a.ny; j++) {
-		const int *cell = a.piece + ((size_t)j * (size_t)a.nx);
+	if (x->depth != y->depth) {
+		return (x->depth > y->depth) - (x->depth < y->depth);
+	}
+	if (x->set != y->set) {
+		return (x->set > y->set) - (x->set < y->set);
+	}
+	return (x->ring > y->ring) - (x->ring < y->ring);
+}
 
-		for (int i = 0; i < a.nx; i++) {
-			int i0 = i;
-			double t[4];
-			size_t k = 0;
+// Draws ring g, closed, as a region.
+static void ring(const struct plotter *pl, const struct pg_ring *g)
+{
+	double *xy = pg_ring_xy(g);
 
-			if (cell[i] <= 0 || !a.kept[cell[i]]) {
-				continue;
+	pl->p->region(pl->ctx, xy, g->n + 1);
+	free(xy);
+}
+
+// The areas and the regions of planes over things on layer l, as laid
+// (pcb_areas): of each net the pieces kept of all of them, one copper,
+// each piece its outline dark and its holes clear, under its net; the
+// pieces that lie in the holes of others after them, so no hole clears
+// copper of another piece.
+static void pours(const struct plotter *pl, int l)
+{
+	const struct pcb *b = pl->b;
+	struct pg_set *net = pcb_alloc((b->nregion + 1) * sizeof *net);
+	const char **name = pcb_alloc((b->nregion + 1) * sizeof *name);
+	struct pour_piece *pc = NULL;
+	size_t nnet = 0;
+	size_t npc = 0;
+
+	for (size_t i = 0; i < b->nregion; i++) {
+		const struct pcb_region *r = &b->region[i];
+		struct pg_set all = { NULL, 0, 0 };
+		struct pg_set none = { NULL, 0, 0 };
+		int seen = r->layer != l || !pl->pour[i].cut.n;
+
+		// Each net once, at its first region of the layer.
+		for (size_t j = 0; !seen && j < i; j++) {
+			seen = b->region[j].layer == l && pl->pour[j].cut.n &&
+			       !strcmp(b->region[j].name, r->name);
+		}
+		if (seen) {
+			continue;
+		}
+		for (size_t j = i; j < b->nregion; j++) {
+			const struct pcb_area *a = &pl->pour[j];
+
+			for (size_t k = 0; b->region[j].layer == l &&
+					   !strcmp(b->region[j].name, r->name) &&
+					   k < a->cut.n;
+			     k++) {
+				struct pg_set one = { &a->cut.r[k], 1, 0 };
+
+				if (a->kept[a->cut.r[k].piece]) {
+					pg_add(&all, &one);
+				}
 			}
-			while (i + 1 < a.nx && cell[i + 1] > 0 &&
-			       a.kept[cell[i + 1]]) {
-				i++;
-			}
-			pcb_area_run(&a, j, i0, i, t);
-			while (k < n && (fabs(run[k][0] - t[0]) > SAME_PLOT ||
-					 fabs(run[k][2] - t[2]) > SAME_PLOT ||
-					 fabs(run[k][3] - t[1]) > SAME_PLOT)) {
-				k++;
-			}
-			if (k < n) {
-				run[k][3] = t[3];
-			} else {
-				memcpy(run[n++], t, sizeof *run);
+		}
+		name[nnet] = r->name;
+		net[nnet++] = pg_op(&all, &none, PG_UNION);
+		pg_free(&all);
+	}
+	for (size_t k = 0; k < nnet; k++) {
+		pc = pcb_grow(pc, npc + net[k].npiece, sizeof *pc);
+		for (size_t i = 0; i < net[k].n; i++) {
+			if (!net[k].r[i].hole) {
+				pc[npc++] = (struct pour_piece){ name[k],
+								 &net[k], i,
+								 0 };
 			}
 		}
 	}
-	pl->p->net(pl->ctx, r->name);
-	for (size_t k = 0; k < n; k++) {
-		double xy[2 * RECT_PTS];
+	for (size_t i = 0; i < npc; i++) {
+		const struct pg_pt *at = &pc[i].set->r[pc[i].ring].p[0];
 
-		box_outline(run[k], xy);
-		pl->p->region(pl->ctx, xy, RECT_PTS);
+		for (size_t j = 0; j < npc; j++) {
+			pc[i].depth += j != i &&
+				       pg_in_ring(&pc[j].set->r[pc[j].ring],
+						  (double)at->x * PG_UNIT,
+						  (double)at->y * PG_UNIT);
+		}
 	}
-	pl->p->net(pl->ctx, NULL);
-	free(run);
-	free(a.piece);
-	free(a.kept);
+	if (npc) {
+		qsort(pc, npc, sizeof *pc, by_depth);
+	}
+	for (size_t i = 0; i < npc; i++) {
+		const struct pg_set *s = pc[i].set;
+		size_t h = pc[i].ring + 1;
+
+		pl->p->net(pl->ctx, pc[i].net);
+		ring(pl, &s->r[pc[i].ring]);
+		if (h < s->n && s->r[h].hole) {
+			pl->p->dark(pl->ctx, 0);
+			for (; h < s->n && s->r[h].hole; h++) {
+				ring(pl, &s->r[h]);
+			}
+		}
+		pl->p->net(pl->ctx, NULL);
+		pl->p->dark(pl->ctx, 1);
+	}
+	for (size_t k = 0; k < nnet; k++) {
+		pg_free(&net[k]);
+	}
+	free(net);
+	free((void *)name);
+	free(pc);
 }
 
-// The region r of a plane, of its net: its box less the boxes cut from
-// it (pcb_region_rects), cut to the outline PLANE_INSET in, cleared
-// round the cutouts by as much and round what is not of its net.
+// The whole plane r, of its net: the layer cut to the outline
+// PCB_PLANE_INSET in, cleared round the cutouts by as much and round
+// what is not of its net.
 static void plane(const struct plotter *pl, const struct pcb_region *r)
 {
 	const struct pcb *b = pl->b;
 	const struct pcb_plot *p = pl->p;
-	const double in = PLANE_INSET;
+	const double in = PCB_PLANE_INSET;
 	struct reg rg = { r, NULL, 0 };
-	size_t n = 0;
+	size_t n = 1;
 
-	rg.rect = pcb_region_rects(b, r, &n);
+	rg.rect = pcb_alloc(sizeof *rg.rect);
+	memcpy(rg.rect[0], r->box, sizeof rg.rect[0]);
 	for (size_t i = 0; i < n; i++) {
 		double *t = rg.rect[rg.n];
 
@@ -380,14 +453,11 @@ static void copper(const struct plotter *pl, int l)
 	(void)snprintf(fn, sizeof fn, "Copper,L%d,%s", l + 1, copper_pos(b, l));
 	p->begin(pl->ctx, (struct plot_file){ b->layer[l].name, fn });
 	for (size_t i = 0; i < b->nregion; i++) {
-		if (b->region[i].layer == l && !b->region[i].open) {
-			if (b->region[i].area) {
-				area(pl, &b->region[i]);
-			} else {
-				plane(pl, &b->region[i]);
-			}
+		if (b->region[i].layer == l && b->region[i].whole) {
+			plane(pl, &b->region[i]);
 		}
 	}
+	pours(pl, l);
 	layer_pads(pl, l);
 	for (size_t i = 0; i < b->ntrack; i++) {
 		const struct pcb_track *t = &b->track_[i];
@@ -538,11 +608,12 @@ static void silk(const struct plotter *pl, int bottom)
 
 void pcb_plot(const struct pcb *b, const struct pcb_plot *p, void *ctx)
 {
-	struct plotter pl = { b, p, ctx };
+	struct plotter pl = { b, p, ctx, pcb_areas(b, 1) };
 
 	for (size_t l = 0; l < b->nlayer; l++) {
 		copper(&pl, (int)l);
 	}
+	pcb_free_areas(b, pl.pour);
 	side_pads(&pl, &top_mask);
 	side_pads(&pl, &top_paste);
 	side_pads(&pl, &bottom_mask);
