@@ -4305,6 +4305,9 @@ static void read_via_by(struct pcb *b, const struct pcb_stmt *st)
 			  st->w[1], st->w[3]);
 		return;
 	}
+	// Two pads of one pin join inside the part (pcbfp(5)): the tab
+	// takes the via of its lead with no statement.
+	joined = same_pin(b, p[0], p[1]);
 	for (size_t i = 0; i < b->nstmt; i++) {
 		const struct pcb_stmt *o = &b->stmt[i];
 		struct pcb_end e = { 0, 0 };

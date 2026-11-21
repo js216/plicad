@@ -894,6 +894,23 @@ static void check_silk(struct check *ck)
 	free(ss.t);
 }
 
+// Whether pieces i and j of copper are two pads of one pin of one part
+// (a tab and a lead of one number), which join inside the part
+// (pcbfp(5)).
+static int one_pin(const struct check *ck, size_t i, size_t j)
+{
+	const struct pcb_piece *a = &ck->items[i];
+	const struct pcb_piece *b = &ck->items[j];
+	const struct fp *f = NULL;
+
+	if (a->part < 0 || a->part != b->part || a->pad < 0 || b->pad < 0 ||
+	    a->pad == b->pad || a->via || b->via) {
+		return 0;
+	}
+	f = ck->b.part[a->part].fp;
+	return !strcmp(f->pad[a->pad].name, f->pad[b->pad].name);
+}
+
 // Joins pieces i and j of copper that touch; tells them if they are of
 // two nets and nearer than the clearance.
 static void pair_gap(struct check *ck, size_t i, size_t j)
@@ -1377,6 +1394,9 @@ static void check_copper(struct check *ck)
 	for (size_t i = 0; i < ck->nitems; i++) {
 		for (size_t j = i + 1; j < ck->nitems; j++) {
 			pair_gap(ck, i, j);
+			if (one_pin(ck, i, j)) {
+				ck->up[find(ck, i)] = find(ck, j);
+			}
 		}
 		join_planes(ck, i, base);
 		edge_gap(ck, &ck->items[i]);
@@ -2361,7 +2381,7 @@ static void split_segment(struct check *ck, size_t first, const double *a,
 }
 
 // Joins the pads of net n to the first nodes, the points of its tracks,
-// that lie in them.
+// that lie in them, and the pads of one pin to each other.
 static void pad_nodes(struct check *ck, int n, size_t first)
 {
 	for (size_t q = 0; q < ck->b.npart; q++) {
@@ -2380,6 +2400,18 @@ static void pad_nodes(struct check *ck, int n, size_t first)
 				if (pcb_spot_dist(&s, ck->nodes[i].x,
 						  ck->nodes[i].y) <= SLACK) {
 					join(ck, c, i);
+				}
+			}
+			// The pads of one pin join inside the part, by no
+			// copper of the board (pcbfp(5)).
+			for (size_t i = first; i < c; i++) {
+				const struct node *o = &ck->nodes[i];
+
+				if (o->part == (long)q && o->pad >= 0 &&
+				    !strcmp(p->fp->pad[o->pad].name,
+					    p->fp->pad[k].name)) {
+					join(ck, c, i);
+					ck->elen[ck->nedges - 1] = 0;
 				}
 			}
 		}
@@ -2418,6 +2450,24 @@ static void net_graph(struct check *ck, int n)
 		for (size_t j = 0; t->net == n && j < t->n; j++) {
 			node_at(ck, t->xy[2 * j], t->xy[(2 * j) + 1], -1, -1,
 				0);
+		}
+	}
+	// The middle of a plated hole of the net, on every layer, is such a
+	// point too: a track across it reaches it, as a lead's track across
+	// the hole of another lead of its pin.
+	for (size_t q = 0; q < ck->b.npart; q++) {
+		const struct pcb_part *p = &ck->b.part[q];
+
+		for (size_t k = 0; p->placed && p->fp && k < p->fp->npad; k++) {
+			struct pcb_spot s;
+
+			if (pcb_net_of(&ck->b, q, k) != n) {
+				continue;
+			}
+			pcb_spot(&ck->b, p, k, &s);
+			if (s.layer < 0) {
+				(void)node_at(ck, s.x, s.y, -1, -1, 0);
+			}
 		}
 	}
 	first = ck->nnodes; // The points of the tracks are the nodes before.

@@ -42,7 +42,14 @@ obstacle for them, an area is cut round it, and
 .IR pcbcheck (1)
 faults a track found there, naming the hole.
 A hole without keep keeps nothing but its copper clear.
-The pads of one name are one pin and join inside the part.
+The pads of one name are one pin and join inside the part: copper that
+reaches one of them reaches the others, for
+.IR pcbroute (1)
+and
+.IR pcbcheck (1)
+alike, so no track of the board joins them, and one shares the via of
+another with no statement to join them (via PIN/2 by PIN/1,
+.IR pcb (5)).
 The courtyard keeps the parts of its side off: no two courtyards on
 one side may overlap.
 A silk line, of width W, goes on the silkscreen of the part's side.

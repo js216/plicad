@@ -2461,6 +2461,17 @@ static int told_way(struct router *rt, struct net_ends *ne, int ok)
 	return 0;
 }
 
+// Whether pads a and c are two of one pin of one part (a tab and a lead
+// of one number).
+static int one_pin(const struct router *rt, struct pcb_end a,
+		   struct pcb_end c)
+{
+	const struct fp *f = rt->b.part[a.part].fp;
+
+	return a.part == c.part && a.pad != c.pad &&
+	       !strcmp(f->pad[a.pad].name, f->pad[c.pad].name);
+}
+
 // Merges the groups of ends x and y of ne, joined by a connection.
 static int merge(struct net_ends *ne, size_t x, size_t y)
 {
@@ -2487,6 +2498,14 @@ static void groups(const struct router *rt, struct net_ends *ne)
 	for (size_t j = 0; j < m; j++) {
 		ne->g[j] = j;
 		key[j] = pcb_pad_key(&rt->b, ne->e[j].part, ne->e[j].pad);
+	}
+	// The pads of one pin join inside the part (pcbfp(5)).
+	for (size_t j = 0; j < m; j++) {
+		for (size_t i = 0; i < j; i++) {
+			if (one_pin(rt, ne->e[i], ne->e[j])) {
+				(void)merge(ne, i, j);
+			}
+		}
 	}
 	for (int changed = 1; changed;) {
 		changed = 0;
@@ -5168,6 +5187,8 @@ static int blocks_pad(const struct router *rt, int n, const char *key,
 	return 1;
 }
 
+static int pin_on_plane(const struct router *rt, int n, struct pcb_end p);
+
 // Gives pad e of plane net n its via, or on the plane's own layer its
 // neck if it needs one; with no room for the via, if join, joins it to
 // its net's copper that has one (join_plane).  Returns 0 if it finds
@@ -5217,6 +5238,10 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 			   (join && decap_way(rt, n, key))) {
 			// The track of a capacitor to its pin is the way of
 			// the one of them with no room.
+			ok = 1;
+		} else if (pin_on_plane(rt, n, *e)) {
+			// Another pad of its pin reaches the plane, joined to
+			// it inside the part.
 			ok = 1;
 		} else if (!join) {
 			ok = 0;
@@ -5270,12 +5295,12 @@ static void vias(struct router *rt, int n, int join)
 	}
 }
 
-// Whether a pad of the pin of p (with one, pad p alone), of plane net
-// n, reaches its plane itself: a hole, a pad in the pour, or a pad with
-// a via of its own; a pin of a part not placed, or of another block, is
-// not told.
-static int pin_on_plane(const struct router *rt, int n, struct pcb_end p,
-			int one)
+// Whether a pad of the pin of p, of plane net n, reaches its plane
+// itself: a hole, a pad in the pour, or a pad with a via of its own; the
+// pads of one pin join inside the part (pcbfp(5)), so PIN/N reaches it
+// by any pad of its pin.  A pin of a part not placed, or of another
+// block, is not told.
+static int pin_on_plane(const struct router *rt, int n, struct pcb_end p)
 {
 	const struct pcb_part *q = &rt->b.part[p.part];
 	int on = 0;
@@ -5287,9 +5312,7 @@ static int pin_on_plane(const struct router *rt, int n, struct pcb_end p,
 		struct pcb_spot sp;
 		char *key = NULL;
 
-		if (one ? k != p.pad :
-			  strcmp(q->fp->pad[k].name, q->fp->pad[p.pad].name) !=
-				  0) {
+		if (strcmp(q->fp->pad[k].name, q->fp->pad[p.pad].name) != 0) {
 			continue;
 		}
 		pcb_spot(&rt->b, q, k, &sp);
@@ -5316,7 +5339,7 @@ static void by_faults(struct router *rt)
 		}
 		n = pcb_net_of(&rt->b, p.part, p.pad);
 		if (n < 0 || rt->b.net[n].plane < 0 ||
-		    pin_on_plane(rt, n, p, pcb_one_pad(st->w[3]))) {
+		    pin_on_plane(rt, n, p)) {
 			continue;
 		}
 		pcb_error(&rt->b, st->line,

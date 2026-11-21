@@ -21,6 +21,11 @@ all of them; PART.PIN/N names its N-th pad alone, as the lock names it
 (power.pos5.reg.2/2), so a via statement turns the via of the tab
 alone (via power.pos5.reg.2/2 down), or gives one pad of it no via of
 its own (via PIN/N by PIN2).
+The pads of one pin are joined inside the part
+.RI ( pcbfp (5)):
+a net that reaches one reaches the others, no track joins them, and
+via power.pos5.reg.2/2 by power.pos5.reg.2/1 gives the tab the lead's
+via with no statement to join the two.
 The netlist, the output of schnet, lists every name.
 .PP
 A statement a line, words separated by blanks; # starts a comment.
@@ -637,8 +642,9 @@ beside them.
 It is a fault that PIN and PIN2 are of different nets, that PIN2 is
 itself by another pin (no chains: name the pin whose via it shares),
 that no statement names the two (via PIN by PIN2: no statement joins
-them; write one (decap/on/track)), and, of the router, that PIN2 ends
-with no via to the plane; pcbcheck(1) faults a PIN its copper does not
+them; write one (decap/on/track)), but for two pads of one pin, joined
+inside the part, and, of the router, that PIN2 ends with no via to the
+plane, by any pad of its pin; pcbcheck(1) faults a PIN its copper does not
 join to PIN2's, as any pad not joined to the rest.
 A via statement of other words, or a DIST that is no such length, is a
 fault.
