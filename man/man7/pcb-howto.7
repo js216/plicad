@@ -154,7 +154,8 @@ A fine escape the router would not find, lines 0.2 mm apart up a gap
 between the pads of fine parts, is copied by track PIN PIN [on LAYER]
 [width W] poly X Y [via X Y]... of PART, the reference's segments
 turned into points of the part's frame, laid exactly before the router
-joins the rest (pcb(5)).
+joins the rest (pcb(5)); a reference's via of a pad, off the line out
+of it, by via PIN at DX DY of PART.
 A layout of one's own is written in relations (of, from, near).
 A reference whose designators are smaller than 0.8 mm is copied with
 rule refsize at its size, once, a note beside it naming the reference;
@@ -341,6 +342,7 @@ pass NET WAY of THING [to THING]      the net passes the cutout [N],
 width NET W | width PIN PIN W         track width, net or one stretch
 class CLASS width W                   track width of a class of nets
 via PIN WAY [DIST]                    the way its via goes, and how far
+via PIN at DX DY of PART              its via exactly there, in PART's frame
 on LAYER NET | on LAYER PIN PIN       the net's tracks, or the track
                                       between two pins, on that layer
 hop NET under NET2... | hop PIN PIN under NET2...

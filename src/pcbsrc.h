@@ -469,6 +469,14 @@ void pcb_free_on_table(const struct pcb *b, const struct pcb_stmt ***t);
 // for none or no number above 0 and below VIA_DIST_MAX.
 #define VIA_DIST_MAX 10.0
 double pcb_via_dist(const struct pcb_stmt *st);
+// Whether st is a via statement of a form that is one: via PIN WAY, via
+// PIN WAY DIST, or via PIN at DX DY of PART.
+int pcb_is_via(const struct pcb_stmt *st);
+// The place on the board of the via of via PIN at DX DY of PART: the
+// point DX DY of PART's frame (pcb_part_pt), into *p; returns 0 if st
+// is none of that form, of numbers and a part placed.
+int pcb_via_point(const struct pcb *b, const struct pcb_stmt *st,
+		  struct pcb_pt *p);
 // The zone gap of layer l: its rule zonegap D on LAYER, else the
 // board's.
 double pcb_zonegap(const struct pcb *b, int l);

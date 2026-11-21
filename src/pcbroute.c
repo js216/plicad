@@ -188,7 +188,7 @@ enum {
 enum {
 	LABEL_LEN = 1100, // Room for a part's label,
 	PAD_LABEL_LEN = 1200, // for a pad's,
-	VIA_WHERE_LEN = 64, // for where a via was looked for,
+	VIA_WHERE_LEN = 160, // for where a via was looked for,
 	STUCK_LEN = 6000, // and for where a connection got stuck.
 	WHO_STEPS = 40 // The cells out a stuck track looks for what is in its way.
 };
@@ -4536,7 +4536,8 @@ static int decap_way(const struct router *rt, int n, const char *key)
 
 // A pad of a plane net that wants a via: its end, its spot, its part,
 // the width of its neck, the way the source says (-1 for none) and the
-// distance it says (NAN for none).
+// distance it says (NAN for none); of via PIN at DX DY of PART, its
+// statement, else NULL, and the place it says.
 struct via_pad {
 	const struct pcb_end *e;
 	struct pcb_spot s;
@@ -4545,6 +4546,8 @@ struct via_pad {
 	int want;
 	int net;
 	double dist;
+	const struct pcb_stmt *at;
+	struct pcb_pt pt;
 };
 
 // Whether the pad of vp has a pin with a hole too, which needs no via.
@@ -4562,22 +4565,27 @@ static int holed(const struct via_pad *vp)
 }
 
 // The way a via statement says the via of the pad of vp goes, or -1;
-// its distance, if it says one, into vp->dist, else NAN.
+// its distance, if it says one, into vp->dist, else NAN; of via PIN at
+// DX DY of PART, the statement into vp->at and its place into vp->pt.
 static int via_way(const struct router *rt, struct via_pad *vp)
 {
 	int want = -1;
 
 	vp->dist = NAN;
+	vp->at = NULL;
 	for (size_t i = 0; i < rt->b.nstmt; i++) {
 		const struct pcb_stmt *st = &rt->b.stmt[i];
 		struct pcb_end at = { 0, 0 };
 
-		if (!strcmp(st->w[0], "via") && (st->n == 3 || st->n == 4) &&
-		    pcb_pin(&rt->b, st->w[1], &at) && at.part == vp->e->part &&
+		if (pcb_is_via(st) && pcb_pin(&rt->b, st->w[1], &at) &&
+		    at.part == vp->e->part &&
 		    !strcmp(vp->q->fp->pad[at.pad].name,
 			    vp->q->fp->pad[vp->e->pad].name)) {
-			want = way_word(st->w[2]);
+			int exactly = pcb_via_point(&rt->b, st, &vp->pt);
+
+			want = exactly ? -1 : way_word(st->w[2]);
 			vp->dist = st->n == 4 ? pcb_via_dist(st) : NAN;
+			vp->at = exactly ? st : NULL;
 		}
 	}
 	return want;
@@ -4654,9 +4662,40 @@ static double via_along(const struct router *rt, const struct via_pad *vp,
 	return FAR;
 }
 
+// Whether the via at (x, y) of the pad of vp, and its neck straight
+// from the pad, keep every rule (as free_at and neck_clear hold them);
+// else 0, the rule broken, by how much and where into who, of
+// PAD_LABEL_LEN.
+static int via_here(const struct router *rt, const struct via_pad *vp,
+		    const double at[2], char *who)
+{
+	struct pcb_breach br;
+	struct pcb_seg dot = { { at[0], at[1] }, { at[0], at[1] } };
+	struct pcb_seg sg = { { vp->s.x, vp->s.y }, { at[0], at[1] } };
+	struct pcb_piece v = pcb_new_piece(vp->net, -1, dot, rt->b.via_dia);
+	struct pcb_piece p = pcb_new_piece(vp->net, vp->s.layer, sg, vp->w);
+	const char *by = "";
+
+	memset(&br, 0, sizeof br);
+	if (!pcb_piece_legal(&rt->b, &v, !alone(rt), &br) ||
+	    !pcb_piece_legal(&rt->b, &p, !alone(rt), &br)) {
+		char text[PAD_LABEL_LEN];
+
+		pcb_breach_text(&br, text, sizeof text);
+		(void)snprintf(who, PAD_LABEL_LEN, "it %.1100s", text);
+		return 0;
+	}
+	if (!neck_clear(rt, vp, at, &by)) {
+		(void)snprintf(who, PAD_LABEL_LEN, "%s", by);
+		return 0;
+	}
+	return 1;
+}
+
 // The place of the via of the pad of vp at the distance its via
-// statement says, out along its way, into at, if it is clear there;
-// else 0, what is in the way there into who, of PAD_LABEL_LEN.
+// statement says, out along its way, or at the point it says, into at,
+// if it is clear there; else 0, what is in the way there into who, of
+// PAD_LABEL_LEN.
 static int via_at(const struct router *rt, const struct via_pad *vp,
 		  double at[2], char *who)
 {
@@ -4666,6 +4705,11 @@ static int via_at(const struct router *rt, const struct via_pad *vp,
 			     -1, vp->net };
 	const char *by = "";
 
+	if (vp->at) {
+		at[0] = vp->pt.x;
+		at[1] = vp->pt.y;
+		return via_here(rt, vp, at, who);
+	}
 	at[0] = v.x;
 	at[1] = v.y;
 	if (free_at(rt, &v, &by) && neck_clear(rt, vp, at, &by)) {
@@ -4678,22 +4722,28 @@ static int via_at(const struct router *rt, const struct via_pad *vp,
 // Whether the via statement of the pad of vp says where its via stands.
 static int exact(const struct via_pad *vp)
 {
-	return vp->want >= 0 && isfinite(vp->dist);
+	return vp->at || (vp->want >= 0 && isfinite(vp->dist));
 }
 
 static int pad_way(const struct via_pad *vp);
 
 // The words of where the via of vp was looked for, the way (and the
-// distance its statement says), into buf of VIA_WHERE_LEN.
+// distance its statement says) of the pad, or the point it says, into
+// buf of VIA_WHERE_LEN.
 static const char *via_where(const struct via_pad *vp, char *buf)
 {
 	const char *way = way_name(vp->want >= 0 ? vp->want : pad_way(vp));
 
-	if (exact(vp)) {
-		(void)snprintf(buf, VIA_WHERE_LEN, "%s at %.3f mm", way,
-			       vp->dist);
+	if (vp->at) {
+		(void)snprintf(buf, VIA_WHERE_LEN, "at %.3f %.3f (%.20s %.20s "
+			       "of the frame of %.40s)",
+			       vp->pt.x, vp->pt.y, vp->at->w[3], vp->at->w[4],
+			       vp->at->w[6]);
+	} else if (exact(vp)) {
+		(void)snprintf(buf, VIA_WHERE_LEN, "%s at %.3f mm of the pad",
+			       way, vp->dist);
 	} else {
-		(void)snprintf(buf, VIA_WHERE_LEN, "%s", way);
+		(void)snprintf(buf, VIA_WHERE_LEN, "%s of the pad", way);
 	}
 	return buf;
 }
@@ -4701,6 +4751,10 @@ static const char *via_where(const struct via_pad *vp, char *buf)
 // The words a fault of no room for the via of vp tries.
 static const char *via_try(const struct via_pad *vp)
 {
+	if (vp->at) {
+		return "at DX DY of PART, another point, or move the part or "
+		       "what is in the way";
+	}
 	return exact(vp) ? "WAY DIST, another way or distance" : "WAY";
 }
 
@@ -4839,8 +4893,8 @@ static int end_spot(struct router *rt, const struct conn *cn,
 
 			(void)snprintf(why, STUCK_LEN / 2,
 				       "no room for the via of %s.%s (%s), not "
-				       "on that layer; in the way %s of the "
-				       "pad: %s; try: via %s.%s %s",
+				       "on that layer; in the way %s: %s; "
+				       "try: via %s.%s %s",
 				       vp.q->name, vp.q->fp->pad[e->pad].name,
 				       pcb_ref(vp.q), via_where(&vp, where),
 				       who, vp.q->name,
@@ -5062,13 +5116,20 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 		} else if (!join_plane(rt, &vp, key)) {
 			ok = 0;
 		}
+		// A via at the point its statement says is told in either
+		// pass, once: it joins no copper in its place.
+		if (!ok && vp.at) {
+			size_t si = (size_t)(vp.at - rt->b.stmt);
+
+			join = !rt->told[si];
+			rt->told[si] = 1;
+		}
 		if (!ok && join) {
 			char where[VIA_WHERE_LEN];
 
 			pcb_error(&rt->b, 0,
 				  "net %s: no room for the via of %s.%s (%s); "
-				  "in the way %s of the pad: %s; try: via "
-				  "%s.%s %s",
+				  "in the way %s: %s; try: via %s.%s %s",
 				  rt->b.net[n].name, vp.q->name,
 				  vp.q->fp->pad[e->pad].name, pcb_ref(vp.q),
 				  via_where(&vp, where), who, vp.q->name,

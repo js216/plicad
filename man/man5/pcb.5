@@ -69,6 +69,7 @@ pass NET WAY of THING                its tracks pass the cutout, part or
 pass NET WAY of THING to THING       the same, the gap to the second
                                      thing alone closed, not to the edge
 via PIN WAY [DIST]                   the way its via goes, and how far
+via PIN at DX DY of PART             its via there, in PART's frame
 on LAYER NET                         its tracks run on that layer
 on LAYER PIN PIN                     the two pins joined by a track
                                      on that layer
@@ -569,6 +570,25 @@ puts the via exactly DIST mm (above 0, below 10) from the pad's center
 out that way, with no search: a place that is not clear is the fault no
 room for the via, naming what is in the way there, and the pin has no
 via.
+via PIN at DX DY of PART puts the via exactly at the point DX DY (in
+mm, y up) of PART's frame, turned with PART and mirrored with it on the
+bottom, as the points of track ... poly ... of PART and of area ... poly
+\&... of PART are, and its neck runs straight from the pad's center to
+it: the form for copying a reference board's vias, beside the track
+statement.
+Nothing is searched: a place or a neck that breaks a rule is the fault
+no room for the via, naming what is in the way, by how much and where,
+told whatever else the router does for the pad, and the pad joins no
+copper in its place:
+.PP
+.RS
+.nf
+via power.decoupling.em3.2 at -1.25 -10.55 of dsp.board.core.u
+.fi
+.RE
+.PP
+puts the via of a decoupling capacitor's ground pad under a processor
+where the reference has it, off the line out of the pad.
 So the vias of two neighboring pins of fine pitch, which cannot both
 stand on the line out of their pads (two drills of 0.4 mm pitch
 pins break rule drillgap), stand one farther out than the other, as a

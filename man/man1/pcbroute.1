@@ -77,7 +77,8 @@ A via statement that says a distance too (via PIN WAY DIST) puts the
 via there, that far from the pad's center out that way, and nowhere
 else: not clear there, it is the fault no room for the via, naming what
 is in the way at that distance, and the pad joins no copper in its
-place.
+place; so does via PIN at DX DY of PART, at that point of PART's frame,
+its fault naming what is in the way, by how much and where.
 A neck never runs along a track of its own net, doubling it (the track
 of a decoupling capacitor to its pin, say): such a place is not clear,
 and the via goes the next way.
@@ -498,8 +499,10 @@ of a via at each end: use it for a crossing that cannot be undone on
 this layer; of a connection routed in sections also:
 its way was looked for in cells of C mm, and a gap with less room to
 spare is found only by chance; or no room for the via of PAD; in the
-way WAY of the pad (at DIST mm, of via PIN WAY DIST): WHAT; try: via
-PIN WAY (via PIN WAY DIST, another way or distance); or the copper from PAD to
+way WAY of the pad (at DIST mm, of via PIN WAY DIST; or at X Y (DX DY
+of the frame of PART), of via PIN at DX DY of PART): WHAT; try: via
+PIN WAY (via PIN WAY DIST, another way or distance; via PIN at DX DY of
+PART, another point, or move the part or what is in the way); or the copper from PAD to
 PAD on LAYER, W wide, is not laid: it comes D mm from WHAT at X Y,
 under rule RULE V (or is in the keep-out of a hole, or runs where a
 statement lets none); try: width PIN PIN W, or move the part or what

@@ -32,6 +32,7 @@ enum {
 	TEE_WORDS = 8,
 	TRACK_WORDS = 8, // the least of a track record;
 	VIA_WORDS = 6, // of a via record.
+	VIA_AT_WORDS = 7, // of via PIN at DX DY of PART.
 	PLACE_OF_WORDS = 5, // The words of place PART WAY of PART,
 	PASS_WORDS = 5, // and of pass NET WAY of THING, a cutout's N more;
 	FIX_AT_WORDS = 5, // of fix PART at X Y, before rot and bottom.
@@ -1000,8 +1001,7 @@ char *pcb_net_words(const struct pcb *b, size_t k)
 		} else if (!strcmp(st->w[0], "pair") && st->n >= 3) {
 			// The second net's copper is made beside the first's.
 			about = !strcmp(st->w[2], b->net[k].name);
-		} else if (!strcmp(st->w[0], "via") &&
-			   (st->n == 3 || st->n == 4)) {
+		} else if (pcb_is_via(st)) {
 			struct pcb_end at = { 0, 0 };
 
 			about = pcb_pin(b, st->w[1], &at) &&
@@ -3722,9 +3722,8 @@ static int via_named(const struct pcb *b, const struct pcb_stmt *st)
 			const struct pcb_stmt *v = &b->stmt[i];
 			struct pcb_end o = { 0, 0 };
 
-			if (!strcmp(v->w[0], "via") &&
-			    (v->n == 3 || v->n == 4) &&
-			    pcb_pin(b, v->w[1], &o) && same_pin(b, o, p)) {
+			if (pcb_is_via(v) && pcb_pin(b, v->w[1], &o) &&
+			    same_pin(b, o, p)) {
 				return j;
 			}
 		}
@@ -3813,8 +3812,7 @@ const struct pcb_stmt ***pcb_on_table(const struct pcb *b)
 		const struct pcb_stmt *v = &b->stmt[i];
 
 		most = v->n > most ? v->n : most;
-		if (!strcmp(v->w[0], "via") && (v->n == 3 || v->n == 4) &&
-		    pcb_pin(b, v->w[1], &via[nvia])) {
+		if (pcb_is_via(v) && pcb_pin(b, v->w[1], &via[nvia])) {
 			nvia++;
 		}
 	}
@@ -4150,6 +4148,30 @@ double pcb_zonegap(const struct pcb *b, int l)
 		       b->zonegap;
 }
 
+int pcb_is_via(const struct pcb_stmt *st)
+{
+	return !strcmp(st->w[0], "via") &&
+	       (st->n == 3 || st->n == 4 ||
+		(st->n == VIA_AT_WORDS && !strcmp(st->w[2], "at") &&
+		 !strcmp(st->w[5], "of")));
+}
+
+int pcb_via_point(const struct pcb *b, const struct pcb_stmt *st,
+		  struct pcb_pt *p)
+{
+	double d[2] = { 0, 0 };
+	long q = st->n == VIA_AT_WORDS && pcb_is_via(st) ?
+			 part_named(b, st->w[6]) :
+			 -1;
+
+	if (q < 0 || !b->part[q].placed || !number(st->w[3], &d[0]) ||
+	    !number(st->w[4], &d[1])) {
+		return 0;
+	}
+	*p = pcb_part_pt(&b->part[q], d[0], d[1]);
+	return 1;
+}
+
 double pcb_via_dist(const struct pcb_stmt *st)
 {
 	char *end = NULL;
@@ -4168,13 +4190,24 @@ static void read_vias(struct pcb *b)
 	for (size_t i = 0; i < b->nown; i++) {
 		const struct pcb_stmt *st = &b->stmt[i];
 		struct pcb_end p = { 0, 0 };
+		double d[2] = { 0, 0 };
 
 		if (strcmp(st->w[0], "via") != 0) {
 			continue;
 		}
-		if (st->n != 3 && st->n != 4) {
+		if (!pcb_is_via(st)) {
 			pcb_error(b, st->line,
-				  "via PIN WAY, or via PIN WAY DIST");
+				  "via PIN WAY, via PIN WAY DIST, or via PIN "
+				  "at DX DY of PART");
+		} else if (st->n == VIA_AT_WORDS &&
+			   (!pcb_pin(b, st->w[1], &p) ||
+			    !number(st->w[3], &d[0]) ||
+			    !number(st->w[4], &d[1]) ||
+			    part_named(b, st->w[6]) < 0)) {
+			pcb_error(b, st->line,
+				  "via PIN at DX DY of PART: a pin, the point "
+				  "of the via in mm in PART's frame, and a "
+				  "part");
 		} else if (st->n == 4 && (!pcb_pin(b, st->w[1], &p) ||
 					  (strcmp(st->w[2], "right") != 0 &&
 					   strcmp(st->w[2], "up") != 0 &&
