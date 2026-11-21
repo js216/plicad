@@ -99,12 +99,15 @@ struct pcb_layer {
 // netlist) and the net's name; whole, the whole layer, or the box of
 // the things named (each a part or a group, their parts' courtyards as
 // they stand, or a pin, its pads), grown by rule planemargin
-// (pcb_regions).  A box of no
-// part placed has box[2] < box[0].  Open, a region of things not all
-// placed in a block's round, not laid there: its box is the whole layer
-// and it is drawn by no plot.
+// (pcb_regions).  A box of no part placed has box[2] < box[0].  Open,
+// a region of things not all placed in a block's round, not laid there:
+// its box is the whole layer and it is drawn by no plot.
 // An area (area NET on LAYER over THING... [GAP]) is a region too, of a
-// signal layer: the box of its things, grown by its gap, filled with copper of its net, which is no plane's for it.
+// signal layer: the box of its things, grown by its gap, filled with
+// copper of its net, which is no plane's for it; or, of area NET on
+// LAYER poly X Y... of PART, the polygon of the npoly points poly (x and
+// y by turns) of the part, its one thing, turned and moved with it as
+// its pads are, and box the polygon's box on the board.
 struct pcb_region {
 	int layer, net, line, whole, open;
 	char *name, *by;
@@ -113,6 +116,8 @@ struct pcb_region {
 	double box[4];
 	int area;
 	double gap;
+	double *poly;
+	size_t npoly;
 };
 
 // The copper of an area as cells: nx by ny of them, cell wide, the

@@ -38,6 +38,7 @@ enum {
 	OVER_WORDS = 5, // The words of layer NAME plane NET over, things more.
 	ON_WORDS = 4, // The words of on LAYER PIN PIN; of on LAYER NET, one less.
 	AREA_WORDS = 6, // The least words of area NET on LAYER over THING.
+	POLY_LEAST = 3, // The least points of an area's polygon.
 	DECIMAL = 10, // The base of a count.
 	WHY_LEN = 2048, // Room for a fault of a copy.
 	PAD_REC_WORDS = 7, // The words of a pad record of a footprint,
@@ -1560,7 +1561,7 @@ static void st_layer(struct pcb *b, const struct pcb_stmt *st)
 	int l = pcb_layer(b, w[1]);
 	struct pcb_layer ly = { NULL, plane ? LAYER_PLANE : LAYER_SIGNAL };
 	struct pcb_region r = { 0, -1, st->line, !over, 0, NULL, NULL, NULL, 0,
-				{ 0 }, 0, 0 };
+				{ 0 }, 0, 0, NULL, 0 };
 
 	if ((!plane && strcmp(w[2], "signal") != 0) ||
 	    (plane && st->n >= OVER_WORDS && !over)) {
@@ -1598,23 +1599,106 @@ static void st_layer(struct pcb *b, const struct pcb_stmt *st)
 	b->region[b->nregion++] = r;
 }
 
-// The statement area NET on LAYER over THING... [GAP]: a region of a
-// signal layer filled with copper of the net.
+// Whether the segments a-b and c-d of the points p (x and y by turns)
+// meet.
+static int edges_meet(const double *p, size_t a, size_t bb, size_t c,
+		      size_t d)
+{
+	const double *e[4] = { &p[2 * a], &p[2 * bb], &p[2 * c], &p[2 * d] };
+	double o[4];
+
+	// The side of each end of one segment from the line of the other.
+	for (int i = 0; i < 4; i++) {
+		const double *u = e[i < 2 ? 2 : 0];
+		const double *v = e[i < 2 ? 3 : 1];
+		const double *t = e[i];
+
+		o[i] = ((v[0] - u[0]) * (t[1] - u[1])) -
+		       ((v[1] - u[1]) * (t[0] - u[0]));
+	}
+	if (fabs(o[0]) < EPS && fabs(o[1]) < EPS) {
+		// In one line: they meet where they overlap.
+		int k = fabs(e[1][0] - e[0][0]) > fabs(e[1][1] - e[0][1]) ? 0 :
+									      1;
+
+		return fmax(e[0][k], e[1][k]) > fmin(e[2][k], e[3][k]) + EPS &&
+		       fmax(e[2][k], e[3][k]) > fmin(e[0][k], e[1][k]) + EPS;
+	}
+	return o[0] * o[1] <= 0 && o[2] * o[3] <= 0;
+}
+
+// Whether the closed polygon of the n points p crosses itself: two of
+// its edges that are not side by side meet.
+static int poly_crosses(const double *p, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		for (size_t j = i + 1; j < n; j++) {
+			size_t i1 = (i + 1) % n;
+			size_t j1 = (j + 1) % n;
+
+			if (j != i1 && i != j1 && edges_meet(p, i, i1, j, j1)) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// The form area NET on LAYER poly X Y... of PART, of n words, into r;
+// returns 0, telling why, if it is not one.
+static int area_poly(struct pcb *b, const struct pcb_stmt *st, int n,
+		     struct pcb_region *r)
+{
+	char **w = st->w;
+	int m = n - AREA_WORDS - 1; // The numbers, between poly and of.
+
+	if (m < 2 * POLY_LEAST || m % 2 || strcmp(w[n - 2], "of") != 0) {
+		pcb_error(b, st->line,
+			  "area NET on LAYER poly X Y X Y X Y... of PART, "
+			  "three points or more");
+		return 0;
+	}
+	r->poly = pcb_alloc((size_t)m * sizeof *r->poly);
+	r->npoly = (size_t)m / 2;
+	if (!numbers(&w[AREA_WORDS - 1], m, r->poly)) {
+		pcb_error(b, st->line,
+			  "area NET on LAYER poly X Y X Y X Y... of PART, "
+			  "three points or more");
+	} else if (poly_crosses(r->poly, r->npoly)) {
+		pcb_error(b, st->line,
+			  "area: its outline crosses itself (no two of its "
+			  "edges but those side by side may meet)");
+	} else {
+		r->gap = 0;
+		r->thing = (char **)pcb_alloc(sizeof *r->thing);
+		r->thing[r->nthing++] = pcb_strdup(w[n - 1]);
+		return 1;
+	}
+	free(r->poly);
+	r->poly = NULL;
+	return 0;
+}
+
+// The statement area NET on LAYER over THING... [GAP], or area NET on
+// LAYER poly X Y... of PART: a region of a signal layer filled with
+// copper of the net.
 static void st_area(struct pcb *b, const struct pcb_stmt *st)
 {
 	char **w = st->w;
 	int n = st->n;
 	struct pcb_region r = { 0, -1, st->line, 0, 0, NULL, NULL, NULL, 0,
-				{ 0 }, 1, -1 };
+				{ 0 }, 1, -1, NULL, 0 };
+	int poly = n >= AREA_WORDS && !strcmp(w[4], "poly");
 
-	if (n > AREA_WORDS && number(w[n - 1], &r.gap)) {
+	if (!poly && n > AREA_WORDS && number(w[n - 1], &r.gap)) {
 		n--;
 	}
 	r.layer = n > AREA_WORDS - 1 ? pcb_layer(b, w[3]) : -1;
 	if (n < AREA_WORDS || strcmp(w[2], "on") != 0 ||
-	    strcmp(w[4], "over") != 0) {
+	    (!poly && strcmp(w[4], "over") != 0)) {
 		pcb_error(b, st->line,
-			  "area NET on LAYER over THING... [GAP]");
+			  "area NET on LAYER over THING... [GAP], or area NET "
+			  "on LAYER poly X Y... of PART");
 		return;
 	}
 	if (r.layer < 0 || b->layer[r.layer].kind != LAYER_SIGNAL) {
@@ -1623,10 +1707,13 @@ static void st_area(struct pcb *b, const struct pcb_stmt *st)
 			  w[3]);
 		return;
 	}
+	if (poly && !area_poly(b, st, n, &r)) {
+		return;
+	}
 	r.name = pcb_strdup(w[1]);
 	r.by = pcb_words(w, st->n);
-	r.thing = (char **)pcb_alloc((size_t)n * sizeof *r.thing);
-	for (int i = AREA_WORDS - 1; i < n; i++) {
+	for (int i = AREA_WORDS - 1; !poly && i < n; i++) {
+		r.thing = pcb_grow(r.thing, r.nthing, sizeof *r.thing);
 		r.thing[r.nthing++] = pcb_strdup(w[i]);
 	}
 	b->region = pcb_grow(b->region, b->nregion, sizeof *b->region);
@@ -2238,8 +2325,9 @@ static int copy_alike(struct pcb *b, struct pcb_copy *cp, int tell)
 // Whether statement st of the source is the copy's too, renamed: a
 // block statement of a group in the source; a place statement of a
 // part or group of the source against one of it; a ref, width, path,
-// fork, pair, pass, clear or via statement naming a part, pin or net of the source (a net
-// the copy has another of) and no part or pin outside it.
+// fork, pair, pass, clear, via, on or area statement naming a part, pin
+// or net of the source (a net the copy has another of) and no part or
+// pin outside it.
 static int copied(const struct pcb *b, const struct pcb_copy *cp,
 		  const struct pcb_stmt *st)
 {
@@ -2264,7 +2352,7 @@ static int copied(const struct pcb *b, const struct pcb_copy *cp,
 	    strcmp(k, "path") != 0 && strcmp(k, "fork") != 0 &&
 	    strcmp(k, "pair") != 0 && strcmp(k, "pass") != 0 &&
 	    strcmp(k, "clear") != 0 && strcmp(k, "via") != 0 &&
-	    strcmp(k, "on") != 0) {
+	    strcmp(k, "on") != 0 && strcmp(k, "area") != 0) {
 		return 0;
 	}
 	for (int i = 1; i < st->n; i++) {
@@ -2973,6 +3061,76 @@ static int thing_box(const struct pcb *b, const char *thing, double box[4])
 	return any;
 }
 
+// Point i of the polygon of area r on the board, its part placed q.
+static struct pcb_pt poly_at(const struct pcb_region *r,
+			     const struct pcb_part *q, size_t i)
+{
+	struct pcb_pt d = turn(q->rot,
+			       (struct pcb_pt){ r->poly[2 * i],
+						r->poly[(2 * i) + 1] });
+
+	return (struct pcb_pt){ q->x + d.x, q->y + d.y };
+}
+
+// The box of the polygon of area r on the board, into its box (as it
+// is, the box of nothing, if its part is not placed); returns 0 if r
+// names no part.
+static int poly_box(const struct pcb *b, struct pcb_region *r)
+{
+	long q = part_named(b, r->thing[0]);
+
+	for (size_t i = 0; q >= 0 && b->part[q].placed && i < r->npoly; i++) {
+		struct pcb_pt p = poly_at(r, &b->part[q], i);
+
+		r->box[0] = fmin(r->box[0], p.x);
+		r->box[1] = fmin(r->box[1], p.y);
+		r->box[2] = fmax(r->box[2], p.x);
+		r->box[3] = fmax(r->box[3], p.y);
+	}
+	return q >= 0;
+}
+
+// Cuts from area a of region r, of a polygon, each cell whose middle is
+// outside it (the even-odd rule along x).
+static void area_outline(const struct pcb *b, const struct pcb_region *r,
+			 struct pcb_area *a)
+{
+	long q = part_named(b, r->thing[0]);
+	struct pcb_pt *p = NULL;
+
+	if (q < 0) {
+		return;
+	}
+	p = pcb_alloc((r->npoly + 1) * sizeof *p);
+	for (size_t i = 0; i < r->npoly; i++) {
+		p[i] = poly_at(r, &b->part[q], i);
+	}
+	for (int j = 0; j < a->ny; j++) {
+		double y = a->y0 + ((double)j * a->cell);
+
+		for (int i = 0; i < a->nx; i++) {
+			double x = a->x0 + ((double)i * a->cell);
+			int in = 0;
+
+			for (size_t k = 0; k < r->npoly; k++) {
+				struct pcb_pt u = p[k];
+				struct pcb_pt v = p[(k + 1) % r->npoly];
+
+				if ((u.y > y) != (v.y > y) &&
+				    x < u.x + ((y - u.y) * (v.x - u.x) /
+					       (v.y - u.y))) {
+					in = !in;
+				}
+			}
+			if (!in) {
+				a->piece[((size_t)j * (size_t)a->nx) + (size_t)i] =
+					-1;
+			}
+		}
+	}
+	free(p);
+}
+
 // Whether a part of thing, a part, a group or a pin, is not placed: of
 // a block laid out on the board, one of another block, whose round
 // knows it not.
@@ -3030,6 +3188,13 @@ void pcb_regions(struct pcb *b, int tell)
 		memcpy(r->box, r->whole || open ? all : none, sizeof all);
 		if (tell && r->net < 0 && !r->whole) {
 			pcb_error(b, r->line, "%s: no net %s", r->by, r->name);
+		}
+		if (r->poly && !open) {
+			if (!poly_box(b, r) && tell) {
+				pcb_error(b, r->line, "%s: no part %s", r->by,
+					  r->thing[0]);
+			}
+			continue;
 		}
 		for (size_t k = 0; !open && !r->whole && k < r->nthing; k++) {
 			if (!thing_box(b, r->thing[k], r->box) && tell) {
@@ -3575,6 +3740,9 @@ static struct pcb_area area_of(const struct pcb *b, const struct pcb_region *r,
 	memset(a.piece, 0,
 	       (((size_t)a.nx * (size_t)a.ny) + 1) * sizeof *a.piece);
 	area_cuts(b, r, &a);
+	if (r->poly) {
+		area_outline(b, r, &a);
+	}
 	for (const struct pcb_region *o = b->region; o < r; o++) {
 		const struct pcb_area *d = &done[o - b->region];
 
@@ -3861,6 +4029,7 @@ void pcb_free(struct pcb *b)
 		free((void *)r->thing);
 		free(r->name);
 		free(r->by);
+		free(r->poly);
 	}
 	free(b->region);
 	for (size_t i = 0; i < b->npart; i++) {

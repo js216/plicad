@@ -64,6 +64,8 @@ on LAYER PIN PIN                     the two pins joined by a track
 area NET on LAYER over THING... [GAP]
                                      copper of the net filling the box
                                      of the things on a signal layer
+area NET on LAYER poly X Y X Y X Y... of PART
+                                     the same, the polygon of a part
 clear PART|GROUP                     no track of another net under it
 unplaced GROUP			   its parts not on the board yet
 ref PART|GROUP SIDE [ALIGN] [rot 90] [size H]
@@ -501,6 +503,32 @@ clearance from copper of another net (and rule edge from the edge),
 so its edges step by a cell.
 An area naming no signal layer, no net, or a thing that is no pin,
 part or group is a fault.
+.PP
+The box of things is the ordinary area.
+To copy a pour that a datasheet or a reference board gives, an area
+takes its outline as the polygon of a part, as a footprint takes its
+shape: area NET on LAYER poly X Y X Y X Y... of PART fills the polygon
+of the points X Y (three or more, in mm, y up, closed from the last to
+the first), each relative to the part's origin as its footprint is and
+turned with it, so the area moves with the part, and with its block:
+.PP
+.nf
+area +6V_UNREG on top poly -0.21 -0.55 -7.32 -0.55 -7.32 -3.98
+    -3.13 -3.98 -3.13 -2.58 -0.97 -2.45 -0.21 -1.05
+    of power.supplies.v1v0.u
+.fi
+.PP
+(on one line).
+It takes no GAP; its cells are those whose middles stand in the
+polygon, and it is cut and laid as any area: round the copper of
+other nets and of the areas of other nets before it, the edge rule
+from the edge, the pads of its net solid in it, a piece with no pad,
+hole or via of its net dropped.
+So the pours of a converter, each given as the datasheet draws it,
+interlock, cut round each other in the order of the source.
+A polygon of fewer than three points, or one whose edges cross (two
+that are not side by side meet), is a fault, as is a PART that is no
+part.
 A block's round, and pcbvec -g of it, lays an area whose things all
 stand in that round; one naming a thing of another block is laid on
 the board alone.
@@ -644,8 +672,9 @@ Nothing of the copy is placed or routed: its sections are copied anew
 from SOURCE's in each run, after SOURCE is laid out.
 The statements of SOURCE about its parts and nets (its blocks, the
 place statements against its own parts, and its ref (of a part, of a
-group in it or of itself), width, path, fork, pair, pass, clear
-and via statements naming none outside it) hold for the copy, renamed;
+group in it or of itself), width, path, fork, pair, pass, clear,
+via, on and area statements naming none outside it) hold for the copy,
+renamed, so an area of a part of SOURCE is the copy's part's too;
 so the copy's parts need no statements of their own, and a statement
 of the copy placing what one of SOURCE's places is a fault, naming the
 part.

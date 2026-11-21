@@ -33,7 +33,8 @@ A statement naming no part, group, pin or net is a fault; a via of a plane's net
 region of the net, with no track from it to copper that does, is a
 fault (a via of 6V_GND stands in no region of its plane, and no track
 joins it to one at 68.642 18.431).
-An area (pcb(5): area NET on LAYER over THING...) joins the pads,
+An area (pcb(5): area NET on LAYER over THING..., or poly X Y... of
+PART) joins the pads,
 holes, vias and tracks of its net on its layer that stand on one piece
 of it, a pad by its middle and a track by an end; the area is cut round
 the copper of other nets, and of the areas of other nets before it, as
