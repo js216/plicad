@@ -8,8 +8,9 @@
 // schnet does, and prints its groups one name a line, as pcbplace(1)
 // and pcbroute(1) take them: the deepest first, those of one depth in
 // the order of the source (of the pages, then of their first parts),
-// and last the board's round, board.  A group is known by its parts:
-// its name is that of a part, past the page, short of the part's own.
+// and last the board's round, board.  A group is known by its parts on
+// the board (not of the bill of materials alone): its name is that of
+// a part, past the page, short of the part's own.
 
 #include "schsrc.h"
 #include <stdio.h>
@@ -131,7 +132,8 @@ int main(int argc, char **argv)
 		for (size_t j = 0; j < s.npart; j++) {
 			const struct sch_part *q = &s.part[j];
 
-			if (!q->dev->shape->flag && !q->dev->shape->drawing) {
+			if (!q->dev->shape->flag && !q->dev->shape->drawing &&
+			    !q->dev->shape->offboard) {
 				add_groups(&g, &ng, q->name);
 			}
 		}

@@ -27,8 +27,9 @@ Each name is a group as
 and
 .IR pcbroute (1)
 take it, the page's first (ref10m.fctl.sel, ref10m.fctl, then board).
-A group is known by its parts: one with no part in it, at any depth,
-is not printed.
+A group is known by its parts on the board: one with none in it, at
+any depth, is not printed, as a group of a label or the bare board
+alone, which are of the bill of materials.
 It reads the schematic alone, so it prints every group; the board's
 source says which are blocks (pcb(5), Blocks), and a group of no block
 is laid out loose in the round of the block round it.
