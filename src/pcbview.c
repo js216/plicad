@@ -74,8 +74,8 @@ static const char *const help[] = {
 };
 
 // The names on a layer of copper, as KiCad shows them once they can be
-// read: of the pads (the number and the net) and of the tracks (the net,
-// along them), each by the size of its text, a file of text for each
+// read: of the pads (the number and the net), of the tracks (the net,
+// along them) and of the vias (the net, across), each by the size of its text, a file of text for each
 // size twice as large as the one before (NAMES of them, from 1/256 mm),
 // so a frame draws only those large enough, and they go to the GPU once.
 enum {
@@ -151,12 +151,21 @@ struct track {
 	size_t group;
 };
 
+// A via of a copper layer, as its file draws it: a dark disk of a net
+// out of any part and any zone, its center, diameter and net.
+struct via {
+	double x, y, d;
+	char net[NET_NAME_LEN];
+};
+
 struct names {
 	struct vg_file pad[NAMES], track[NAMES];
 	struct track *tracks;
 	size_t ntracks;
 	double (*pads)[4]; // The boxes of the pads.
 	size_t npads;
+	struct via *vias;
+	size_t nvias;
 };
 
 // A layer: its file, shown or not, the key that shows it (0: always
@@ -175,9 +184,9 @@ struct layer {
 // selected: its layer (or -1), its net, and the file of its lines, drawn
 // brightened over its layer; whether the bar and the outline show, the
 // layer key hovered, the pass of the drawing and the layer drawn; the
-// color of the names drawn; and the rank above all: each Shift of a
-// layer key gives its layers the next, so they go on top and the rest
-// keep their order.
+// color of the names drawn; the rank above all: each Shift of a layer
+// key gives its layers the next, so they go on top and the rest keep
+// their order; and the names of the vias, once for all the layers.
 struct pcbv {
 	struct vg vg;
 	struct layer *ls;
@@ -190,6 +199,7 @@ struct pcbv {
 	const struct layer *now;
 	const double *name_color;
 	size_t ranks;
+	struct vg_file via_names[NAMES];
 };
 static const double via_hole[3] = { 227 / 255.0, 183 / 255.0, 46 / 255.0 };
 
@@ -368,26 +378,71 @@ static void draw_names(struct pcbv *pv, const struct vg_file *f)
 	glDisable(GL_SAMPLE_ALPHA_TO_ONE);
 }
 
-// KiCad's colors of the names: of pads, white at 90%; of tracks, white
-// at 70%.
+// The depth of layer i by its rank, the higher nearer.
+static double depth_of(struct pcbv *pv, size_t i, double within)
+{
+	return 1 -
+	       (((double)pv->ls[i].rank + within) / (double)(pv->ranks + 2));
+}
+
+// Whether the text of file b of the names can be read at the zoom: the
+// least size of its text, on the screen, at least READ.
+static int legible(const struct pcbv *pv, int b)
+{
+	return ldexp(1, b - NAME_EXP) * pv->vg.zoom >= READ;
+}
+
+// KiCad's colors of the names: of pads and vias, white at 90%; of
+// tracks, white at 70%.
+static const double pad_ink[4] = { 1, 1, 1, 0.9 };
+static const double track_ink[4] = { 1, 1, 1, 0.7 };
+
 static void names_of(struct pcbv *pv, const struct layer *l, double depth)
 {
-	static const double pad_ink[4] = { 1, 1, 1, 0.9 };
-	static const double track_ink[4] = { 1, 1, 1, 0.7 };
-
 	glDepthRange(depth, depth);
 	glDepthMask(GL_FALSE);
 	// The copper left the stencil set where it is dark.
 	glClear(GL_STENCIL_BUFFER_BIT);
 	for (int b = 0; b < NAMES; b++) {
-		// The least size of the text of the file, on the screen.
-		if (ldexp(1, b - NAME_EXP) * pv->vg.zoom < READ) {
+		if (!legible(pv, b)) {
 			continue;
 		}
 		pv->name_color = pad_ink;
 		draw_names(pv, &l->names->pad[b]);
 		pv->name_color = track_ink;
 		draw_names(pv, &l->names->track[b]);
+	}
+}
+
+// The names of the vias, once, over the copper shown and the holes, at
+// the depth of the highest of them; none with no copper shown.
+static void via_names_of(struct pcbv *pv)
+{
+	long top = -1;
+	int copper = 0;
+
+	for (size_t i = 0; i < pv->nls; i++) {
+		if (!pv->ls[i].shown ||
+		    (!pv->ls[i].names && pv->ls[i].key != 'd')) {
+			continue;
+		}
+		copper |= pv->ls[i].names != NULL;
+		if (top < 0 || pv->ls[i].rank > pv->ls[top].rank) {
+			top = (long)i;
+		}
+	}
+	if (!copper) {
+		return;
+	}
+	glDepthRange(depth_of(pv, (size_t)top, NAMES_WITHIN),
+		     depth_of(pv, (size_t)top, NAMES_WITHIN));
+	glDepthMask(GL_FALSE);
+	glClear(GL_STENCIL_BUFFER_BIT);
+	pv->name_color = pad_ink;
+	for (int b = 0; b < NAMES; b++) {
+		if (legible(pv, b)) {
+			draw_names(pv, &pv->via_names[b]);
+		}
 	}
 }
 
@@ -406,13 +461,6 @@ static int top_key(struct pcbv *pv)
 		}
 	}
 	return k;
-}
-
-// The depth of layer i by its rank, the higher nearer.
-static double depth_of(struct pcbv *pv, size_t i, double within)
-{
-	return 1 -
-	       (((double)pv->ls[i].rank + within) / (double)(pv->ranks + 2));
 }
 
 static void draw(struct vg *vg)
@@ -459,6 +507,7 @@ static void draw(struct vg *vg)
 			names_of(pv, &pv->ls[i], depth_of(pv, i, NAMES_WITHIN));
 		}
 	}
+	via_names_of(pv);
 	glDepthMask(GL_TRUE);
 	glDepthRange(0, 1);
 	glDisable(GL_DEPTH_TEST);
@@ -686,6 +735,17 @@ static void track_names(struct sizes *o, const char *net, const double *v,
 	}
 }
 
+// The name of a via: its net, centered, level, as large as its box fits
+// in the via's ring, its diagonal ALONG_FILL of the diameter, its
+// capitals no higher than a pad's name alone.
+static void via_name(struct sizes *o, const struct via *v)
+{
+	double tw = fmax(stroke_width(v->net, 1), TEXT_LEAST);
+
+	name(o, v->net, v->x, v->y, 0,
+	     fmin(v->d * ONE_HEIGHT, ALONG_FILL * v->d / hypot(tw, 1)));
+}
+
 // Whether (x, y) is in a pad of the layer.
 static int in_pad(const struct names *nm, double x, double y)
 {
@@ -759,14 +819,15 @@ static int starts(const char *s, const char *pre)
 
 // What make_names keeps as it reads a layer: the names, the streams of
 // the names of the pads and of the tracks, the net and its class of the
-// records that follow, the pads, and whether the records are a part's.
+// records that follow, the pads, whether the records are a part's or a
+// zone's, and whether they are dark.
 struct reader {
 	struct names *nm;
 	struct sizes out[2];
 	char net[NET_NAME_LEN], klass[CLASS_LEN];
 	struct pad *pads;
 	size_t npad;
-	int in_part;
+	int in_part, in_zone, clear;
 };
 
 static void out_of_memory(void)
@@ -874,6 +935,24 @@ static void pad_record(struct reader *rd, const double *v, int n)
 	}
 }
 
+// A dark disk of a net out of any part and any zone, its numbers v: a
+// via.
+static void via_record(struct reader *rd, const double *v)
+{
+	struct names *nm = rd->nm;
+	struct via *q = realloc(nm->vias, (nm->nvias + 1) * sizeof *nm->vias);
+
+	if (!q) {
+		out_of_memory();
+	}
+	nm->vias = q;
+	q = &nm->vias[nm->nvias++];
+	q->x = v[0];
+	q->y = v[1];
+	q->d = 2 * v[2];
+	memcpy(q->net, rd->net, sizeof q->net);
+}
+
 // A record of the layer.
 static void record(struct reader *rd, char *line)
 {
@@ -895,6 +974,14 @@ static void record(struct reader *rd, char *line)
 		pin_record(rd, line);
 		return;
 	}
+	if (starts(line, "zone ") || !strcmp(line, "end")) {
+		rd->in_zone = line[0] == 'z';
+		return;
+	}
+	if (!strcmp(line, "dark") || !strcmp(line, "clear")) {
+		rd->clear = line[0] == 'c';
+		return;
+	}
 	if (!starts(line, "line ") && !starts(line, "poly ") &&
 	    !starts(line, "disk ")) {
 		return;
@@ -907,6 +994,9 @@ static void record(struct reader *rd, char *line)
 		track_record(rd, v, n);
 	} else if (rd->in_part && (line[0] == 'p' || n == 3) && n >= 3) {
 		pad_record(rd, v, n);
+	} else if (line[0] == 'd' && n == 3 && !rd->in_part && !rd->in_zone &&
+		   !rd->clear && *rd->net) {
+		via_record(rd, v);
 	}
 }
 
@@ -963,6 +1053,75 @@ static struct names *make_names(struct pcbv *pv, const char *path)
 	free(line);
 	(void)fclose(in);
 	return rd.nm;
+}
+
+// Vias in order of their centers, then of their nets.
+static int by_place(const void *a, const void *b)
+{
+	const struct via *u = a;
+	const struct via *v = b;
+
+	if (u->x != v->x) {
+		return u->x < v->x ? -1 : 1;
+	}
+	if (u->y != v->y) {
+		return u->y < v->y ? -1 : 1;
+	}
+	return strcmp(u->net, v->net);
+}
+
+// Makes the names of the vias of all the layers of copper, once for
+// each via, whatever layers it spans: one of the same center and net on
+// another layer is the same via, and the smallest of its rings sizes
+// its name.
+static void make_via_names(struct pcbv *pv)
+{
+	struct sizes o;
+	struct via *all = NULL;
+	size_t n = 0;
+
+	memset(&o, 0, sizeof o);
+	for (size_t i = 0; i < pv->nls; i++) {
+		const struct names *nm = pv->ls[i].names;
+		struct via *q = NULL;
+
+		if (!nm || !nm->nvias) {
+			continue;
+		}
+		q = realloc(all, (n + nm->nvias) * sizeof *all);
+		if (!q) {
+			out_of_memory();
+		}
+		all = q;
+		memcpy(all + n, nm->vias, nm->nvias * sizeof *all);
+		n += nm->nvias;
+	}
+	if (n) {
+		qsort(all, n, sizeof *all, by_place);
+	}
+	for (size_t i = 0; i < n;) {
+		size_t j = i + 1;
+		struct via v = all[i];
+
+		while (j < n && fabs(all[j].x - v.x) < JOIN_TOL &&
+		       fabs(all[j].y - v.y) < JOIN_TOL &&
+		       !strcmp(all[j].net, v.net)) {
+			v.d = fmin(v.d, all[j++].d);
+		}
+		via_name(&o, &v);
+		i = j;
+	}
+	free(all);
+	for (int b = 0; b < NAMES; b++) {
+		if (!o.out[b]) {
+			continue;
+		}
+		if (!stream_rewind(o.out[b])) {
+			no_temp();
+		}
+		vg_load_stream(&pv->vg, &pv->via_names[b], o.out[b], -1);
+		(void)fclose(o.out[b]);
+	}
 }
 
 static int pick(struct vg *vg, double x, double y, double tol)
@@ -1273,11 +1432,16 @@ static void reload(struct vg *vg)
 				free(pv->ls[i].names->tracks[t].xy);
 			}
 			free(pv->ls[i].names->tracks);
+			free(pv->ls[i].names->vias);
 			free(pv->ls[i].names);
 			pv->ls[i].names = NULL;
 		}
 		load_layer(pv, i);
 	}
+	for (int b = 0; b < NAMES; b++) {
+		vg_free(&pv->vg, &pv->via_names[b]);
+	}
+	make_via_names(pv);
 	pv->sel_layer = -1;
 	layers_box(pv, box);
 	vg_box(&pv->vg, box);
@@ -1322,6 +1486,7 @@ int main(int argc, char **argv)
 		ctx.ls[i].shown = 1;
 		load_layer(&ctx, i);
 	}
+	make_via_names(&ctx);
 	layers_box(&ctx, box);
 	vg_loop(&ctx.vg, box);
 	return 0;

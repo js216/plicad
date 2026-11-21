@@ -154,14 +154,21 @@ Zoomed in, the copper shows its names as KiCad does, in the stroke font
 on each pad its number over its net, along its longer side, each as
 large as fits, in white at 90%; along each track segment long enough
 its net, its capitals half its width high, upright, in white at 70%;
+across each via its net, level, centered, as large as its box fits in
+the via's ring (its diagonal 85% of the diameter), in white at 90%;
 each name only once its capitals are at least 5 pixels high, so a
-fitted board shows none, and under the copper of the layers above.
+fitted board shows none, a pad's and a track's under the copper of the
+layers above; a via's once, whatever layers it spans, over the copper
+shown and the holes.
 Each sample of a name takes its ink once, where its strokes meet as
 much as along them, so a joint shows no seam: a stroke's soft edge
 sets how many of the samples of a pixel it covers, not how much ink
 each takes.
-The names are made when the files are read, from the pads and tracks
-of the files of copper (a pad's number from its pin record), as text
+The names are made when the files are read, from the pads, tracks and
+vias of the files of copper (a pad's number from its pin record; a via
+is a dark disk of a net out of any part and any zone, one of the same
+center and net in another file the same via, its smallest ring its
+size), as text
 of a file for each size twice the one before, and a frame draws only
 the files large enough.
 The masks and paste are always shown.
