@@ -30,10 +30,13 @@ struct vg_run {
 };
 
 // An element of a part, for picking: the box of what it draws (a body,
-// a text, a pad, an outline).
+// a text, a pad, an outline), and its segments, from s0 to s1; of an
+// outline of hairlines on a board (a courtyard), ring is set.
 struct vg_elem {
 	int part;
 	double b[4];
+	size_t s0, s1;
+	int ring;
 };
 
 struct vg_file {
@@ -147,6 +150,10 @@ struct vg {
 	// point, and the advance from a glyph to the next.
 	double glyph[6];
 	long open_elem;
+	// The first segment of the record read, and whether it is a
+	// hairline of a board.
+	size_t rec_seg;
+	int rec_ring;
 	int sheet;
 	struct vg_file *files[VG_FILES]; // Those read, for centering a part.
 	size_t nfiles;
@@ -189,7 +196,9 @@ void vg_draw(struct vg *vg, const struct vg_file *f,
 // The part of the element of f under (x, y), the smallest, or else of
 // the nearest within tol, if it scores less than *area: it becomes *best
 // and its score *area (its area, or for one near a far larger number by
-// its distance).
+// its distance).  An element is under the point in its box, but a
+// closed ring (a courtyard) inside its outline, and near it within tol
+// of its outline; its area is what the outline holds.
 void vg_pick(const struct vg_file *f, double x, double y, double tol, int *best,
 	     double *area);
 // Grows box[p], for each part p, by what the part draws in f, its texts

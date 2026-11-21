@@ -127,6 +127,11 @@ pad at footprint (x, y) stands at (x cos R + y sin R, x sin R \- y cos R)
 from the part's place, and its holes, courtyard, silkscreen, mask and
 paste stand as its pads do; at rot 0 a pad on the footprint's right
 side still faces right, one on its top side faces down.
+A courtyard may be round, or the union of several pieces
+.RI ( pcbfp (5)):
+the parts are kept apart by its shape, but a statement here that goes
+by a part's courtyard (near, ref, clear, pass, over, the box of a
+group's courtyards) takes the box of it.
 Turned over top to bottom (about the board's x axis), the board shows
 the part as its footprint is drawn, turned R clockwise.
 This R is KiCad's: the orientation a KiCad board file gives a

@@ -81,11 +81,12 @@ A left drag does not go round the monitor; a drag of the right or the
 middle button moves the view.
 .PP
 A click within 3 pixels of the box of an element of a part on a layer
-shown (a pad, its silk outline, its courtyard, its designator), so
-anywhere inside the box of its courtyard, off its pads too, selects the
-part before any zone under it, as KiCad does (a track comes first, as
-below): the part of the smallest such element under the pointer, so of
-two courtyards the smaller, and it prints
+shown (a pad, its silk outline, its designator), or inside its
+courtyard or within 3 pixels of its outline (a round courtyard by its
+circle, not its box), off its pads too, selects the part before any
+zone under it, as KiCad does (a track comes first, as below): the part
+of the smallest such element under the pointer, so of two courtyards
+the smaller (by the area its outline holds), and it prints
 .B select
 .I NAME
 on stdout; a click on none clears the selection here alone and prints

@@ -10,6 +10,7 @@
 #include "util.h"
 #include <GL/gl.h>
 #include <GL/glext.h>
+#include <float.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -253,13 +254,15 @@ static void run(struct vg *vg)
 // Takes the record just drawn into the elements of its part: a text is
 // one by itself; on a sheet (a file with a page) the drawings one after
 // another are one, the body; on a board each record is one, but lines
-// one after another (an outline).
+// one after another (an outline), and a hairline is a ring by itself.
 static void element(struct vg *vg, char kind)
 {
-	int join = vg->state.part >= 0 && kind != 't' &&
+	int ring = kind == 'l' && vg->rec_ring && !vg->sheet;
+	int join = vg->state.part >= 0 && kind != 't' && !ring &&
 		   (vg->sheet || kind == 'l');
 	struct vg_elem *e =
 		vg->open_elem >= 0 ? &vg->file->elem[vg->open_elem] : NULL;
+	size_t now = vg->nsv / SEG_CORNERS;
 
 	if (vg->state.part >= 0 && vg->rb[2] >= vg->rb[0] && vg->state.dark) {
 		if (join && e && e->part == vg->state.part) {
@@ -267,13 +270,19 @@ static void element(struct vg *vg, char kind)
 				e->b[i] = i < 2 ? fmin(e->b[i], vg->rb[i]) :
 						  fmax(e->b[i], vg->rb[i]);
 			}
+			e->s1 = now;
 		} else {
+			struct vg_elem *n = NULL;
+
 			vg->file->elem = more(vg->file->elem,
 					      (vg->file->nelem + 1) *
 						      sizeof *vg->file->elem);
-			vg->file->elem[vg->file->nelem].part = vg->state.part;
-			memcpy(vg->file->elem[vg->file->nelem].b, vg->rb,
-			       sizeof vg->rb);
+			n = &vg->file->elem[vg->file->nelem];
+			n->part = vg->state.part;
+			memcpy(n->b, vg->rb, sizeof vg->rb);
+			n->s0 = vg->rec_seg;
+			n->s1 = now;
+			n->ring = ring;
 			vg->open_elem = join ? (long)vg->file->nelem : -1;
 			vg->file->nelem++;
 		}
@@ -435,6 +444,8 @@ static void state_record(struct vg *vg, char *line)
 		vg->state.frame = 0;
 	} else if (starts(line, "text ")) {
 		vg->state.text = 1;
+		vg->rec_seg = vg->nsv / SEG_CORNERS;
+		vg->rec_ring = 0;
 		text(vg, line);
 		vg->state.text = 0;
 		element(vg, 't');
@@ -493,6 +504,8 @@ static void drawing(struct vg *vg, const char *line, double via, double **xy,
 	n = numbers(kind == 'l' ? s : line + 4, xy, cap);
 	vg->state.via = kind == 'd' && n == 3 && (*xy)[2] <= via;
 	run(vg);
+	vg->rec_seg = vg->nsv / SEG_CORNERS;
+	vg->rec_ring = !(w > 0) || vg->hair;
 	if (kind == 'd' && n == 3) {
 		segment(vg, *xy, *xy, (*xy)[2]);
 	} else if (kind == 'l') {
@@ -747,6 +760,49 @@ void vg_stroke(struct vg *vg, double x, double y, const char *s)
 
 #define NEAR 1e12 // The score of a box the point is only near, a unit away.
 
+// The score of the point (x, y) against the ring e of f, as vg_pick
+// scores a box: inside its outline the area it holds, near its outline
+// by the distance, -1 if neither; 0 if the ring is not closed, or e is
+// none, which is scored by its box.
+static double ring_score(const struct vg_file *f, const struct vg_elem *e,
+			 double x, double y, double tol)
+{
+	const float *a = f->seg + (e->s0 * SEG_KEPT);
+	const float *z = a;
+	double d = FAR;
+	double held = 0;
+	int in = 0;
+
+	if (!e->ring || e->s1 <= e->s0 + 1) {
+		return 0;
+	}
+	z = f->seg + ((e->s1 - 1) * SEG_KEPT);
+	if (a[0] != z[2] || a[1] != z[3]) {
+		return 0;
+	}
+	for (size_t k = e->s0; k < e->s1; k++) {
+		const float *g = f->seg + (k * SEG_KEPT);
+		double x0 = g[0];
+		double y0 = g[1];
+		double ux = g[2] - x0;
+		double uy = g[3] - y0;
+		double len = (ux * ux) + (uy * uy);
+		double t = len > 0 ? (((x - x0) * ux) + ((y - y0) * uy)) / len :
+				     0;
+
+		t = fmin(fmax(t, 0), 1);
+		d = fmin(d, hypot(x - x0 - (t * ux), y - y0 - (t * uy)));
+		held += (x0 * g[3]) - (g[2] * y0);
+		if ((y0 > y) != (g[3] > y) && x < x0 + (ux * (y - y0) / uy)) {
+			in = !in;
+		}
+	}
+	if (in) {
+		return fmax(fabs(held) / 2, DBL_MIN);
+	}
+	return d <= tol ? NEAR * (1 + d) : -1;
+}
+
 void vg_pick(const struct vg_file *f, double x, double y, double tol, int *best,
 	     double *area)
 {
@@ -754,14 +810,21 @@ void vg_pick(const struct vg_file *f, double x, double y, double tol, int *best,
 		const double *b = f->elem[i].b;
 		double dx = fmax(fmax(b[0] - x, x - b[2]), 0);
 		double dy = fmax(fmax(b[1] - y, y - b[3]), 0);
+		double ring = ring_score(f, &f->elem[i], x, y, tol);
 		// A box the point is in, the smallest first, comes before one
-		// it is only near, the nearest first.
-		double a = dx > 0 || dy > 0 ?
-				   NEAR * (1 + sqrt((dx * dx) + (dy * dy))) :
-				   (b[2] - b[0]) * (b[3] - b[1]);
+		// it is only near, the nearest first; a ring is in by its
+		// outline.
+		double a = NAN;
 
-		if (x >= b[0] - tol && x <= b[2] + tol && y >= b[1] - tol &&
-		    y <= b[3] + tol && a < *area) {
+		if (ring > 0) {
+			a = ring;
+		} else if (dx > 0 || dy > 0) {
+			a = NEAR * (1 + sqrt((dx * dx) + (dy * dy)));
+		} else {
+			a = (b[2] - b[0]) * (b[3] - b[1]);
+		}
+		if (ring >= 0 && x >= b[0] - tol && x <= b[2] + tol &&
+		    y >= b[1] - tol && y <= b[3] + tol && a < *area) {
 			*area = a;
 			*best = f->elem[i].part;
 		}

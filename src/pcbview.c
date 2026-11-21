@@ -11,8 +11,9 @@
 // opens fitted to all the layers; the wheel zooms, the right or middle
 // button drags, the left button drags a box that selects (vecgl.h).  A
 // click within 3 pixels of the box of an element of a part on
-// a layer shown (a pad, its silk, its courtyard) selects the part, of
-// the smallest such element, prints "select NAME", and draws it
+// a layer shown (a pad, its silk), or in its courtyard or within 3
+// pixels of its outline, selects the part, of the smallest such
+// element, prints "select NAME", and draws it
 // brightened as KiCad does; a click on none clears it here alone.  A
 // click on a track selects its connected track, before any part, and
 // one on the copper of a zone (no track, via or element of a part there,

@@ -334,6 +334,45 @@ static int silk_record(struct fp *f, char **w, int n)
 	return 1;
 }
 
+// Reads a court record (court X0 Y0 X1 Y1, or court circle X Y R) of
+// the n words w into f, a piece more of its courtyard, and grows the
+// box of it; returns 0 if it is bad.
+static int court_record(struct fp *f, char **w, int n)
+{
+	struct fp_court c = { 0, { 0, 0, 0, 0 } };
+	double b[4];
+
+	if (n != COURT_REC_WORDS) {
+		return 0;
+	}
+	c.round = !strcmp(w[1], "circle");
+	if (!numbers(w + 1 + c.round, 4 - c.round, c.v) ||
+	    (c.round && !(c.v[2] > 0))) {
+		return 0;
+	}
+	if (c.round) {
+		b[0] = c.v[0] - c.v[2];
+		b[1] = c.v[1] - c.v[2];
+		b[2] = c.v[0] + c.v[2];
+		b[3] = c.v[1] + c.v[2];
+	} else {
+		b[0] = fmin(c.v[0], c.v[2]);
+		b[1] = fmin(c.v[1], c.v[3]);
+		b[2] = fmax(c.v[0], c.v[2]);
+		b[3] = fmax(c.v[1], c.v[3]);
+		memcpy(c.v, b, sizeof b);
+	}
+	for (int i = 0; i < 4; i++) {
+		f->court[i] = !f->ncourt  ? b[i] :
+			      i < 2	  ? fmin(f->court[i], b[i]) :
+					    fmax(f->court[i], b[i]);
+	}
+	f->court_piece =
+		pcb_grow(f->court_piece, f->ncourt, sizeof *f->court_piece);
+	f->court_piece[f->ncourt++] = c;
+	return 1;
+}
+
 // Reads the footprint of the name from in into f, the faults told at
 // the line of b.
 static void read_fp(struct pcb *b, int line, FILE *in, struct fp *f)
@@ -359,13 +398,10 @@ static void read_fp(struct pcb *b, int line, FILE *in, struct fp *f)
 				pcb_error(b, line, "%s: a bad silk line",
 					  f->name);
 			}
-		} else if (!strcmp(w[0], "court") && n == COURT_REC_WORDS) {
-			for (int i = 0; i < 4; i++) {
-				if (!number(w[i + 1], &f->court[i])) {
-					pcb_error(b, line,
-						  "%s: a bad courtyard",
-						  f->name);
-				}
+		} else if (!strcmp(w[0], "court")) {
+			if (!court_record(f, w, n)) {
+				pcb_error(b, line, "%s: a bad courtyard",
+					  f->name);
 			}
 		} else {
 			pcb_error(b, line, "%s: a bad record %s", f->name,
@@ -770,17 +806,16 @@ static double box_dist(const double c[4], double x, double y)
 
 static char *pad_key(const struct pcb_part *p, size_t k);
 
-// Whether a keep-out of part h, a circle, overlaps the courtyard c of
+// Whether a keep-out of part h, a circle, overlaps the courtyard of
 // part o; what, for the message, goes to why.
 static int keep_in(const struct pcb *b, const struct pcb_part *h,
-		   const struct pcb_part *o, const double c[4], char *why,
-		   size_t n)
+		   const struct pcb_part *o, char *why, size_t n)
 {
 	for (size_t k = 0; k < h->fp->npad; k++) {
 		struct pcb_disk d = { NAN, NAN, NAN };
 
 		if (pcb_keepout(b, h, k, &d) &&
-		    box_dist(c, d.x, d.y) < d.r - EPS) {
+		    pcb_court_dist(o, d.x, d.y) < d.r - EPS) {
 			char *key = pad_key(h, k);
 
 			(void)snprintf(
@@ -798,22 +833,16 @@ static int keep_in(const struct pcb *b, const struct pcb_part *h,
 int pcb_clash(const struct pcb *b, const struct pcb_part *q,
 	      const struct pcb_part *o, char *why, size_t n)
 {
-	double c[4];
-	double d[4];
-
 	if (!q->placed || !o->placed || !q->fp || !o->fp || q == o) {
 		return 0;
 	}
-	pcb_court(q, c);
-	pcb_court(o, d);
-	if (q->bottom == o->bottom && c[0] < d[2] - EPS && d[0] < c[2] - EPS &&
-	    c[1] < d[3] - EPS && d[1] < c[3] - EPS) {
+	if (q->bottom == o->bottom && pcb_courts_meet(q, o, EPS)) {
 		(void)snprintf(why, n,
 			       "the courtyards of %s (%s) and %s (%s) overlap",
 			       q->name, pcb_ref(q), o->name, pcb_ref(o));
 		return 1;
 	}
-	return keep_in(b, o, q, c, why, n) || keep_in(b, q, o, d, why, n);
+	return keep_in(b, o, q, why, n) || keep_in(b, q, o, why, n);
 }
 
 int pcb_keeps(const struct pcb *b, const struct pcb_part *o, double x, double y,
@@ -1006,6 +1035,136 @@ void pcb_court(const struct pcb_part *q, double c[4])
 	c[1] = q->y + fmin(a.y, e.y);
 	c[2] = q->x + fmax(a.x, e.x);
 	c[3] = q->y + fmax(a.y, e.y);
+}
+
+size_t pcb_ncourt(const struct pcb_part *q)
+{
+	return q->fp->ncourt ? q->fp->ncourt : 1;
+}
+
+struct fp_court pcb_court_piece(const struct pcb_part *q, size_t i)
+{
+	struct fp_court c = { 0, { 0, 0, 0, 0 } };
+
+	if (!q->fp->ncourt) {
+		pcb_court(q, c.v);
+		return c;
+	}
+	c = q->fp->court_piece[i];
+	if (c.round) {
+		struct pcb_pt a = fp_at(q, (struct pcb_pt){ c.v[0], c.v[1] });
+
+		c.v[0] = q->x + a.x;
+		c.v[1] = q->y + a.y;
+	} else {
+		struct pcb_pt a = fp_at(q, (struct pcb_pt){ c.v[0], c.v[1] });
+		struct pcb_pt e = fp_at(q, (struct pcb_pt){ c.v[2], c.v[3] });
+
+		c.v[0] = q->x + fmin(a.x, e.x);
+		c.v[1] = q->y + fmin(a.y, e.y);
+		c.v[2] = q->x + fmax(a.x, e.x);
+		c.v[3] = q->y + fmax(a.y, e.y);
+	}
+	return c;
+}
+
+// The distance from (x, y) to piece c, 0 inside it.
+static double piece_dist(const struct fp_court *c, double x, double y)
+{
+	return c->round ? fmax(hypot(x - c->v[0], y - c->v[1]) - c->v[2], 0) :
+			  box_dist(c->v, x, y);
+}
+
+// Whether pieces a and c overlap by more than eps.
+static int pieces_meet(const struct fp_court *a, const struct fp_court *c,
+		       double eps)
+{
+	if (a->round && c->round) {
+		return hypot(a->v[0] - c->v[0], a->v[1] - c->v[1]) <
+		       a->v[2] + c->v[2] - eps;
+	}
+	if (a->round || c->round) {
+		const struct fp_court *o = a->round ? a : c;
+		const struct fp_court *x = a->round ? c : a;
+
+		return box_dist(x->v, o->v[0], o->v[1]) < o->v[2] - eps;
+	}
+	return a->v[0] < c->v[2] - eps && c->v[0] < a->v[2] - eps &&
+	       a->v[1] < c->v[3] - eps && c->v[1] < a->v[3] - eps;
+}
+
+int pcb_courts_meet(const struct pcb_part *q, const struct pcb_part *o,
+		    double eps)
+{
+	double c[4];
+	double d[4];
+
+	pcb_court(q, c);
+	pcb_court(o, d);
+	if (!(c[0] < d[2] - eps && d[0] < c[2] - eps && c[1] < d[3] - eps &&
+	      d[1] < c[3] - eps)) {
+		return 0;
+	}
+	for (size_t i = 0; i < pcb_ncourt(q); i++) {
+		struct fp_court a = pcb_court_piece(q, i);
+
+		for (size_t k = 0; k < pcb_ncourt(o); k++) {
+			struct fp_court e = pcb_court_piece(o, k);
+
+			if (pieces_meet(&a, &e, eps)) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+int pcb_court_meets_box(const struct pcb_part *q, const double c[4],
+			double eps)
+{
+	struct fp_court x = { 0, { c[0], c[1], c[2], c[3] } };
+
+	for (size_t i = 0; i < pcb_ncourt(q); i++) {
+		struct fp_court a = pcb_court_piece(q, i);
+
+		if (pieces_meet(&a, &x, eps)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+double pcb_court_dist(const struct pcb_part *q, double x, double y)
+{
+	double d = HUGE_VAL;
+
+	for (size_t i = 0; i < pcb_ncourt(q); i++) {
+		struct fp_court a = pcb_court_piece(q, i);
+
+		d = fmin(d, piece_dist(&a, x, y));
+	}
+	return d;
+}
+
+double pcb_court_edge(const struct pcb *b, const struct pcb_part *q, double in)
+{
+	double d = HUGE_VAL;
+
+	for (size_t i = 0; i < pcb_ncourt(q); i++) {
+		struct fp_court a = pcb_court_piece(q, i);
+
+		if (a.round) {
+			const double s[4] = { a.v[0], a.v[1], a.v[0], a.v[1] };
+
+			d = fmin(d, pcb_edge_dist(b, 0, s, a.v[2] - in, NULL));
+		} else {
+			const double s[4] = { a.v[0] + in, a.v[1] + in,
+					      a.v[2] - in, a.v[3] - in };
+
+			d = fmin(d, pcb_edge_dist(b, 1, s, 0, NULL));
+		}
+	}
+	return d;
 }
 
 char *pcb_net_words(const struct pcb *b, size_t k)
@@ -5899,7 +6058,7 @@ static int part_in_way(const struct pcb *b, size_t q, int bottom,
 		return 0;
 	}
 	pcb_court(o, oc);
-	if (p != q && o->bottom == bottom && overlap(t, oc)) {
+	if (p != q && o->bottom == bottom && pcb_court_meets_box(o, t, 0)) {
 		return 1;
 	}
 	// The openings of a part far from the box are no matter.
@@ -6548,8 +6707,8 @@ static struct way way_of(const struct pcb *b, size_t q, const double t[4],
 		if (!o->placed || !o->fp) {
 			continue;
 		}
-		pcb_court(o, r);
-		if (p != q && o->bottom == bottom && overlap(t, r)) {
+		if (p != q && o->bottom == bottom &&
+		    pcb_court_meets_box(o, t, 0)) {
 			way_add(&w, "the courtyard of ", pcb_ref(o), "");
 		}
 		for (size_t k = 0; k < o->fp->npad; k++) {

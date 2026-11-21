@@ -34,11 +34,22 @@ struct fp_line {
 	size_t n;
 };
 
+// A piece of a courtyard: a box, x0 y0 x1 y1, or, round, a circle,
+// x y r.
+struct fp_court {
+	int round;
+	double v[4];
+};
+
 struct fp {
 	char *name;
 	struct fp_pad *pad;
 	size_t npad;
-	double court[4]; // The courtyard, which keeps other parts off.
+	// The courtyard, which keeps other parts off: the union of its
+	// pieces, and their box.
+	struct fp_court *court_piece;
+	size_t ncourt;
+	double court[4];
 	struct fp_line *silk;
 	size_t nsilk;
 };
@@ -411,8 +422,25 @@ char *pcb_section(const struct pcb *b, const char *group);
 void pcb_spot(const struct pcb *b, const struct pcb_part *q, size_t k,
 	      struct pcb_spot *s);
 // The courtyard of a placed part, on the board, mirrored and turned as
-// its pads are (pcb_spot).
+// its pads are (pcb_spot): the box of it.
 void pcb_court(const struct pcb_part *q, double c[4]);
+// The pieces of the courtyard of a placed part, on the board as
+// pcb_court: how many, and piece i (one, the box, for a footprint of no
+// court record).
+size_t pcb_ncourt(const struct pcb_part *q);
+struct fp_court pcb_court_piece(const struct pcb_part *q, size_t i);
+// Whether the courtyards of placed parts q and o, whatever their sides,
+// overlap by more than eps; whether the courtyard of q overlaps box c
+// (x0 y0 x1 y1) by more than eps.
+int pcb_courts_meet(const struct pcb_part *q, const struct pcb_part *o,
+		    double eps);
+int pcb_court_meets_box(const struct pcb_part *q, const double c[4],
+			double eps);
+// The distance from (x, y) to the courtyard of q, 0 inside it.
+double pcb_court_dist(const struct pcb_part *q, double x, double y);
+// The least distance from the courtyard of q, shrunk by in, to the
+// edge, as pcb_edge_dist measures it.
+double pcb_court_edge(const struct pcb *b, const struct pcb_part *q, double in);
 // The distance from a piece of copper to the edge, the outline and the
 // cutouts with their round corners: from the segment s (x0 y0 x1 y1)
 // grown by r, or with box set from the box s; 0 where it crosses into a

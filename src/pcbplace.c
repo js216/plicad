@@ -190,15 +190,10 @@ static long part_named(struct placer *pl, const char *name)
 	return -1;
 }
 
-static int overlap(const double a[4], const double b[4])
-{
-	return a[0] < b[2] - TOUCH && b[0] < a[2] - TOUCH &&
-	       a[1] < b[3] - TOUCH && b[1] < a[3] - TOUCH;
-}
 
-// Whether courtyard c of part k comes on the copper of a plated hole
+// Whether the courtyard of part q comes on the copper of a plated hole
 // of part o, which is copper on both sides.
-static int on_hole(const struct placer *pl, const double c[4],
+static int on_hole(const struct placer *pl, const struct pcb_part *q,
 		   const struct pcb_part *o)
 {
 	for (size_t p = 0; o->placed && o->fp && p < o->fp->npad; p++) {
@@ -213,7 +208,7 @@ static int on_hole(const struct placer *pl, const double c[4],
 		h[1] = s.y - (s.h / 2) - pl->b.clearance;
 		h[2] = s.x + (s.w / 2) + pl->b.clearance;
 		h[3] = s.y + (s.h / 2) + pl->b.clearance;
-		if (overlap(c, h)) {
+		if (pcb_court_meets_box(q, h, TOUCH)) {
 			return 1;
 		}
 	}
@@ -239,14 +234,9 @@ static int off_board(const struct placer *pl, size_t k, char *why, size_t n)
 		(void)snprintf(why, n, "off the board");
 		return OFF_EDGE;
 	}
-	{
-		const double in[4] = { c[0] + SLACK, c[1] + SLACK, c[2] - SLACK,
-				       c[3] - SLACK };
-
-		if (pcb_edge_dist(&pl->b, 1, in, 0, NULL) <= 0) {
-			(void)snprintf(why, n, "in a cutout");
-			return IN_CUTOUT;
-		}
+	if (pcb_court_edge(&pl->b, &pl->b.part[k], SLACK) <= 0) {
+		(void)snprintf(why, n, "in a cutout");
+		return IN_CUTOUT;
 	}
 	return ON_BOARD;
 }
@@ -296,12 +286,9 @@ static int on_foreign(const struct placer *pl, size_t k, char *why, size_t n)
 // and off every plated hole; the fault, if not, goes to why.
 static int clear_on(const struct placer *pl, size_t k, char *why, size_t n)
 {
-	double c[4];
-
 	if (on_foreign(pl, k, why, n)) {
 		return 0;
 	}
-	pcb_court(&pl->b.part[k], c);
 	for (size_t i = 0; i < pl->b.npart; i++) {
 		const struct pcb_part *o = &pl->b.part[i];
 
@@ -313,7 +300,7 @@ static int clear_on(const struct placer *pl, size_t k, char *why, size_t n)
 		if (pcb_clash(&pl->b, &pl->b.part[k], o, why, n)) {
 			return 0;
 		}
-		if (on_hole(pl, c, o)) {
+		if (on_hole(pl, &pl->b.part[k], o)) {
 			(void)snprintf(why, n, "on a plated hole of %s (%s)",
 				       o->name, pcb_ref(o));
 			return 0;
@@ -369,22 +356,17 @@ static double ratsnest(struct placer *pl, size_t k)
 	return sum;
 }
 
-// The distance from (x, y) to the box c, 0 inside it.
-static double box_dist(const double c[4], double x, double y)
-{
-	return hypot(fmax(fmax(c[0] - x, x - c[2]), 0),
-		     fmax(fmax(c[1] - y, y - c[3]), 0));
-}
 
-// Whether the keep-out of a hole of part o overlaps the courtyard c.
+// Whether the keep-out of a hole of part o overlaps the courtyard of
+// part q.
 static int keeps_off(const struct placer *pl, const struct pcb_part *o,
-		     const double c[4])
+		     const struct pcb_part *q)
 {
 	for (size_t p = 0; p < o->fp->npad; p++) {
 		struct pcb_disk d = { NAN, NAN, NAN };
 
 		if (pcb_keepout(&pl->b, o, p, &d) &&
-		    box_dist(c, d.x, d.y) < d.r - TOUCH) {
+		    pcb_court_dist(q, d.x, d.y) < d.r - TOUCH) {
 			return 1;
 		}
 	}
@@ -398,11 +380,9 @@ static int part_in_way(const struct placer *pl, const struct pcb_part *q,
 		       const struct pcb_part *o, char *what, size_t n)
 {
 	char why[WHY_LEN];
-	double c[4];
 
-	pcb_court(q, c);
 	if (pcb_clash(&pl->b, q, o, why, sizeof why)) {
-		if (keeps_off(pl, o, c)) {
+		if (keeps_off(pl, o, q)) {
 			(void)snprintf(what, n,
 				       "the keep-out of a hole of %s (%s)",
 				       o->name, pcb_ref(o));
@@ -412,7 +392,7 @@ static int part_in_way(const struct placer *pl, const struct pcb_part *q,
 		}
 		return 1;
 	}
-	if (on_hole(pl, c, o)) {
+	if (on_hole(pl, q, o)) {
 		(void)snprintf(what, n, "a plated hole of %s (%s)", o->name,
 			       pcb_ref(o));
 		return 1;
@@ -1355,13 +1335,10 @@ static int edge_excepted(const struct placer *pl, size_t k)
 // board), unless the rule excepts it.
 static int keeps_edge(const struct placer *pl, size_t k)
 {
-	double c[4];
-
 	if ((pl->scope && !pl->b.onboard) || edge_excepted(pl, k)) {
 		return 1;
 	}
-	pcb_court(&pl->b.part[k], c);
-	return pcb_edge_dist(&pl->b, 1, c, 0, NULL) >= pl->b.edge - TOUCH;
+	return pcb_court_edge(&pl->b, &pl->b.part[k], 0) >= pl->b.edge - TOUCH;
 }
 
 // Whether what m moves stands clear, a spot of a near statement: its

@@ -119,6 +119,22 @@ static void rect(const struct plotter *pl, double w, const double c[4])
 	pl->p->line(pl->ctx, w, xy, RECT_PTS);
 }
 
+// The outline of the circle c, x y r, as CIRCLE_CHORDS chords (off it
+// by 0.0011 mm at a radius of 8.25 mm).
+static void circle(const struct plotter *pl, double w, const double c[3])
+{
+	enum { CIRCLE_CHORDS = 192 };
+	double xy[2 * (CIRCLE_CHORDS + 1)];
+
+	for (int i = 0; i <= CIRCLE_CHORDS; i++) {
+		double a = 2 * PI * (i % CIRCLE_CHORDS) / CIRCLE_CHORDS;
+
+		xy[2 * i] = c[0] + (c[2] * cos(a));
+		xy[(2 * i) + 1] = c[1] + (c[2] * sin(a));
+	}
+	pl->p->line(pl->ctx, w, xy, CIRCLE_CHORDS + 1);
+}
+
 // The position of copper layer l in the terms of Gerber X2.
 static const char *copper_pos(const struct pcb *b, int l)
 {
@@ -523,11 +539,16 @@ static void courtyards(const struct plotter *pl, int bottom)
 		const struct pcb_part *pt = &b->part[q];
 
 		if (pt->placed && pt->bottom == bottom) {
-			double c[4];
-
-			pcb_court(pt, c);
 			p->part(pl->ctx, pt->name);
-			rect(pl, 0, c);
+			for (size_t i = 0; i < pcb_ncourt(pt); i++) {
+				struct fp_court c = pcb_court_piece(pt, i);
+
+				if (c.round) {
+					circle(pl, 0, c.v);
+				} else {
+					rect(pl, 0, c.v);
+				}
+			}
 			p->part(pl->ctx, NULL);
 		}
 	}

@@ -100,6 +100,7 @@
 #define RAIL_PADS 6
 #define RAIL_STEP 0.1 // The step along a rail's track over its areas, mm.
 #define FILL_CELL 0.25 // The cell of the board's empty room, in mm.
+#define AREA_STEP 0.05 // The step of the points that measure a round area.
 // What rule zonegap lets go of the outlines' points, each rounded to a
 // whole unit of pgon.h, in mm.
 #define ZONE_SLACK (2 * PG_UNIT)
@@ -2220,8 +2221,10 @@ static void check_widths(struct check *ck)
 
 // Where box c leaves the board, into at (the middle of its part past
 // the edge): 1 past the outline, 2 in a cutout, 0 on the board.  Touching
-// the edge is on the board.
-static int box_off(const struct pcb *b, const double c[4], double at[2])
+// the edge is on the board.  With r > 0 the box is of a circle of
+// radius r, which a cutout comes into by the circle.
+static int box_off(const struct pcb *b, const double c[4], double r,
+		   double at[2])
 {
 	const double *o = b->board;
 	double in[4] = { fmax(c[0], o[0]), fmax(c[1], o[1]), fmin(c[2], o[2]),
@@ -2244,8 +2247,13 @@ static int box_off(const struct pcb *b, const double c[4], double at[2])
 		const double core[4] = { u[0] + cr, u[1] + cr, u[2] - cr,
 					 u[3] - cr };
 
-		// The cutout is its core grown by its corners' radius.
-		if (pcb_box_gap(in, core) < cr - SLACK) {
+		// The cutout is its core grown by its corners' radius; a
+		// circle is its middle grown by r.
+		const double mid[4] = { (c[0] + c[2]) / 2, (c[1] + c[3]) / 2,
+					(c[0] + c[2]) / 2, (c[1] + c[3]) / 2 };
+
+		if (r > 0 ? pcb_box_gap(mid, core) < cr + r - SLACK :
+			    pcb_box_gap(in, core) < cr - SLACK) {
 			at[0] = (fmax(c[0], u[0]) + fmin(c[2], u[2])) / 2;
 			at[1] = (fmax(c[1], u[1]) + fmin(c[3], u[3])) / 2;
 			return 2;
@@ -2274,8 +2282,19 @@ static void check_outline(struct check *ck)
 		if (!p->placed || !p->fp || is_except(ck, p->name)) {
 			continue;
 		}
-		pcb_court(p, c);
-		off = box_off(&ck->b, c, at);
+		for (size_t k = 0; !off && k < pcb_ncourt(p); k++) {
+			struct fp_court a = pcb_court_piece(p, k);
+
+			if (a.round) {
+				c[0] = a.v[0] - a.v[2];
+				c[1] = a.v[1] - a.v[2];
+				c[2] = a.v[0] + a.v[2];
+				c[3] = a.v[1] + a.v[2];
+			} else {
+				memcpy(c, a.v, sizeof c);
+			}
+			off = box_off(&ck->b, c, a.round ? a.v[2] : 0, at);
+		}
 		for (size_t k = 0; !off && k < p->fp->npad; k++) {
 			struct pcb_spot sp;
 
@@ -2284,7 +2303,7 @@ static void check_outline(struct check *ck)
 			c[1] = sp.y - (fmax(sp.h, sp.drill) / 2);
 			c[2] = sp.x + (fmax(sp.w, sp.drill) / 2);
 			c[3] = sp.y + (fmax(sp.h, sp.drill) / 2);
-			off = box_off(&ck->b, c, at);
+			off = box_off(&ck->b, c, 0, at);
 			(void)snprintf(what, sizeof what, "its %s %s",
 				       sp.layer < 0 ? "hole" : "pad",
 				       p->fp->pad[k].name);
@@ -3995,27 +4014,36 @@ static void probe_room(struct check *ck, size_t q, size_t o)
 	const struct pcb *b = &ck->b;
 	const struct pcb_part *p = &b->part[q];
 	const struct pcb_part *op = &b->part[o];
-	double c[4];
 	char msg[LONG_MSG_LEN];
 
-	pcb_court(op, c);
 	for (size_t k = 0; k < p->fp->npad; k++) {
 		struct pcb_spot s;
 		// The pad by its shape, a round one a disk, as the rules
-		// measure copper (pcbgeom.h); the courtyard a box.
+		// measure copper (pcbgeom.h); the courtyard by its pieces,
+		// a box or a disk.
 		struct pcb_piece pad = pcb_pad_piece(b, q, k);
-		struct pcb_piece yard = pad;
-		double gap = 0;
+		double gap = HUGE_VAL;
+		int under = 0;
 
 		pcb_spot(b, p, k, &s);
-		yard.rect = 1;
-		yard.ax = c[0];
-		yard.ay = c[1];
-		yard.bx = c[2];
-		yard.by = c[3];
-		yard.r = 0;
-		gap = pcb_gap(&pad, &yard);
-		if (s.x > c[0] && s.x < c[2] && s.y > c[1] && s.y < c[3]) {
+		for (size_t i = 0; i < pcb_ncourt(op); i++) {
+			struct fp_court a = pcb_court_piece(op, i);
+			struct pcb_piece yard = pad;
+
+			yard.rect = !a.round;
+			yard.ax = a.v[0];
+			yard.ay = a.v[1];
+			yard.bx = a.round ? a.v[0] : a.v[2];
+			yard.by = a.round ? a.v[1] : a.v[3];
+			yard.r = a.round ? a.v[2] : 0;
+			gap = fmin(gap, pcb_gap(&pad, &yard));
+			under = under ||
+				(a.round ? hypot(s.x - a.v[0], s.y - a.v[1]) <
+						   a.v[2] :
+					   s.x > a.v[0] && s.x < a.v[2] &&
+						   s.y > a.v[1] && s.y < a.v[3]);
+		}
+		if (under) {
 			(void)snprintf(msg, sizeof msg,
 				       "test point %s lies under the courtyard "
 				       "of %s: no probe reaches it",
@@ -4085,6 +4113,33 @@ static double board_area(const struct pcb *b)
 	return a;
 }
 
+// The area of the courtyard of part p inside the box x0 y0 x1 y1 (its
+// box cut to the outline): of one box piece, the box; else by points of
+// AREA_STEP.
+static double court_area(const struct pcb_part *p, double x0, double y0,
+			 double x1, double y1)
+{
+	double a = 0;
+
+	if (pcb_ncourt(p) == 1 && !pcb_court_piece(p, 0).round) {
+		return (x1 - x0) * (y1 - y0);
+	}
+	size_t nx = (size_t)ceil((x1 - x0) / AREA_STEP);
+	size_t ny = (size_t)ceil((y1 - y0) / AREA_STEP);
+
+	for (size_t j = 0; j < ny; j++) {
+		for (size_t i = 0; i < nx; i++) {
+			double x = x0 + (((double)i + 0.5) * AREA_STEP);
+			double y = y0 + (((double)j + 0.5) * AREA_STEP);
+
+			if (x < x1 && y < y1 && pcb_court_dist(p, x, y) <= 0) {
+				a += AREA_STEP * AREA_STEP;
+			}
+		}
+	}
+	return a;
+}
+
 // The cells of FILL_CELL of the board's outline, w by h, each set where
 // it is taken: its middle off the outline, in a cutout, or in the
 // courtyard of a placed part of either side; and the summed area of
@@ -4127,12 +4182,23 @@ static char *fill_cells(const struct pcb *b, size_t w, size_t h, double *court)
 		if (x1 <= x0 || y1 <= y0) {
 			continue;
 		}
-		*court += (x1 - x0) * (y1 - y0);
+		*court += court_area(&b->part[q], x0, y0, x1, y1);
 		for (size_t y = (size_t)((y0 - o[1]) / FILL_CELL);
 		     y < h && o[1] + ((double)y * FILL_CELL) < y1; y++) {
 			for (size_t x = (size_t)((x0 - o[0]) / FILL_CELL);
 			     x < w && o[0] + ((double)x * FILL_CELL) < x1; x++) {
-				t[(y * w) + x] = 1;
+				double cx = o[0] + (((double)x + 0.5) * FILL_CELL);
+				double cy = o[1] + (((double)y + 0.5) * FILL_CELL);
+
+				// A cell of a box courtyard's box is in it, as
+				// it always was; else by its middle.
+				if (pcb_ncourt(&b->part[q]) == 1 &&
+				    !pcb_court_piece(&b->part[q], 0).round) {
+					t[(y * w) + x] = 1;
+				} else if (pcb_court_dist(&b->part[q], cx, cy) <=
+					   0) {
+					t[(y * w) + x] = 1;
+				}
 			}
 		}
 	}
