@@ -1891,9 +1891,10 @@ static void st_cutout(struct pcb *b, const struct pcb_stmt *st)
 	b->ncut += b->ncut < PCB_CUTS;
 }
 
-// The statement layer NAME signal | plane NET [over THING...]: a copper
-// layer; or, of a plane, a region of the layer, one more of a layer
-// whose planes are all laid over things.
+// The statement layer NAME signal | plane [NET [over THING...]]: a copper
+// layer (a plane with no net holds regions alone); or, of a plane, a
+// region of the layer, one more of a layer whose planes are all laid
+// over things.
 static void st_layer(struct pcb *b, const struct pcb_stmt *st)
 {
 	char **w = st->w;
@@ -1908,7 +1909,7 @@ static void st_layer(struct pcb *b, const struct pcb_stmt *st)
 	if ((!plane && strcmp(w[2], "signal") != 0) ||
 	    (plane && st->n >= OVER_WORDS && !over)) {
 		pcb_error(b, st->line,
-			  "layer NAME signal | plane NET [over THING...]");
+			  "layer NAME signal | plane [NET [over THING...]]");
 		return;
 	}
 	for (size_t i = 0; l >= 0 && i < b->nregion; i++) {

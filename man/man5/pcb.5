@@ -40,6 +40,8 @@ cutout rect X0 Y0 X1 Y1 [round R]  a hole through the board, edge
 					   like the outline, its corners of
 					   radius R (8 at most)
 layer NAME signal | plane NET        the copper layers, top first
+layer NAME plane                     a plane layer of regions alone,
+                                     declared before any names them
 layer NAME plane NET over THING...   the plane only under the parts,
                                      groups or pins named
 rule clearance D | track W | via DIA DRILL
@@ -279,6 +281,10 @@ a group (the box of its parts' courtyards, every part whose name
 begins with the group and a dot) or a pin (its pads, as in an area
 below), grown by rule planemargin on each
 side and cut to the outline and the cutouts as a whole plane is.
+With no net, layer NAME plane declares a plane layer that holds regions
+alone, and no copper until a region names it: so the stack-up is
+written once at the head of the source, and each block writes the
+regions under its own parts, in its own part of the source.
 A source names its copper layers, at least one of them a signal
 layer; one with none is refused, as there is no layer for a track.
 The layer is declared by its first statement, and the order of the
