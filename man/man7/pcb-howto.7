@@ -450,6 +450,16 @@ not give the same places or copper, so judge the board by its check
 and by looking at it.
 Move or turn the part named, or edit the statement of the line, and
 run again.
+.SH ROUTER4K
+.IR router4k (1)
+is an experimental placer and router of one group a run, in a few
+thousand lines: every group of
+.IR schgroups (1)
+is a round, run in that order from an empty lock, each section locked
+once made, and the board's round last.
+It keeps nothing of a section it makes anew and knows no copies, fork,
+pair or hop; the lock it writes is read by the programs above as
+theirs.
 .SH SEE ALSO
 pcb(5), pcbplace(1), pcbroute(1), pcbcheck(1), pcbvec(1), vecps(1),
-pcbfp(5), netlist(5), sch(5)
+pcbfp(5), netlist(5), sch(5), router4k(1)
