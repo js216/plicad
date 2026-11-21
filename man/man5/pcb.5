@@ -986,7 +986,7 @@ leave the board's section of the lock as it was:
 outputs.pcb:126: ref10m.fctl.r (R106) is placed in the board's
     round, but its group ref10m.fctl is no block; a board is laid out
     block by block (pcb(5), Blocks): write "block ref10m.fctl" and lay
-    it out with -g ref10m.fctl first
+    it out first: pcbplace ref10m.fctl
 .EE
 .PP
 The board's round may hold fix statements, the statements placing
@@ -1003,12 +1003,14 @@ notes a group of three placed parts or more loose in a block's round.
 .PP
 The groups of the schematic (outputs.ch1, outputs.ch1.gain) are so laid
 out by blocks: a block statement says a group is laid out alone, and
+each run of
 .I pcbplace
 and
 .I pcbroute
-lay out each such group in one run, the deepest first, then the board
-(or one group alone, with
-.BR \-g ).
+lays out one round, the group it names or the board's
+.RB ( board ),
+the deepest first, the board's last, in the order of
+.IR schgroups (1).
 A group's lock is its section of the board's lock (group GROUP).
 Of a block with no fixed part, it is relative to the group's origin,
 where its root stands: its one part placed by no part of the group but
@@ -1016,7 +1018,7 @@ against a part or pin outside it (placed from a pin, it lies with its
 pad of the pin's net toward the pin, so the port faces its neighbor).
 A second such part is a fault, naming both and what to write: place
 the second against a part of the block, or fix a part of it; told once,
-in the block's own round (pcbplace -g) as in any round round it, since
+in the block's own round as in any round round it, since
 the second would stand at the origin too, on the first.
 Its nets whose pads are all its own are routed with it, and the vias
 of its pads; the nets to its ports wait for the layout round it.
@@ -1139,12 +1141,20 @@ naming a part of a block it sees holds there.
 It sees nothing of the copper the rounds round it lay, the nets between
 the blocks: what runs where those nets must go is answered by a
 statement, as on the board.
-The rounds run the deepest first, of one depth in the order of their
-names, but a block whose root stands at an offset of a part of another
-block comes after that block, so it is placed where that block's
-section, as made in the same run, has the part.
+The rounds are run one at a time, the deepest first, of one depth in
+the order of the schematic's source
+.RI ( schgroups (1));
+the programs keep no order of their own.
+A block whose root stands at an offset of a part of another block is
+placed where that block's section has the part, so it is run after
+that block: a run whose block's root stands so while that block has no
+current section in the lock is a fault that names it.
+Write the group after that one in the schematic, of one depth; a
+shallower block comes after a deeper one whatever the source says, so
+the root of a deeper block is placed at an offset of a part laid out
+before it.
 What a round cannot see (a block placed of a thing, which moves when
-its box changes, or one laid out later in the same run that changes)
+its box changes, or one laid out after it that changes)
 the round round both meets: the fault block X stands too near block Y
 then says which of the two rounds sees the other.
 .PP
@@ -1173,8 +1183,9 @@ sections of the lock (COPY's and those of the groups in it) are
 SOURCE's, renamed part for part and net for net, so its parts stand in
 the same places and turns, relative to each other, with the same
 copper.
-Nothing of the copy is placed or routed: its sections are copied anew
-from SOURCE's in each run, after SOURCE is laid out.
+Nothing of the copy is placed or routed: its round (pcbplace COPY,
+pcbroute COPY) copies its sections anew from SOURCE's, run after
+SOURCE's.
 The statements of SOURCE about its parts and nets (its blocks, the
 place statements against its own parts, and its ref (of a part, of a
 group in it or of itself), width, path, fork, pair, pass, clear,

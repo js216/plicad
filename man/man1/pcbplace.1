@@ -9,23 +9,26 @@ pcbplace \- place the parts of a board
 [
 .B \-v
 ] [
-.B \-g
-.I group
-] [
 .B \-L
 .I lib
 ] ...
+.I group
 .I board.pcb
 [
 .I lock
 ]
 .RI > new.lock
 .SH DESCRIPTION
-A board is laid out block by block, never in one go: each group of
-the schematic alone with
-.BR \-g ,
-the deepest first, the board's round last (pcb(5), Blocks;
-pcb-howto(7)).
+A board is laid out block by block, one round a run: the run lays out
+.IR group ,
+a group of a block statement, or
+.B board
+for the board's round, in the order
+.IR schgroups (1)
+prints them (pcb(5), Blocks; pcb-howto(7)).
+A run that names no group, or a group no part of the board is of, is a
+fault; a group of no block, or one in a copy, has no round of its own:
+the lock is written as it was, with a note.
 .I Pcbplace
 reads the board source,
 .IR pcb (5),
@@ -135,34 +138,31 @@ fault name a part by its name and designator (ch1.gain.rf (R401)).
 The lock comes from the file
 .IR lock ,
 or stdin; a file that is not there is nothing locked yet.
-A run lays out the whole board by its groups: each group of a
-.B block
-statement alone, the deepest first (of one depth in the order of their
-names, but a block whose root stands at an offset of a part of another
-after that one), each in its section of the lock, then the board, of its blocks
-(pcb(5)).
 A copy
 .RB ( block
 .I COPY
 .B as
 .IR SOURCE )
-is not laid out: after SOURCE, its sections become SOURCE's, renamed
-part for part and net for net.
-With
-.B \-g
-.I group
-it lays out that group alone: its parts, its root at the origin, so the
+is not laid out: its round makes its sections SOURCE's, renamed part
+for part and net for net, so it runs after SOURCE's.
+A group is laid out alone: its parts, its root at the origin, so the
 lock is the group's (of a group with a fixed part, where they stand on
 the board, among the parts fixed outside it, pcb(5)); a group of a
 .B block
 statement in it (the largest such) is placed whole, rigid, from its own
 lock (pcb(5)).
+A block whose root stands at an offset of a part of a block with no
+current section in the lock is a fault that names that block.
 With
 .B \-v
 it also tells the difficulty of the group laid out: its parts, the
 parts alike on the same nets counted once and each block one.
 .SH EXAMPLES
-pcbplace outputs.pcb outputs.lock | pcbroute outputs.pcb > new.lock
+.nf
+pcbplace ref10m.fctl outputs.pcb outputs.lock |
+  pcbroute ref10m.fctl outputs.pcb > new.lock
+pcbplace board outputs.pcb outputs.lock | pcbroute board outputs.pcb
+.fi
 .SH SEE ALSO
 pcb(5), pcbroute(1), pcbcheck(1), pcb-howto(7)
 .SH DIAGNOSTICS

@@ -2,7 +2,7 @@
 // pcbplace.c -- Place the parts of a board as its source says
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbplace [-v] [-g GROUP] [-L LIB]... board.pcb [LOCK] > new.lock
+// Usage: pcbplace [-v] [-L LIB]... GROUP board.pcb [LOCK] > new.lock
 //
 // Reads the source (pcb(5)), its netlist and footprints, and the lock,
 // and writes the lock with every part placed.  A part keeps its place
@@ -53,12 +53,13 @@
 // number of its parts, the parts alike on the same nets counted once,
 // and each block one.
 //
-// A layout is made by groups (blocks): a run lays out every group of a
-// block statement alone, the deepest first, then the board, each
-// section of the lock in turn (the lock from LOCK, or stdin; a file not
+// A layout is made by groups (blocks), one round a run: GROUP names the
+// group of a block statement laid out, or board the board's round, in
+// the order the caller runs them (schgroups); the run reads and writes
+// that section of the lock (the lock from LOCK, or stdin; a file not
 // there is nothing locked yet).  The board's round is not laid out
 // while a part of a group is placed in it, in no block (pcbsrc tells
-// it).  With -g GROUP, the parts of the group alone are placed: of a
+// it).  Of a group, the parts of the group alone are placed: of a
 // group with a fixed part, where they stand on the board, among the
 // parts fixed outside it, against which they may be placed too; of any
 // other, its root (its one part placed by no part of the group, but
@@ -2342,7 +2343,7 @@ static char *nets_of(struct placer *pl, size_t k)
 	return s;
 }
 
-// The difficulty of placing the group laid out (the board, without -g):
+// The difficulty of placing the group laid out (the board, in its own round):
 // its parts, each block one and the parts alike on the same nets (the
 // same nets on their pads) once.
 static size_t difficulty(struct placer *pl)
@@ -2625,7 +2626,7 @@ static void two_roots(struct placer *pl, const char *g, long r, long k)
 	fault_once(pl, &pl->b.stmt[pl->stmt_of[k]], why);
 }
 
-// Of the round of a group with no fixed part (-g), its one part, or
+// Of the round of a group with no fixed part, its one part, or
 // root of a block in it, placed by no part of the group, which stands
 // at the group's origin: a second such part would stand there too, and
 // is a fault, as of a block in a larger round (block_roots).
@@ -2916,27 +2917,21 @@ int main(int argc, char **argv)
 	struct across all = { 0, NULL, 0 };
 	struct pcb_run r = { NULL, &lib, NULL, NULL, stdout, &all };
 	int i = 1;
-	const char *usage = "usage: pcbplace [-v] [-g GROUP] [-L LIB]... "
+	const char *usage = "usage: pcbplace [-v] [-L LIB]... GROUP "
 			    "board.pcb [LOCK] > new.lock";
 	int failed = 0;
 
 	for (; i < argc && argv[i][0] == '-'; i++) {
 		if (!strcmp(argv[i], "-v")) {
 			all.verbose = 1;
-		} else if (!strcmp(argv[i], "-g") && i + 1 < argc) {
-			r.group = argv[++i];
 		} else if (!strcmp(argv[i], "-L") && i + 1 < argc) {
 			pcb_add_lib(&lib, argv[++i]);
 		} else {
 			pcb_die("%s", usage);
 		}
 	}
-	if (i != argc - 1 && i != argc - 2) {
-		pcb_die("%s", usage);
-	}
-	r.file = argv[i];
-	r.in = pcb_open_lock(i + 1 < argc ? argv[i + 1] : NULL);
-	failed = pcb_passes(&r, pass);
+	pcb_round_args(&r, argc, argv, i, usage);
+	failed = pcb_round(&r, pass);
 	if (r.in && r.in != stdin) {
 		(void)fclose(r.in);
 	}

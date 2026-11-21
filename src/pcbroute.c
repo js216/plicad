@@ -2,7 +2,7 @@
 // pcbroute.c -- Route the copper of a board as its source says
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbroute [-v] [-g GROUP] [-L LIB]... board.pcb [LOCK] > new.lock
+// Usage: pcbroute [-v] [-L LIB]... GROUP board.pcb [LOCK] > new.lock
 //
 // Reads the source (pcb(5)), its netlist and footprints, and a lock with
 // the parts placed (from pcbplace), and writes the lock with the copper.
@@ -103,10 +103,10 @@
 // for a via.  With -v each connection and via is told on stderr, and
 // the CPU time of each stage.
 //
-// A run routes every group of a block statement alone, the deepest
-// first, then the board, each section of the lock in turn (the lock from
-// LOCK, or stdin; a file not there is nothing locked yet).  With -g
-// GROUP the group alone is routed, as pcbplace -g laid it out:
+// A run routes one round: GROUP names the group of a block statement,
+// or board the board's round, in its section of the lock (the lock from
+// LOCK, or stdin; a file not there is nothing locked yet).  A group is
+// routed alone, as pcbplace laid it out:
 // its nets whose pads are all of it (a net to a port waits for the
 // layout round it), and the vias of its pads, with no outline; of a
 // group with a fixed part, laid out on the board, with the outline and
@@ -119,7 +119,7 @@
 // room among the parts round the block: that is made anew, and kept in
 // place of the block's while the block's cannot stay (twins).
 // A copy (block GROUP as SRC) is not routed: its sections are SRC's,
-// renamed part for part and net for net (pcb_passes).
+// renamed part for part and net for net (pcb_round).
 
 #include "pcbgeom.h"
 #include "pcbsrc.h"
@@ -6984,27 +6984,21 @@ int main(int argc, char **argv)
 	struct across all = { 0 };
 	struct pcb_run r = { NULL, &lib, NULL, NULL, stdout, &all };
 	int i = 1;
-	const char *usage = "usage: pcbroute [-v] [-g GROUP] [-L LIB]... "
+	const char *usage = "usage: pcbroute [-v] [-L LIB]... GROUP "
 			    "board.pcb [LOCK] > new.lock";
 	int failed = 0;
 
 	for (; i < argc && argv[i][0] == '-'; i++) {
 		if (!strcmp(argv[i], "-v")) {
 			all.verbose = 1;
-		} else if (!strcmp(argv[i], "-g") && i + 1 < argc) {
-			r.group = argv[++i];
 		} else if (!strcmp(argv[i], "-L") && i + 1 < argc) {
 			pcb_add_lib(&lib, argv[++i]);
 		} else {
 			pcb_die("%s", usage);
 		}
 	}
-	if (i != argc - 1 && i != argc - 2) {
-		pcb_die("%s", usage);
-	}
-	r.file = argv[i];
-	r.in = pcb_open_lock(i + 1 < argc ? argv[i + 1] : NULL);
-	failed = pcb_passes(&r, pass);
+	pcb_round_args(&r, argc, argv, i, usage);
+	failed = pcb_round(&r, pass);
 	if (r.in && r.in != stdin) {
 		(void)fclose(r.in);
 	}

@@ -381,14 +381,13 @@ struct pcb_run {
 // A pass of a program over the section of r; returns non-zero on a
 // fault.
 typedef int pcb_pass(const struct pcb_run *r);
-// Runs pass over every group of a block statement of the source, the
-// deepest first (a group within another before it; of one depth, in the
-// order of their names, the copies last), then over the board, each on
-// the lock the one before wrote; or over the group alone, if one is
-// given.  A copy is no pass: its sections become its source's, renamed
-// part for part and net for net.  The lock is read from the in of r and
-// the last pass writes to its out.  Returns non-zero if any pass failed.
-int pcb_passes(const struct pcb_run *r, pcb_pass *pass);
+// Runs pass over the one round of r: the group's (a group of a block
+// statement), or the board's (group NULL).  A copy is no pass: its
+// sections become its source's, renamed part for part and net for net.
+// Of a group of no block statement, or of one in a copy, the lock is
+// written as it was read, with a note.  The lock is read from the in of
+// r and written to its out.  Returns non-zero if the pass failed.
+int pcb_round(const struct pcb_run *r, pcb_pass *pass);
 // Tells the faults of the copies (block GROUP as GROUP): a source that
 // is no block, or is or holds a copy; a copy and source of which one
 // holds the other, or the source shallower; the two not of the same
@@ -418,9 +417,11 @@ const char *pcb_stmt_home(const struct pcb *b, const struct pcb_stmt *st);
 // The statement that places part k: a place or fix statement naming it
 // (the last), else one placing a group of it whole (the first), or NULL.
 const struct pcb_stmt *pcb_placed_by(const struct pcb *b, size_t k);
-// Opens the lock of the command line: the file named, stdin for none; a
-// file that is not there is nothing locked yet (NULL).
-FILE *pcb_open_lock(const char *path);
+// Reads the words w of the command line from w[i] on (n in all):
+// GROUP, the source and the lock (the file, stdin for none, NULL for a
+// file that is not there: nothing locked yet) into r; dies with usage
+// on any other, and on a GROUP that is a file, the group left out.
+void pcb_round_args(struct pcb_run *r, int n, char **w, int i, const char *u);
 // Whether connection l (or -1) has a pad that stands elsewhere than
 // when its copper was made, by its net's record of its pads: the router
 // makes it anew, so its copper is no obstacle to placing.

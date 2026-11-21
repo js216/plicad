@@ -3321,28 +3321,6 @@ static int copy_lock(const struct pcb_run *r)
 	return 0;
 }
 
-// A group of a block statement, to order the passes: its name, its
-// depth, and whether it is a copy.
-struct pass_group {
-	const char *name;
-	size_t depth;
-	int copy;
-};
-
-static int deeper_first(const void *lhs, const void *rhs)
-{
-	const struct pass_group *a = lhs;
-	const struct pass_group *b = rhs;
-
-	if (a->depth != b->depth) {
-		return (a->depth < b->depth) - (a->depth > b->depth);
-	}
-	if (a->copy != b->copy) {
-		return a->copy - b->copy;
-	}
-	return strcmp(a->name, b->name);
-}
-
 // Whether a group is laid out by no pass: a copy not alike its source,
 // or a group in a copy.
 static int no_pass(const struct pcb *b, const char *group)
@@ -3356,162 +3334,88 @@ static int no_pass(const struct pcb *b, const char *group)
 	return 0;
 }
 
-static long block_root(const struct pcb *b, const char *g,
-		       const struct pcb_stmt **by);
-static const char *anchor_word(const struct pcb_stmt *st);
-
-// The index in g (n long) of the group named, or -1.
-static long pass_index(const struct pass_group *g, size_t n, const char *name)
+// Whether a block statement (block GROUP) makes group a block.
+static int is_block(const struct pcb *b, const char *group)
 {
-	for (size_t i = 0; name && i < n; i++) {
-		if (!strcmp(g[i].name, name)) {
-			return (long)i;
+	for (size_t i = 0; i < b->nstmt; i++) {
+		if (!strcmp(b->stmt[i].w[0], "block") && b->stmt[i].n == 2 &&
+		    !strcmp(b->stmt[i].w[1], group)) {
+			return 1;
 		}
 	}
-	return -1;
+	return 0;
 }
 
-// Puts group i of g (n long) into out at *m, after what it needs laid
-// out first: the groups in it, the source of a copy, and the block that
-// holds the part its root stands at an offset of (place ROOT at DX DY of
-// PART), so its place is known in its round (pcb(5), Blocks).
-static void pass_after(const struct pcb *src, const struct pass_group *g,
-		       size_t n, size_t i, int *done, struct pass_group *out,
-		       size_t *m)
+// Whether a part of the board is of group.
+static int names_part(const struct pcb *b, const char *group)
 {
-	const struct pcb_copy *cp = copy_of(src, g[i].name);
-	const struct pcb_stmt *st = NULL;
-	long need[2] = { cp ? pass_index(g, n, cp->src) : -1, -1 };
-
-	if (done[i]) {
-		return;
-	}
-	done[i] = 1;
-	for (size_t j = 0; j < n; j++) {
-		if (of_group(g[j].name, g[i].name)) {
-			pass_after(src, g, n, j, done, out, m);
+	for (size_t i = 0; i < b->npart; i++) {
+		if (of_group(b->part[i].name, group)) {
+			return 1;
 		}
 	}
-	if (!pcb_fixed_in(src, g[i].name) &&
-	    block_root(src, g[i].name, &st) >= 0 && !strcmp(st->w[2], "at")) {
-		long s = pcb_block_stmt(src, anchor_word(st));
-		const char *h = s >= 0 ? src->stmt[s].w[1] : NULL;
+	return 0;
+}
 
-		need[1] = h && !of_group(g[i].name, h) ?
-				  pass_index(g, n, h) :
-				  -1;
-	}
-	for (int j = 0; j < 2; j++) {
-		if (need[j] >= 0) {
-			pass_after(src, g, n, (size_t)need[j], done, out, m);
+// Copies the lock from in to out as it is (nothing locked yet if in is
+// NULL).
+static void lock_through(FILE *in, FILE *out)
+{
+	char buf[BUFSIZ];
+	size_t n = 0;
+
+	while (in && (n = fread(buf, 1, sizeof buf, in)) > 0) {
+		if (fwrite(buf, 1, n, out) != n) {
+			pcb_die("cannot write the lock");
 		}
 	}
-	out[(*m)++] = g[i];
 }
 
-// The groups g (n long), deepest first, reordered so each comes after
-// what it needs (pass_after); g is freed.
-static struct pass_group *known_first(const struct pcb *src,
-				      struct pass_group *g, size_t n)
-{
-	struct pass_group *out = pcb_alloc(n * sizeof *out);
-	int *done = pcb_alloc(n * sizeof *done);
-	size_t m = 0;
-
-	for (size_t i = 0; i < n; i++) {
-		pass_after(src, g, n, i, done, out, &m);
-	}
-	free(done);
-	free(g);
-	return out;
-}
-
-// The groups of the block statements of src that a pass lays out, in
-// the order of the passes; their number goes to *n.
-static struct pass_group *pass_groups(const struct pcb *src, size_t *n)
-{
-	struct pass_group *g = NULL;
-
-	*n = 0;
-	for (size_t i = 0; i < src->nstmt; i++) {
-		const struct pcb_stmt *st = &src->stmt[i];
-
-		if (!strcmp(st->w[0], "block") && st->n == 2 &&
-		    !no_pass(src, st->w[1])) {
-			g = pcb_grow(g, *n, sizeof *g);
-			g[*n].name = st->w[1];
-			g[*n].depth = depth(st->w[1]);
-			g[(*n)++].copy = copy_of(src, st->w[1]) != NULL;
-		}
-	}
-	if (*n) {
-		qsort(g, *n, sizeof *g, deeper_first);
-		g = known_first(src, g, *n);
-	}
-	return g;
-}
-
-// The lock the pass before wrote into the temporary file f, to read
-// from its start; NULL for none, f closed.  Dies if it is not all
-// written.
-static FILE *lock_in(FILE *f)
-{
-	long n = ftell(f);
-
-	if (n < 0 || !stream_rewind(f)) {
-		pcb_die("cannot write a temporary file");
-	}
-	if (!n) {
-		(void)fclose(f);
-		return NULL;
-	}
-	return f;
-}
-
-int pcb_passes(const struct pcb_run *r, pcb_pass *pass)
+int pcb_round(const struct pcb_run *r, pcb_pass *pass)
 {
 	struct pcb src;
-	struct pass_group *groups = NULL;
-	FILE *prev = NULL; // The lock the pass before wrote, to read.
-	size_t ng = 0;
+	const struct pcb_copy *cp = NULL;
 	int failed = 0;
 
 	pcb_read(&src, r->file, r->lib, NULL, NULL);
-	if (r->group) {
-		const struct pcb_copy *cp = copy_of(&src, r->group);
-
-		failed = cp && cp->ok ? copy_lock(r) : pass(r);
-		pcb_free(&src);
-		return failed;
+	cp = r->group ? copy_of(&src, r->group) : NULL;
+	if (cp && cp->ok) {
+		failed = copy_lock(r);
+	} else if (r->group && !names_part(&src, r->group)) {
+		pcb_error(&src, 0, "%s: no part of the board is of it; name a "
+				   "group as schgroups(1) names it, or board",
+			  r->group);
+		failed = 1;
+	} else if (r->group &&
+		   (!is_block(&src, r->group) || no_pass(&src, r->group))) {
+		// A group of no block is laid out in the round round it.
+		(void)fprintf(stderr,
+			      "%s: note: %s is no block laid out alone: "
+			      "its parts are laid out in the round of the "
+			      "block round it, or of the board; the lock "
+			      "is as it was\n",
+			      r->file, r->group);
+		lock_through(r->in, r->out);
+	} else {
+		failed = pass(r);
 	}
-	groups = pass_groups(&src, &ng);
-	for (size_t i = 0; i <= ng; i++) {
-		struct pcb_run step = *r;
-
-		step.group = i < ng ? groups[i].name : NULL;
-		step.out = i < ng ? tmpfile() : r->out;
-		step.in = i ? prev : r->in;
-		if (!step.out) {
-			pcb_die("cannot write a temporary file");
-		}
-		if (i < ng && groups[i].copy) {
-			failed = copy_lock(&step) || failed;
-		} else {
-			failed = pass(&step) || failed;
-		}
-		if (i && step.in) {
-			(void)fclose(step.in);
-		}
-		prev = i < ng ? lock_in(step.out) : NULL;
-	}
-	free(groups);
 	pcb_free(&src);
 	return failed;
 }
 
-FILE *pcb_open_lock(const char *path)
+void pcb_round_args(struct pcb_run *r, int argc, char **argv, int i,
+		    const char *usage)
 {
-	return path ? fopen(path, "r") : stdin;
+	FILE *f = i + 2 == argc || i + 3 == argc ? fopen(argv[i], "r") : NULL;
+
+	if (f || (i + 2 != argc && i + 3 != argc)) {
+		pcb_die("%s; GROUP, named first, is one group as schgroups(1) "
+			"names it, or board for the board's round",
+			usage);
+	}
+	r->group = strcmp(argv[i], "board") != 0 ? argv[i] : NULL;
+	r->file = argv[i + 1];
+	r->in = i + 3 == argc ? fopen(argv[i + 2], "r") : stdin;
 }
 
 char *pcb_section(const struct pcb *b, const char *group)
@@ -4919,7 +4823,7 @@ static void loose_parts(struct pcb *b)
 			  "%s (%s) is placed in the board's round, but its "
 			  "group %s is no block; a board is laid out block "
 			  "by block (pcb(5), Blocks): write \"block %s\" and "
-			  "lay it out with -g %s first",
+			  "lay it out first: pcbplace %s",
 			  st->w[1], pcb_ref(&b->part[k]), g, g, g);
 	}
 	for (size_t j = 0; j < ntold; j++) {
@@ -5500,6 +5404,40 @@ static int block_leans(const struct pcb *b, const char *o, const char *g,
 	       thing_leans(b, anchor_word(st), g, o, deep + 1);
 }
 
+// Faults block g if its root stands at an offset of a part of another
+// block whose place is not known yet: that block's round has not run,
+// or ran on what has changed since, and the order of the rounds is the
+// schematic's (schgroups).
+static void anchor_unknown(struct pcb *b, const char *g)
+{
+	const struct pcb_stmt *st = NULL;
+	long k = block_root(b, g, &st);
+	long a = k >= 0 && !strcmp(st->w[2], "at") ?
+			 part_named(b, anchor_word(st)) :
+			 -1;
+	long s = a >= 0 ? pcb_block_stmt(b, b->part[a].name) : -1;
+	const char *h = s >= 0 ? b->stmt[s].w[1] : NULL;
+	double p[2];
+	int rot = 0;
+
+	if (h && !of_group(g, h) && !part_known(b, (size_t)a, p, &rot, 0)) {
+		// Of two depths, schgroups lays out the deeper first.
+		int later = depth(h) < depth(g);
+
+		pcb_error(b, st->line,
+			  "%s (%s) stands at an offset of %s (%s), whose block "
+			  "%s has no current section in the lock: lay out %s "
+			  "first, %s",
+			  b->part[k].name, pcb_ref(&b->part[k]),
+			  b->part[a].name, pcb_ref(&b->part[a]), h, h,
+			  later ? "which schgroups(1) puts after this one, "
+				  "as it is shallower; or place this root of "
+				  "a part laid out before it" :
+				  "or move it before this one in the "
+				  "schematic");
+	}
+}
+
 int pcb_sees(const struct pcb *b, const char *g, const char *o)
 {
 	double off[2];
@@ -5839,6 +5777,8 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 		if (b->onboard || block_known(b, group, at, 0)) {
 			fix_outside(b);
 			known_blocks(b, at);
+		} else {
+			anchor_unknown(b, group);
 		}
 	}
 	free(fs.dir[0]);

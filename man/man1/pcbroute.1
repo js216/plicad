@@ -9,23 +9,28 @@ pcbroute \- route the copper of a board
 [
 .B \-v
 ] [
-.B \-g
-.I group
-] [
 .B \-L
 .I lib
 ] ...
+.I group
 .I board.pcb
 [
 .I lock
 ]
 .RI > new.lock
 .SH DESCRIPTION
-A board is laid out block by block, never in one go: each group of
-the schematic alone with
-.BR \-g ,
-the deepest first, the board's round last (pcb(5), Blocks;
-pcb-howto(7)).
+A board is laid out block by block, one round a run: the run routes
+.IR group ,
+a group of a block statement, or
+.B board
+for the board's round, in the order
+.IR schgroups (1)
+prints them (pcb(5), Blocks; pcb-howto(7)).
+A run that names no group, or a group no part of the board is of, is a
+fault; a group of no block, or one in a copy, has no round of its own:
+the lock is written as it was, with a note.
+A block whose root stands at an offset of a part of a block with no
+current section in the lock is a fault that names that block.
 .I Pcbroute
 reads the board source,
 .IR pcb (5),
@@ -436,10 +441,7 @@ round routes none of the first net (it waits for its parts, or is
 another round's), as it was laid alone.
 A round is to take milliseconds: each round, a block's or the
 board's, may take 2 seconds of the CPU time of the process at most,
-counted from its start, a limit no statement and no option raises (with
-no
-.BR \-g ,
-each block's round and the board's have 2 seconds each).
+counted from its start, a limit no statement and no option raises.
 It holds for every stage of the round alike: the copper of the lock
 judged (keep), the vias, the statements' tracks and the free
 connections.
@@ -481,10 +483,8 @@ part is named by its name and designator, there and in the faults.
 The lock, with the parts placed, comes from the file
 .IR lock ,
 or stdin.
-A run routes each group of a
-.B block
-statement alone, the deepest first, each in its section of the lock,
-then the board, the blocks' copper taken from their sections, but for a
+A run routes one round, in its section of the lock, the copper of the
+blocks in it taken from their sections, but for a
 connection that breaks the edge rule on the board (a group alone has no
 outline) or whose via has no room among the parts round its block, which
 is made anew.
@@ -516,12 +516,9 @@ A copy
 .I COPY
 .B as
 .IR SOURCE )
-is not routed: after SOURCE, its sections become SOURCE's, renamed part
+is not routed: its round makes its sections SOURCE's, renamed part
 for part and net for net.
-With
-.B \-g
-.I group
-it routes that group alone, as pcbplace laid it out: the nets whose pads
+A group is routed alone, as pcbplace laid it out: the nets whose pads
 are all its own and the vias of its pads, with no outline (of a group
 with a fixed part, on the board, with the outline, the cutouts, the
 parts fixed and its nets to parts fixed outside any block; and of any
