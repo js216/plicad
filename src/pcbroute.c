@@ -5298,10 +5298,33 @@ static void keep_tees(struct router *rt)
 	}
 }
 
+// Whether track t, of a connection before ours, is the lock's copy of
+// a track of its twin, a block's: the same layer, width and points.
+static int block_track(const struct router *rt, const struct pcb_track *t)
+{
+	long j = rt->twin[t->link];
+
+	for (size_t i = 0; j >= 0 && i < rt->b.ntrack; i++) {
+		const struct pcb_track *u = &rt->b.track_[i];
+		int same = u->link == j && u->layer == t->layer &&
+			   u->n == t->n && fabs(u->w - t->w) < SAME;
+
+		for (size_t k = 0; same && k < 2 * t->n; k++) {
+			same = fabs(u->xy[k] - t->xy[k]) < SNAP;
+		}
+		if (same) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Marks fresh each net two of whose tracks the lock made (of its
-// connections before ours, not a block's) run side by side, the one
-// doubling the other (pcb_side_by_side): copper made before a
-// connection could end on its net's copper, made anew whole.
+// connections before ours, not a block's, nor the lock's copy of a
+// block's) run side by side, the one doubling the other
+// (pcb_side_by_side): copper made before a connection could end on its
+// net's copper, made anew whole.  The round's track beside a block's is
+// no such copper: the block's was there first.
 static void doubled_nets(const struct router *rt, int *fresh, size_t ours)
 {
 	for (size_t i = 0; i < rt->b.ntrack; i++) {
@@ -5317,7 +5340,9 @@ static void doubled_nets(const struct router *rt, int *fresh, size_t ours)
 			fresh[t->net] = u->net == t->net &&
 					u->layer == t->layer && u->link >= 0 &&
 					(size_t)u->link < ours &&
-					pcb_side_by_side(t, u, NULL);
+					pcb_side_by_side(t, u, NULL) &&
+					!block_track(rt, t) &&
+					!block_track(rt, u);
 		}
 	}
 }
