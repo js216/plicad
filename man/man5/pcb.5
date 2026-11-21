@@ -30,8 +30,8 @@ cutout rect X0 Y0 X1 Y1 [round R]  a hole through the board, edge
 					   like the outline, its corners of
 					   radius R (8 at most)
 layer NAME signal | plane NET        the copper layers, top first
-layer NAME plane NET over THING...   the plane only under the parts
-                                     or groups named
+layer NAME plane NET over THING...   the plane only under the parts,
+                                     groups or pins named
 rule clearance D | track W | via DIA DRILL
 rule viagap D | maskweb D | planemargin D
 rule edge D [except PART...]
@@ -156,9 +156,10 @@ it is laid over (0.5).
 A plane statement gives a net copper on a layer: layer NAME plane NET
 gives it the whole layer, and no other plane shares that layer.
 With over, layer NAME plane NET over THING..., the plane covers a
-region only: the box of the things named, each a part (its courtyard)
-or a group (the box of its parts' courtyards, every part whose name
-begins with the group and a dot), grown by rule planemargin on each
+region only: the box of the things named, each a part (its courtyard),
+a group (the box of its parts' courtyards, every part whose name
+begins with the group and a dot) or a pin (its pads, as in an area
+below), grown by rule planemargin on each
 side and cut to the outline and the cutouts as a whole plane is.
 The layer is declared by its first statement, and the order of the
 first statements of the layers is the order of the copper, top first;
@@ -197,8 +198,17 @@ its things) says that none does, only the box that spans them.
 The regions of one net on one layer are one copper where their boxes
 overlap; two that only stand side by side are joined by a statement
 naming a thing of each.
-A statement naming a thing that is no part or group, or a net not of
-the netlist, is a fault.
+A pin names the place of one pad where its part's courtyard spans
+the circuits of two grounds, as a transformer's center tap does:
+.PP
+.nf
+layer in2 plane 19V_GND over ps.bridge ps.xfmr.t.13
+.fi
+.PP
+The pins of a net on a part are named one by one; no thing names them
+all.
+A statement naming a thing that is no part, group or pin, or a net not
+of the netlist, is a fault.
 Each pad of the net gets its via by the rule of
 .IR pcbroute (1),
 as the pad of a whole plane's net does; the via joins the plane where

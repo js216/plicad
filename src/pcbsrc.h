@@ -97,14 +97,14 @@ struct pcb_layer {
 // A region of a plane, of a statement layer NAME plane NET [over
 // THING...], its line and words: its layer, its net (-1 for none of the
 // netlist) and the net's name; whole, the whole layer, or the box of
-// the things named (each a part or a group), their parts' courtyards as
-// they stand, grown by rule planemargin (pcb_regions).  A box of no
+// the things named (each a part or a group, their parts' courtyards as
+// they stand, or a pin, its pads), grown by rule planemargin
+// (pcb_regions).  A box of no
 // part placed has box[2] < box[0].  Open, a region of things not all
 // placed in a block's round, not laid there: its box is the whole layer
 // and it is drawn by no plot.
 // An area (area NET on LAYER over THING... [GAP]) is a region too, of a
-// signal layer: the box of its things (a pin's pads too), grown by its
-// gap, filled with copper of its net, which is no plane's for it.
+// signal layer: the box of its things, grown by its gap, filled with copper of its net, which is no plane's for it.
 struct pcb_region {
 	int layer, net, line, whole, open;
 	char *name, *by;
@@ -365,11 +365,11 @@ double pcb_edge_dist(const struct pcb *b, int box, const double s[4], double r,
 void pcb_closed(struct pcb *b);
 // Makes the boxes of the regions of the planes, of the parts as they
 // stand: a whole layer's past any board; of over THING..., the box of
-// the courtyards of the parts named, or of the groups', grown by rule
-// planemargin.  For a group laid out alone every region is open, and
+// the courtyards of the parts named, or of the groups', or of the pads
+// of the pins, grown by rule planemargin.  For a group laid out alone every region is open, and
 // for a group laid out on the board each of things not all placed in
 // its round: the regions hold on the board.  With tell, the faults: a thing that is no
-// part or group, a net not of the netlist, and two regions of two nets
+// part, group or pin, a net not of the netlist, and two regions of two nets
 // on one layer nearer than the clearance, naming both statements.
 void pcb_regions(struct pcb *b, int tell);
 // The region of the plane of net n on layer l (on any layer, for l < 0)

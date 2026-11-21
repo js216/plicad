@@ -2925,15 +2925,14 @@ static void net_widths(struct pcb *b)
 }
 
 // The box of the courtyards of the placed parts of thing, a part or a
-// group, taken into box; or, with pins, of the pads of the pin it
-// names; returns 0 if it names none.
-static int thing_box(const struct pcb *b, const char *thing, double box[4],
-		     int pins)
+// group, taken into box; or of the pads of the pin it names; returns 0
+// if it names none.
+static int thing_box(const struct pcb *b, const char *thing, double box[4])
 {
 	struct pcb_end at = { 0, 0 };
 	int any = 0;
 
-	if (pins && part_named(b, thing) < 0 && pcb_pin(b, thing, &at) &&
+	if (part_named(b, thing) < 0 && pcb_pin(b, thing, &at) &&
 	    b->part[at.part].placed) {
 		const struct fp *f = b->part[at.part].fp;
 
@@ -3021,7 +3020,7 @@ static void things_near(const struct pcb *b, const struct pcb_region *r,
 		double t[4] = { FAR, FAR, -FAR, -FAR };
 		double g = margin(b, r);
 
-		thing_box(b, r->thing[k], t, r->area);
+		thing_box(b, r->thing[k], t);
 		t[0] -= g;
 		t[1] -= g;
 		t[2] += g;
@@ -3084,12 +3083,9 @@ void pcb_regions(struct pcb *b, int tell)
 			pcb_error(b, r->line, "%s: no net %s", r->by, r->name);
 		}
 		for (size_t k = 0; !open && !r->whole && k < r->nthing; k++) {
-			if (!thing_box(b, r->thing[k], r->box, r->area) &&
-			    tell) {
-				pcb_error(b, r->line, "%s: no part%s %s",
-					  r->by,
-					  r->area ? ", group or pin" :
-						    " or group",
+			if (!thing_box(b, r->thing[k], r->box) && tell) {
+				pcb_error(b, r->line,
+					  "%s: no part, group or pin %s", r->by,
 					  r->thing[k]);
 			}
 		}
