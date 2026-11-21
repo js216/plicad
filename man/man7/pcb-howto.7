@@ -374,6 +374,8 @@ is +x,
 A ref SIDE is above, below, left or right.
 rot R turns a part R degrees (90, 180 or 270) counterclockwise, seen
 from the top: rot 90 turns its +x side to +y.
+A part on the bottom is mirrored about its footprint's x axis before
+it turns: its rot is the orientation KiCad gives it on B.Cu.
 Without rot, a place statement turns the part, of four ways, to bring
 its pads nearest their nets' pads already placed; a fixed part without
 rot stands unturned.

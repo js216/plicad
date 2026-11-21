@@ -696,11 +696,20 @@ static struct pcb_pt turn(int rot, struct pcb_pt p)
 	}
 }
 
+// Where the point p of the footprint of part q stands from the part's
+// origin: on the bottom mirrored about the footprint's x axis (y for
+// -y), as the part is seen from the top through the board, then turned
+// by its rot (pcb(5)).
+static struct pcb_pt fp_at(const struct pcb_part *q, struct pcb_pt p)
+{
+	return turn(q->rot, (struct pcb_pt){ p.x, q->bottom ? -p.y : p.y });
+}
+
 void pcb_spot(const struct pcb *b, const struct pcb_part *q, size_t k,
 	      struct pcb_spot *s)
 {
 	const struct fp_pad *p = &q->fp->pad[k];
-	struct pcb_pt d = turn(q->rot, (struct pcb_pt){ p->x, p->y });
+	struct pcb_pt d = fp_at(q, (struct pcb_pt){ p->x, p->y });
 	int quarter = (q->rot / QUARTER) % 2;
 
 	s->x = q->x + d.x;
@@ -968,8 +977,8 @@ double pcb_edge_dist(const struct pcb *b, int box, const double s[4], double r,
 void pcb_court(const struct pcb_part *q, double c[4])
 {
 	const double *k = q->fp->court;
-	struct pcb_pt a = turn(q->rot, (struct pcb_pt){ k[0], k[1] });
-	struct pcb_pt e = turn(q->rot, (struct pcb_pt){ k[2], k[3] });
+	struct pcb_pt a = fp_at(q, (struct pcb_pt){ k[0], k[1] });
+	struct pcb_pt e = fp_at(q, (struct pcb_pt){ k[2], k[3] });
 
 	c[0] = q->x + fmin(a.x, e.x);
 	c[1] = q->y + fmin(a.y, e.y);
@@ -3392,9 +3401,8 @@ static int thing_box(const struct pcb *b, const char *thing, double box[4])
 static struct pcb_pt poly_at(const struct pcb_region *r,
 			     const struct pcb_part *q, size_t i)
 {
-	struct pcb_pt d = turn(q->rot,
-			       (struct pcb_pt){ r->poly[2 * i],
-						r->poly[(2 * i) + 1] });
+	struct pcb_pt d = fp_at(q, (struct pcb_pt){ r->poly[2 * i],
+						    r->poly[(2 * i) + 1] });
 
 	return (struct pcb_pt){ q->x + d.x, q->y + d.y };
 }
@@ -5572,9 +5580,9 @@ static void fp_strokes(struct silk *sk, size_t q)
 		for (size_t j = 0; j + 1 < ln->n; j++) {
 			const double *xy = ln->xy + (2 * j);
 			struct pcb_pt a =
-				turn(p->rot, (struct pcb_pt){ xy[0], xy[1] });
+				fp_at(p, (struct pcb_pt){ xy[0], xy[1] });
 			struct pcb_pt e =
-				turn(p->rot, (struct pcb_pt){ xy[2], xy[3] });
+				fp_at(p, (struct pcb_pt){ xy[2], xy[3] });
 			struct pcb_stroke st = { ln->w,	     a.x + p->x,
 						 a.y + p->y, e.x + p->x,
 						 e.y + p->y, q,

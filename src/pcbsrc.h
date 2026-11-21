@@ -391,10 +391,12 @@ const struct pcb_stmt *pcb_placed_by(const struct pcb *b, size_t k);
 FILE *pcb_open_lock(const char *path);
 // The text of a section of the lock as read, or NULL.
 char *pcb_section(const struct pcb *b, const char *group);
-// Where pad k of part q stands.
+// Where pad k of part q stands: its footprint turned by the part's rot,
+// on the bottom mirrored about its x axis first (pcb(5)).
 void pcb_spot(const struct pcb *b, const struct pcb_part *q, size_t k,
 	      struct pcb_spot *s);
-// The courtyard of a placed part, on the board.
+// The courtyard of a placed part, on the board, mirrored and turned as
+// its pads are (pcb_spot).
 void pcb_court(const struct pcb_part *q, double c[4]);
 // The distance from a piece of copper to the edge, the outline and the
 // cutouts with their round corners: from the segment s (x0 y0 x1 y1)
@@ -573,7 +575,8 @@ struct pcb_strokes {
 	size_t nt;
 };
 // The silkscreen of the board, in the stroke font (stroke.h): the lines
-// of each placed part's footprint, its designator, and the text of each
+// of each placed part's footprint (mirrored and turned as its pads
+// are, pcb_spot), its designator, and the text of each
 // text statement (its baseline's left end at X Y, its capitals H high).
 // A designator of a ref statement (the part's, else its narrowest
 // group's) stands where it says.  Any other takes

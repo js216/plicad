@@ -103,6 +103,19 @@ part counterclockwise by R about its origin, so its pad at footprint
 part's place, its W and H swapped at 90 and 270: a pad on the
 footprint's right side faces up at rot 90, left at 180 and down at
 270.
+A part on the bottom is seen from below, and its footprint, drawn as
+seen from the top of the part
+.RI ( pcbfp (5)),
+is mirrored top for bottom about its own x axis before it turns: its
+pad at footprint (x, y) stands at (x cos R + y sin R, x sin R \- y cos R)
+from the part's place, and its holes, courtyard, silkscreen, mask and
+paste stand as its pads do; at rot 0 a pad on the footprint's right
+side still faces right, one on its top side faces down.
+Turned over top to bottom (about the board's x axis), the board shows
+the part as its footprint is drawn, turned R clockwise.
+This R is KiCad's: the orientation a KiCad board file gives a
+footprint on B.Cu, with the footprint as drawn for the top, puts every
+pad where KiCad puts it.
 The pad lines of the lock (a net's pads, once routed) give each pad's
 center on the board, so the side a pin landed on can be read there.
 Without rot,
@@ -530,7 +543,7 @@ An on statement says the layer copper runs on.
 Tracks run on the signal layers: the top, the bottom, or an inner layer
 declared signal.
 A part fixed or placed on the bottom has its pads on the bottom, the
-last layer (its footprint as it then stands, seen from the top), and a
+last layer (its footprint mirrored, as Rot R above says), and a
 plated hole is on every layer.
 Without a statement a connection runs on the layer of its pads: on the
 layer of its first pad, or, that one a hole, of its second, or, both
@@ -733,7 +746,7 @@ takes its outline as the polygon of a part, as a footprint takes its
 shape: area NET on LAYER poly X Y X Y X Y... of PART fills the polygon
 of the points X Y (three or more, in mm, y up, closed from the last to
 the first), each relative to the part's origin as its footprint is and
-turned with it, so the area moves with the part, and with its block:
+mirrored (on the bottom) and turned with it, so the area moves with the part, and with its block:
 .PP
 .nf
 area +6V_UNREG on top poly -0.21 -0.55 -7.32 -0.55 -7.32 -3.98
