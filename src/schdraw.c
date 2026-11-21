@@ -818,8 +818,35 @@ static long hint_pin(const struct draw *dr, const struct group *gr,
 	return at;
 }
 
+// Whether hint h is the lead of a part hung near a pin that no wire
+// the source names of group gr ends at: a lead that stands alone.
+static int lone_lead(const struct draw *dr, const struct group *gr, size_t h)
+{
+	const struct sch_hint *hn = &dr->sch.hint[h];
+
+	if (!hn->near) {
+		return 0;
+	}
+	for (size_t o = 0; o < dr->sch.nhint; o++) {
+		const struct sch_hint *w = &dr->sch.hint[o];
+
+		for (int i = 0; !w->near && i < 2; i++) {
+			for (int j = 0; j < 2; j++) {
+				if (w->part[i] == hn->part[j] &&
+				    w->pin[i] == hn->pin[j] &&
+				    hint_pin(dr, gr, w, 0) >= 0 &&
+				    hint_pin(dr, gr, w, 1) >= 0) {
+					return 0;
+				}
+			}
+		}
+	}
+	return 1;
+}
+
 // Routes the wires of group g that the source names, with their sides,
-// first: the first from pin to pin, each after it from a pin not yet
+// first, the leads that stand alone before the rest, so each hangs at
+// its pin: the first from pin to pin, each after it from a pin not yet
 // wired to the tree, and from both if neither is; *wired is set once a
 // wire is laid.  Returns 0 if one finds no way.
 static int route_hints(struct draw *dr, size_t g, struct group_pins *gp,
@@ -828,7 +855,8 @@ static int route_hints(struct draw *dr, size_t g, struct group_pins *gp,
 	const struct group *gr = &dr->groups[g];
 	const struct sch_at *p = gp->p;
 
-	for (size_t h = 0; h < dr->sch.nhint; h++) {
+	for (size_t o = 0; o < 2 * dr->sch.nhint; o++) {
+		size_t h = o % dr->sch.nhint;
 		const struct sch_hint *hn = &dr->sch.hint[h];
 		long a = hint_pin(dr, gr, hn, 0);
 		long b = hint_pin(dr, gr, hn, 1);
@@ -836,7 +864,8 @@ static int route_hints(struct draw *dr, size_t g, struct group_pins *gp,
 		struct leg lg = { (int)g, to_tree, to_tree, &k, hn->near };
 		int both = 0;
 
-		if (a < 0 || b < 0 || (gp->done[a] && gp->done[b])) {
+		if (a < 0 || b < 0 || (gp->done[a] && gp->done[b]) ||
+		    lone_lead(dr, gr, h) != (o < dr->sch.nhint)) {
 			continue;
 		}
 		k = (struct keep){ hn->side,

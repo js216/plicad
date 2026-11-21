@@ -122,7 +122,9 @@ junction next to another, and straying off a said side cost more than
 length; a crossing costs sixteen steps, so a wire goes a little way
 round rather than cross another, and crosses only to save a long way.
 The lead of a part hung near its pin (sch(5)) is laid with the wires
-the source names, and no wire pays for a crossing on it.
+the source names, before them if none of those ends at its pins, so
+it runs from the part to its pin and not to another wire of the net;
+no wire pays for a crossing on it.
 A group that finds no way is put first and all are routed again; once
 all are routed, each is routed again among the others and the cheaper
 path kept.
