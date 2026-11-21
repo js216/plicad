@@ -3388,10 +3388,26 @@ static int way_word(const char *s)
 // net (its ring that far from their edges, so it joins them by a neck
 // track, not standing on them) and the mask web from every opening of
 // the mask, on either side, for the via is tented, and stands off the
-// keep-out of every hole (pcbfp(5)).
+// keep-out of every hole (pcbfp(5)); and its drill keeps rule drillgap
+// from every other drill, a via's of any net or a hole (pcb_drill_web,
+// as pcbcheck(1) holds them).
 static int via_room(const struct router *rt, const struct disk_on *d,
 		    const char **who)
 {
+	const struct pcb_drill me = { d->x, d->y, rt->b.via_drill, -1, 0, 0 };
+
+	for (size_t i = 0; i < rt->b.nvia; i++) {
+		const struct pcb_via *v = &rt->b.via[i];
+		const struct pcb_drill o = { v->x, v->y, v->drill, (long)i,
+					     0, 0 };
+
+		// Not itself, a via kept that stands there.
+		if (hypot(v->x - d->x, v->y - d->y) > TOUCH &&
+		    pcb_drill_web(&me, &o) < rt->b.drillgap - TOUCH) {
+			*who = rt->b.net[v->net].name;
+			return 0;
+		}
+	}
 	for (size_t q = 0; q < rt->b.npart; q++) {
 		const struct pcb_part *p = &rt->b.part[q];
 		char why[WHY_LEN];
@@ -3399,6 +3415,20 @@ static int via_room(const struct router *rt, const struct disk_on *d,
 		if (pcb_keeps(&rt->b, p, d->x, d->y, d->r, why, sizeof why)) {
 			*who = part_label(p);
 			return 0;
+		}
+		for (size_t k = 0; p->placed && p->fp && k < p->fp->npad; k++) {
+			struct pcb_spot s;
+			struct pcb_drill o = { 0, 0, 0, -1, q, k };
+
+			pcb_spot(&rt->b, p, k, &s);
+			o.x = s.x;
+			o.y = s.y;
+			o.d = s.drill;
+			if (s.drill > 0 &&
+			    pcb_drill_web(&me, &o) < rt->b.drillgap - TOUCH) {
+				*who = part_label(p);
+				return 0;
+			}
 		}
 		for (size_t k = 0; p->placed && p->fp && k < p->fp->npad; k++) {
 			struct pcb_spot s;

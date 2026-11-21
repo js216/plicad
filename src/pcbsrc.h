@@ -209,6 +209,9 @@ struct pcb {
 	// to it by a neck track), and the least web of solder mask between
 	// two openings, or between an opening and a via, which is tented.
 	double viagap, maskweb;
+	// The least web of board between the walls of two drills, of any
+	// nets: vias, plated and unplated holes.
+	double drillgap;
 	char **edge_except;
 	size_t nexcept;
 	struct pcb_layer *layer;
@@ -566,6 +569,18 @@ int pcb_pad_ends(const struct pcb_spot *s, double p[2][2]);
 // hole; a contact pad (nopaste) is not.  The via gap keeps vias off the
 // pads soldered, against solder wicking down them.
 int pcb_soldered(const struct pcb_part *q, size_t k);
+// A drill of the board: a via's or a pad's hole, at (x, y) of diameter
+// d; of via (an index of b->via) or, for -1, of pad k of part q.
+struct pcb_drill {
+	double x, y, d;
+	long via;
+	size_t q, k;
+};
+// The drills of the board, *n of them, each once (a via and a hole
+// stand at one point but once); freed by the caller.
+struct pcb_drill *pcb_drills(const struct pcb *b, size_t *n);
+// The web of board between the walls of drills a and c.
+double pcb_drill_web(const struct pcb_drill *a, const struct pcb_drill *c);
 // Whether part q is a small part of two pins (each pad 1 mm2 or less: an
 // 0402, an 0603), whose pads must take heat alike when soldered.
 int pcb_small_two_pin(const struct pcb_part *q);

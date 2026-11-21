@@ -1196,6 +1196,51 @@ static void check_viagap(struct check *ck)
 	}
 }
 
+// The name of drill d, for a fault: its pad, or a via and its net.
+static const char *drill_name(struct check *ck, const struct pcb_drill *d)
+{
+	static char buf[2][NAME_LEN];
+	static int n;
+	char *s = buf[n++ % 2];
+
+	if (d->via >= 0) {
+		(void)snprintf(s, sizeof buf[0], "a via of %s",
+			       ck->b.net[ck->b.via[d->via].net].name);
+	} else {
+		(void)snprintf(s, sizeof buf[0], "pad %s",
+			       pad_name(ck, d->q, d->k));
+	}
+	return s;
+}
+
+// The web of board between two drills, vias and holes of any nets, the
+// same net too: no less than rule drillgap.
+static void check_drillgap(struct check *ck)
+{
+	size_t n = 0;
+	struct pcb_drill *d = pcb_drills(&ck->b, &n);
+
+	for (size_t i = 0; i < n; i++) {
+		for (size_t j = i + 1; j < n; j++) {
+			double g = pcb_drill_web(&d[i], &d[j]);
+			char msg[MSG_LEN];
+
+			if (g >= ck->b.drillgap - SLACK) {
+				continue;
+			}
+			(void)snprintf(msg, sizeof msg,
+				       "the drills of %s and %s are %.3f mm "
+				       "apart, under rule drillgap %.3f",
+				       drill_name(ck, &d[i]),
+				       drill_name(ck, &d[j]), g,
+				       ck->b.drillgap);
+			fault(ck, msg, (d[i].x + d[j].x) / 2,
+			      (d[i].y + d[j].y) / 2);
+		}
+	}
+	free(d);
+}
+
 // The distance between two boxes, x0 y0 x1 y1; 0 if they overlap.
 static double box_gap(const double *a, const double *b)
 {
@@ -2690,6 +2735,7 @@ int main(int argc, char **argv)
 	gather(&ctx);
 	check_copper(&ctx);
 	check_viagap(&ctx);
+	check_drillgap(&ctx);
 	check_maskweb(&ctx);
 	check_thermal(&ctx);
 	check_ends(&ctx);

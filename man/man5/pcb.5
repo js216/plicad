@@ -33,7 +33,7 @@ layer NAME signal | plane NET        the copper layers, top first
 layer NAME plane NET over THING...   the plane only under the parts,
                                      groups or pins named
 rule clearance D | track W | via DIA DRILL
-rule viagap D | maskweb D | planemargin D
+rule viagap D | maskweb D | drillgap D | planemargin D
 rule edge D [except PART...]
 footprint MPN FP                     the footprint of a part number
                                      (or of a type, for a part without)
@@ -151,7 +151,12 @@ hole) to the ring of a via of its net, which a neck track joins to it
 down it; a contact pad, a footprint's pad without paste, is never
 soldered, and a via may stand in it; maskweb, the
 least web of solder mask between two openings, and between the opening
-of a pad soldered and a via, which the mask covers (0.1); edge, from copper to the
+of a pad soldered and a via, which the mask covers (0.1); drillgap,
+the least web of board between the walls of any two drilled holes, via
+drills, plated and unplated holes, of any nets and of one net too
+(0.25, an ordinary fab's hole to hole, a little more than the
+clearance, since a drill wanders and the web between two holes cracks
+when it is thinner); edge, from copper to the
 outline and the cutouts (0.5), but for the parts it excepts;
 planemargin, how far the region of a plane reaches past the courtyards
 it is laid over (0.5).

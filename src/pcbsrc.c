@@ -1271,6 +1271,60 @@ int pcb_soldered(const struct pcb_part *q, size_t k)
 	return q->fp->pad[k].hole || !q->fp->pad[k].nopaste;
 }
 
+// Whether drill a is one in the n drills of d already: at its point.
+static int drill_known(const struct pcb_drill *d, size_t n,
+		       const struct pcb_drill *a)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (hypot(d[i].x - a->x, d[i].y - a->y) < EPS) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+struct pcb_drill *pcb_drills(const struct pcb *b, size_t *n)
+{
+	size_t m = b->nvia + 1;
+	struct pcb_drill *d = NULL;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		m += b->part[q].fp ? b->part[q].fp->npad : 0;
+	}
+	d = pcb_alloc(m * sizeof *d);
+	*n = 0;
+	for (size_t i = 0; i < b->nvia; i++) {
+		const struct pcb_drill a = { b->via[i].x, b->via[i].y,
+					     b->via[i].drill, (long)i, 0, 0 };
+
+		if (!drill_known(d, *n, &a)) {
+			d[(*n)++] = a;
+		}
+	}
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+
+		for (size_t k = 0; p->placed && p->fp && k < p->fp->npad; k++) {
+			struct pcb_spot s;
+			struct pcb_drill a = { 0, 0, 0, -1, q, k };
+
+			pcb_spot(b, p, k, &s);
+			a.x = s.x;
+			a.y = s.y;
+			a.d = s.drill;
+			if (s.drill > 0 && !drill_known(d, *n, &a)) {
+				d[(*n)++] = a;
+			}
+		}
+	}
+	return d;
+}
+
+double pcb_drill_web(const struct pcb_drill *a, const struct pcb_drill *c)
+{
+	return hypot(a->x - c->x, a->y - c->y) - (a->d / 2) - (c->d / 2);
+}
+
 int pcb_small_two_pin(const struct pcb_part *q)
 {
 	if (!q->fp || q->fp->npad != 2) {
@@ -1793,13 +1847,15 @@ static void st_rule(struct pcb *b, const struct pcb_stmt *st)
 		b->viagap = v[0];
 	} else if (!strcmp(w[1], "maskweb") && n == 3) {
 		b->maskweb = v[0];
+	} else if (!strcmp(w[1], "drillgap") && n == 3) {
+		b->drillgap = v[0];
 	} else if (!strcmp(w[1], "planemargin") && n == 3) {
 		b->planemargin = v[0];
 	} else if (!strcmp(w[1], "edge") && number(w[2], &b->edge)) {
 		rule_except(b, st);
 	} else {
 		pcb_error(b, st->line,
-			  "rule clearance|track|via|viagap|maskweb|"
+			  "rule clearance|track|via|viagap|maskweb|drillgap|"
 			  "planemargin|edge ...");
 	}
 }
@@ -2998,6 +3054,7 @@ char *pcb_section(const struct pcb *b, const char *group)
 #define EDGE 0.5
 #define VIAGAP 0.3
 #define MASKWEB 0.1
+#define DRILLGAP 0.25
 #define PLANEMARGIN 0.5
 #define AREA_CELL 0.05 // The cells an area's pieces are told by, in mm.
 // How far a cell reaches from its middle, its half diagonal: the cell
@@ -3995,6 +4052,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	b->edge = EDGE;
 	b->viagap = VIAGAP;
 	b->maskweb = MASKWEB;
+	b->drillgap = DRILLGAP;
 	b->planemargin = PLANEMARGIN;
 	// The project's own footprints come first: those next to the source.
 	fs.dir = (char **)pcb_alloc(fs.ndir * sizeof *fs.dir);
