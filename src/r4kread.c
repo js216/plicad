@@ -772,16 +772,17 @@ static int net_in(int k, const char *g)
 }
 
 // Whether statement st is of the mechanics, or names group g, a thing
-// in it, or a net with a pad in it.  A region of a plane over things is
-// of each group holding them all: the smallest, its owner, and those
-// round it (of the board alone if no group does).
+// in it, or a net with a pad in it.  A region of a plane or an area is
+// of each group holding all its things (a poly's PART): the smallest,
+// its owner, and those round it (of the board alone if no group does);
+// its numbers and words of no dot are no things.
 static int stmt_of(const struct stmt *st, const char *g)
 {
 	static const char *const mech[] = { "netlist", "board", "cutout",
 					    "layer",   "rule",	"footprint",
 					    "class",   "fix",	"unplaced" };
-	int over = !strcmp(st->w[0], "layer") && st->n > 5 &&
-		   !strcmp(st->w[4], "over");
+	int over = st->n > 5 &&
+		   (!strcmp(st->w[0], "layer") || !strcmp(st->w[0], "area"));
 
 	for (size_t i = 0; i < sizeof mech / sizeof *mech; i++) {
 		if (!strcmp(st->w[0], mech[i]) && !over) {
@@ -789,10 +790,12 @@ static int stmt_of(const struct stmt *st, const char *g)
 		}
 	}
 	for (int i = over ? 5 : 1; i < st->n; i++) {
-		long k = over ? -1 : find_net(st->w[i]);
+		const char *w = st->w[i];
+		long k = over ? -1 : find_net(w);
 
-		if ((in_group(st->w[i], g) || (k >= 0 && net_in((int)k, g))) !=
-		    over) {
+		if ((in_group(w, g) || (k >= 0 && net_in((int)k, g)) ||
+		     (over && (!strchr(w, '.') ||
+			       !w[strspn(w, "-.0123456789")]))) != over) {
 			return !over;
 		}
 	}

@@ -70,12 +70,25 @@ A region of a plane,
 .I NET
 .B over
 .IR THING ...,
-is no mechanics: it is an input of each group that holds all its
-things, the smallest (the group that owns it) and those round it, and
+and an area,
+.B area
+.I NET
+.B on
+.I LAYER
+.B over
+.IR THING ...
+or
+.B poly
+\&...
+.B of
+.IR PART ,
+are no mechanics, and their net does not make them a group's: each is
+an input of each group that holds all its things (of a poly, its
+PART), the smallest (the group that owns it) and those round it, and
 of the board alone if no group holds them all; a later round takes it
 by the text of the sections before it.
-So a region added or changed turns its owner's section stale, never
-one before it.
+So a region or area added or changed turns its owner's section stale,
+never one before it.
 The layer declarations,
 .B layer
 .I NAME
