@@ -25,10 +25,15 @@
 //   between an opening and a via; a small part of two pins with one pad
 //   on a plane joins it by a neck no wider than the copper of its other
 //   pad, with no via by it, so its pads heat alike;
-//   no silkscreen (a footprint's lines, a designator) runs over an
-//   opening of the solder mask, where it would be cut, and the rule
-//   makes no designator smaller than full size (a ref statement may);
-//   no designator is off the board or within the edge rule;
+//   on each side, no inked strokes of two things of the silkscreen
+//   overlap (the graphics of two parts, a designator and any graphics,
+//   a text statement's writing and a designator, graphics or another
+//   text), no two designators overlap, and no ink lies on exposed
+//   copper (a pad's or a hole's mask opening, an unplated hole), where
+//   it would be cut; the rule makes no designator smaller than full
+//   size (a ref statement may); no designator is off the board or within
+//   the edge rule, no graphics past the outline or in a cutout (but a
+//   part's rule edge excepts), no text off the board;
 //   no two courtyards on one side overlap, and no courtyard on either
 //   side, nor any via, comes into the keep-out of a hole (pcbfp(5)),
 //   whatever the nets;
@@ -64,6 +69,9 @@
 #define SLACK PCB_SLACK // What a rule lets go of rounding, in mm.
 #define ON 1e-3 // A point this near copper is on it, in mm.
 #define STROKE_STEP 0.05 // The step along a stroke against an opening.
+// Inked strokes nearer than this past touching overlap, in mm: of the
+// lock's rounding and more, less than any line's width.
+#define INK_TOUCH 0.005
 #define FAR 1e300 // Beyond any length.
 #define NEAR_FAR 1e299 // A length below this is reached.
 #define ROOM_MOST 5.0 // The most room told of a side, in mm.
@@ -396,6 +404,27 @@ static const char *silk_of(struct check *ck, const struct pcb_stroke *s)
 	return buf;
 }
 
+// Whether stroke s runs into the opening o of the mask round the pad
+// at: of a round pad or a hole, a disk, as wide as the pad or the
+// drill, whichever is wider (an unplated hole's is its drill); of any
+// other pad, its box (stroke_in).
+static int stroke_on_opening(const struct check *ck,
+			     const struct pcb_stroke *s, struct pcb_end at,
+			     const double o[4])
+{
+	struct pcb_spot sp;
+	struct pcb_seg g = { { s->x0, s->y0 }, { s->x1, s->y1 } };
+	double grow = NAN;
+
+	pcb_spot(&ck->b, &ck->b.part[at.part], at.pad, &sp);
+	if (sp.shape != PAD_CIRCLE && sp.layer >= 0 && sp.drill <= sp.w) {
+		return stroke_in(s, o);
+	}
+	grow = ((o[2] - o[0]) - sp.w) / 2;
+	return pcb_seg_dist((struct pcb_pt){ sp.x, sp.y }, g) <
+	       (fmax(sp.w, sp.drill) / 2) + grow + (s->w / 2) - INK_TOUCH;
+}
+
 // Whether stroke i of ss runs over a pad of its side; if so, tells it,
 // once for its part.
 static int silk_over_pad(struct check *ck, const struct pcb_strokes *ss,
@@ -412,7 +441,7 @@ static int silk_over_pad(struct check *ck, const struct pcb_strokes *ss,
 			double o[4];
 
 			if (!pcb_opening(&ck->b, at, s->bottom, o) ||
-			    !stroke_in(s, o)) {
+			    !stroke_on_opening(ck, s, at, o)) {
 				continue;
 			}
 			if (s->ref && s->part < ck->b.npart) {
@@ -544,6 +573,264 @@ static void check_ref_edge(struct check *ck, const struct pcb_strokes *ss)
 	}
 }
 
+// The things of the silkscreen, each of its strokes: the lines of a
+// part's footprint (its graphics), its designator, or a text statement's
+// writing.  owner gives each stroke's thing: a part's graphics q, its
+// designator npart + q, the text of statement t 2 npart + t.
+enum { INK_GRAPHICS, INK_REF, INK_TEXT };
+struct ink {
+	size_t nown;
+	size_t *first, *next; // The strokes of each thing, in a list.
+	double (*box)[4]; // The box of each thing's ink.
+	int *side; // Its side: 0 the top, 1 the bottom; -1 none.
+};
+
+// The thing stroke s is of, as struct ink numbers them.
+static size_t ink_owner(const struct check *ck, const struct pcb_stroke *s)
+{
+	size_t np = ck->b.npart;
+
+	if (s->part >= np) {
+		return (2 * np) + (s->part - np);
+	}
+	return s->ref ? np + s->part : s->part;
+}
+
+// The kind of thing o.
+static int ink_kind(const struct check *ck, size_t o)
+{
+	size_t np = ck->b.npart;
+
+	return o < np ? INK_GRAPHICS : o < 2 * np ? INK_REF : INK_TEXT;
+}
+
+// Gathers the strokes of ss by thing.
+static struct ink ink_of(const struct check *ck, const struct pcb_strokes *ss)
+{
+	struct ink k;
+
+	k.nown = (2 * ck->b.npart) + ck->b.nstmt;
+	k.first = pcb_alloc((k.nown + 1) * sizeof *k.first);
+	k.next = pcb_alloc((ss->n + 1) * sizeof *k.next);
+	k.box = pcb_alloc((k.nown + 1) * sizeof *k.box);
+	k.side = pcb_alloc((k.nown + 1) * sizeof *k.side);
+	for (size_t o = 0; o < k.nown; o++) {
+		k.first[o] = (size_t)-1;
+		k.side[o] = -1;
+	}
+	for (size_t i = ss->n; i-- > 0;) {
+		const struct pcb_stroke *t = &ss->s[i];
+		size_t o = ink_owner(ck, t);
+		double h = t->w / 2;
+		double *b = k.box[o];
+
+		if (o >= k.nown) {
+			continue;
+		}
+		if (k.side[o] < 0) {
+			b[0] = b[1] = FAR;
+			b[2] = b[3] = -FAR;
+		}
+		k.side[o] = t->bottom ? 1 : 0;
+		b[0] = fmin(b[0], fmin(t->x0, t->x1) - h);
+		b[1] = fmin(b[1], fmin(t->y0, t->y1) - h);
+		b[2] = fmax(b[2], fmax(t->x0, t->x1) + h);
+		b[3] = fmax(b[3], fmax(t->y0, t->y1) + h);
+		k.next[i] = k.first[o];
+		k.first[o] = i;
+	}
+	return k;
+}
+
+static void free_ink(struct ink *k)
+{
+	free(k->first);
+	free(k->next);
+	free((void *)k->box);
+	free(k->side);
+}
+
+// Whether the ink of strokes s and t overlaps: their lines nearer than
+// half their widths together, by more than INK_TOUCH; strokes that just
+// touch do not.  The point between them goes to at.
+static int inks_cross(const struct pcb_stroke *s, const struct pcb_stroke *t,
+		      double at[2])
+{
+	const struct pcb_seg st[2] = {
+		{ { s->x0, s->y0 }, { s->x1, s->y1 } },
+		{ { t->x0, t->y0 }, { t->x1, t->y1 } }
+	};
+
+	if (pcb_seg_seg(st) >= ((s->w + t->w) / 2) - INK_TOUCH) {
+		return 0;
+	}
+	// Where they cross: the point of the shorter nearest the other, by
+	// steps of STROKE_STEP along it.
+	{
+		int sh = hypot(s->x1 - s->x0, s->y1 - s->y0) >
+			 hypot(t->x1 - t->x0, t->y1 - t->y0);
+		struct pcb_seg a = st[sh];
+		double len = hypot(a.b.x - a.a.x, a.b.y - a.a.y);
+		int n = 1 + (int)(len / STROKE_STEP);
+		double best = FAR;
+
+		for (int i = 0; i <= n; i++) {
+			struct pcb_pt p = { a.a.x + ((a.b.x - a.a.x) * i / n),
+					    a.a.y + ((a.b.y - a.a.y) * i / n) };
+			double d = pcb_seg_dist(p, st[1 - sh]);
+
+			if (d < best) {
+				best = d;
+				at[0] = p.x;
+				at[1] = p.y;
+			}
+		}
+	}
+	return 1;
+}
+
+// The first point where the ink of things a and c crosses, into at.
+static int things_cross(const struct pcb_strokes *ss, const struct ink *k,
+			size_t a, size_t c, double at[2])
+{
+	for (size_t i = k->first[a]; i != (size_t)-1; i = k->next[i]) {
+		for (size_t j = k->first[c]; j != (size_t)-1; j = k->next[j]) {
+			if (inks_cross(&ss->s[i], &ss->s[j], at)) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Thing o for a message: the silkscreen (graphics) of a part, its
+// designator, or a text statement's text.
+static void ink_name(struct check *ck, size_t o, char *buf, size_t n)
+{
+	size_t np = ck->b.npart;
+
+	if (o < np) {
+		(void)snprintf(buf, n, "the silkscreen graphics of %s",
+			       label(ck, &ck->b.part[o]));
+	} else if (o < 2 * np) {
+		(void)snprintf(buf, n, "the designator of %s",
+			       label(ck, &ck->b.part[o - np]));
+	} else {
+		const struct pcb_stroke s = { 0, 0, 0, 0, 0, np + (o - 2 * np),
+					      1, 0 };
+
+		(void)snprintf(buf, n, "%s", silk_of(ck, &s));
+	}
+}
+
+// Tells that the ink of things a and c crosses at at, on its side;
+// with the hint of a ref statement for a designator of the two, the
+// later's if both are.
+static void tell_cross(struct check *ck, const struct pcb_strokes *ss,
+		       const struct ink *k, const size_t ac[2],
+		       const double at[2])
+{
+	char na[NAME_LEN];
+	char nc[NAME_LEN];
+	char msg[LONG_MSG_LEN];
+	char hint[HINT_LEN] = "";
+	size_t np = ck->b.npart;
+	// A text first, then a designator, then graphics.
+	int swap = ink_kind(ck, ac[0]) < ink_kind(ck, ac[1]);
+	const size_t o[2] = { ac[swap], ac[1 - swap] };
+
+	ink_name(ck, o[0], na, sizeof na);
+	ink_name(ck, o[1], nc, sizeof nc);
+	for (int i = 1; i >= 0 && !hint[0]; i--) {
+		if (ink_kind(ck, ac[i]) == INK_REF) {
+			source_hint(ck, ss, ac[i] - np, hint);
+		}
+	}
+	(void)snprintf(msg, sizeof msg, "on the %s silkscreen, %s and %s overlap",
+		       k->side[ac[0]] ? "bottom" : "top", na, nc);
+	fault_hint(ck, msg, at[0], at[1], hint);
+}
+
+// Whether the ink of things of kinds a and c may not cross: graphics of
+// two parts, a designator and any graphics, a text and a designator,
+// graphics or another text.  Two designators are check_refs'.
+static int must_not_cross(int a, int c)
+{
+	if (a > c) {
+		int t = a;
+
+		a = c;
+		c = t;
+	}
+	return !(a == INK_REF && c == INK_REF);
+}
+
+// No two things of the silkscreen of a side run over each other: the
+// graphics of two parts, a designator over graphics (its own part's
+// too), a text statement's writing over a designator, graphics or
+// another text.  One fault for each two things.
+static void check_ink(struct check *ck, const struct pcb_strokes *ss,
+		      const struct ink *k)
+{
+	for (size_t a = 0; a < k->nown; a++) {
+		for (size_t c = a; k->side[a] >= 0 && c < k->nown; c++) {
+			const double *p = k->box[a];
+			const double *q = k->box[c];
+			double at[2];
+			const size_t ac[2] = { a, c };
+			int ka = ink_kind(ck, a);
+			int kc = ink_kind(ck, c);
+
+			// A designator against its own part's graphics; any
+			// other thing against another.
+			if (k->side[c] != k->side[a] || c == a ||
+			    !must_not_cross(ka, kc) ||
+			    p[0] >= q[2] || q[0] >= p[2] || p[1] >= q[3] ||
+			    q[1] >= p[3] || !things_cross(ss, k, a, c, at)) {
+				continue;
+			}
+			tell_cross(ck, ss, k, ac, at);
+		}
+	}
+}
+
+// No graphics of a part's footprint past the outline or in a cutout,
+// but of a part rule edge excepts, which stands over the edge: one
+// fault a part.  (A designator is held to the edge rule, a text
+// statement's writing to the board, above.)
+static void check_ink_edge(struct check *ck, const struct pcb_strokes *ss,
+			   const struct ink *k)
+{
+	for (size_t q = 0; q < ck->b.npart; q++) {
+		for (size_t i = k->first[q];
+		     !is_except(ck, ck->b.part[q].name) && i != (size_t)-1;
+		     i = k->next[i]) {
+			const struct pcb_stroke *t = &ss->s[i];
+			const double seg[4] = { t->x0, t->y0, t->x1, t->y1 };
+			const double *o = ck->b.board;
+			char msg[MSG_LEN];
+			double at[2];
+			int out = 0;
+
+			if (pcb_edge_dist(&ck->b, 0, seg, t->w / 2, at) >=
+			    -SLACK) {
+				continue;
+			}
+			out = fmin(t->x0, t->x1) - (t->w / 2) < o[0] - SLACK ||
+			      fmax(t->x0, t->x1) + (t->w / 2) > o[2] + SLACK ||
+			      fmin(t->y0, t->y1) - (t->w / 2) < o[1] - SLACK ||
+			      fmax(t->y0, t->y1) + (t->w / 2) > o[3] + SLACK;
+			(void)snprintf(msg, sizeof msg,
+				       "the silkscreen graphics of %s run %s",
+				       label(ck, &ck->b.part[q]),
+				       out ? "past the board's outline" :
+					     "into a cutout");
+			fault(ck, msg, at[0], at[1]);
+			break;
+		}
+	}
+}
+
 // The silkscreen against the openings of the mask: one fault a part.
 static void check_silk(struct check *ck)
 {
@@ -551,9 +838,14 @@ static void check_silk(struct check *ck)
 	const struct pcb_stroke *s = ss.s;
 	size_t off = (size_t)-1;
 
+	struct ink k = ink_of(ck, &ss);
+
 	check_refs(ck, &ss);
 	check_shrunk(ck, &ss);
 	check_ref_edge(ck, &ss);
+	check_ink(ck, &ss, &k);
+	check_ink_edge(ck, &ss, &k);
+	free_ink(&k);
 	for (size_t i = 0; i < ss.n; i++) {
 		const double seg[4] = { s[i].x0, s[i].y0, s[i].x1, s[i].y1 };
 
