@@ -2917,18 +2917,44 @@ static size_t group_len(const char *name)
 	return dot ? (size_t)(dot - name) : 0;
 }
 
-// Whether the parts named a and b are in one group of the page: past
-// the page's name, their paths start with the same group.
-static int share_group(const char *a, const char *b)
+// Whether the group of path g, n long, holds a part of its own.
+static int holds_part(const struct reader *rd, const char *g, size_t n)
 {
-	size_t p = strcspn(a, ".");
-	size_t n = 0;
+	for (size_t m = 0; m < rd->s->npart; m++) {
+		const char *o = rd->s->part[m].name;
 
-	if (a[p] != '.' || strncmp(a, b, p + 1) != 0) {
-		return 0;
+		if (!rd->dead[m] && !rd->s->part[m].dev->shape->flag &&
+		    group_len(o) == n && !strncmp(o, g, n)) {
+			return 1;
+		}
 	}
-	n = p + 1 + strcspn(a + p + 1, ".");
-	return a[n] == '.' && b[n] == '.' && !strncmp(a, b, n);
+	return 0;
+}
+
+// The length of the path of the outermost group round the part named
+// a that holds a part of its own (a group of groups alone is passed
+// over, as if it were not there), or 0 for a part outside any group.
+static size_t outer_group(const struct reader *rd, const char *a)
+{
+	size_t n = strcspn(a, ".");
+
+	while (a[n] == '.') {
+		n = n + 1 + strcspn(a + n + 1, ".");
+		if (a[n] == '.' && holds_part(rd, a, n)) {
+			return n;
+		}
+	}
+	return 0;
+}
+
+// Whether the parts named a and b are in one group of the page: past
+// the page's name and the groups that hold no part of their own, their
+// paths start with the same group.
+static int share_group(const struct reader *rd, const char *a, const char *b)
+{
+	size_t n = outer_group(rd, a);
+
+	return n && n == outer_group(rd, b) && !strncmp(a, b, n);
 }
 
 // Whether the group of the part named outer is round that of the part
@@ -2989,9 +3015,10 @@ static int signal_in_unit(struct reader *rd, size_t k, size_t u)
 }
 
 // Joins each part placed of a part of another group, the two within
-// one group of the page, to that part's unit if it shares a net not of
-// class power with a part of that unit: groups nested for the board
-// that carry one another's signals are one block, as if not nested.
+// one group of the page (share_group), to that part's unit if it shares
+// a net not of class power with a part of that unit: groups nested in a
+// group of parts that carry one another's signals are one block, as if
+// their parts were its own.
 // Returns whether it joined any.
 static int join_signals(struct reader *rd)
 {
@@ -3007,7 +3034,7 @@ static int join_signals(struct reader *rd)
 		}
 		u = unit_of(rd, pl->part);
 		if (u != unit_of(rd, k) &&
-		    share_group(rd->s->part[pl->part].name,
+		    share_group(rd, rd->s->part[pl->part].name,
 				rd->s->part[k].name) &&
 		    signal_in_unit(rd, k, u)) {
 			join_units(rd, k, pl->part);

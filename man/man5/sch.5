@@ -258,9 +258,11 @@ keeps it at that room (see Blocks).
 A part placed of a part of a group round its own starts no block: its
 group is of that part's block, and it stands at the room bodies keep.
 Nor does a part placed of a part of another group, both within one
-group, if it is on a net not of class power with a part of that part's
-block: groups nested in one group that carry one another's signals
-stand as if they were not nested.
+group that holds a part of its own, if it is on a net not of class
+power with a part of that part's block: groups nested in such a group
+that carry one another's signals stand as if their parts were its own.
+A group that holds no part of its own, only groups, notes and wires,
+joins none of its groups: they stand as if it were not there.
 A part joined by its flags alone (a capacitor between a supply and
 ground) and placed of a part stays with that part wherever its block
 moves.
@@ -372,12 +374,14 @@ blocks of their own), with every part placed from, beside or between
 pins of a part of the block, in whatever group its statement stands,
 every part placed of a part of a group round its own, every part
 placed of a part of the block of another group, the two groups within
-one group, if it is on a net not of class power with a part of the
-block, and the flags of all their pins.
+one group that holds a part of its own, if it is on a net not of class
+power with a part of the block, and the flags of all their pins.
 So groups whose parts hang from one another's pins are one block, and
-so are groups within one group whose parts are placed of one another's
-and carry one another's signals: nesting such groups for the board's
-sake moves no part.
+so are groups within such a group whose parts are placed of one
+another's and carry one another's signals, as if they were its own.
+A group that holds no part of its own, only groups, notes and wires,
+is passed over: nesting groups in it for the board's sake moves no
+part, and the page draws as it does without it.
 A group so placed whose part shares only supplies and ground with the
 block is a block of its own, placed whole: a row of test points on the
 rails, placed of a converter.
