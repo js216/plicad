@@ -1041,8 +1041,8 @@ static void join_planes(struct check *ck, size_t i, size_t base)
 
 // Joins the copper of the net of area r, laid as a, that stands on one
 // piece of it (its nodes from base): a pad by its middle, a via or hole
-// by its center, a track by either end; and notes each piece dropped,
-// which holds no pad, hole or via of the net, at a corner of it.
+// by its center, a track by either end; and notes each piece dropped
+// (pcb_areas), at a corner of it.
 static void join_area(struct check *ck, const struct pcb_region *r,
 		      const struct pcb_area *a, size_t base)
 {
@@ -1074,7 +1074,8 @@ static void join_area(struct check *ck, const struct pcb_region *r,
 
 		if (!g->hole && !a->kept[g->piece]) {
 			tell(ck, "%s:%d: note: %s: a piece of it at %.3f %.3f "
-			       "holds no pad of its net, and is dropped\n",
+			       "holds no pad, hole or via of its net, and is "
+			       "dropped\n",
 			       ck->b.file, r->line, r->by,
 			       (double)g->p[0].x * PG_UNIT,
 			       (double)g->p[0].y * PG_UNIT);

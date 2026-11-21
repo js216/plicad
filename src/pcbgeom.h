@@ -89,8 +89,8 @@ int pcb_track_keepout(const struct pcb *b, const struct pcb_piece *p,
 // pcb_neck_width says and held to that alone.
 int pcb_is_neck(const struct pcb *b, long l);
 // Whether area l of b is laid in the round read: of the board's, any;
-// of a block's, one of things all of the block (another is the board's,
-// where what crosses it may cut it).
+// of a block's, one of things all the round knows (pcb_round_knows;
+// another is the board's, where what crosses it may cut it).
 int pcb_zone_here(const struct pcb *b, size_t l);
 // The area of its own net, of the copper a laid (pcb_areas), here
 // (pcb_zone_here), that a

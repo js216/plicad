@@ -987,11 +987,9 @@ static int seg_in_piece(const struct pg_set *c, long p, const double *s,
 int pcb_zone_here(const struct pcb *b, size_t l)
 {
 	const struct pcb_region *r = &b->region[l];
-	size_t n = b->group ? strlen(b->group) : 0;
 
-	for (size_t k = 0; b->group && k < r->nthing; k++) {
-		if (strncmp(r->thing[k], b->group, n) != 0 ||
-		    r->thing[k][n] != '.') {
+	for (size_t k = 0; k < r->nthing; k++) {
+		if (!pcb_round_knows(b, r->thing[k], b->group)) {
 			return 0;
 		}
 	}

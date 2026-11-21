@@ -4668,7 +4668,8 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_region *r,
 	a.kept = pcb_alloc(a.cut.npiece + 1);
 	memset(a.kept, !r->area, a.cut.npiece + 1);
 	// A piece of an area is kept by a pad or hole of its net that it
-	// holds, or a via.
+	// holds, or a via of a connection of the round, which joins it to
+	// a pad.
 	for (size_t j = 0; r->area && r->net >= 0 && j < b->net[r->net].nend;
 	     j++) {
 		const struct pcb_end *t = &b->net[r->net].end[j];
@@ -4687,7 +4688,7 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_region *r,
 		}
 	}
 	for (size_t i = 0; r->area && i < b->nvia; i++) {
-		long p = b->via[i].net == r->net ?
+		long p = b->via[i].net == r->net && b->via[i].link >= 0 ?
 				 pg_piece_at(&a.cut, b->via[i].x, b->via[i].y) :
 				 -1;
 
@@ -4879,28 +4880,34 @@ static int block_in_copy(const struct pcb *b, const char *group)
 	return 0;
 }
 
+int pcb_round_knows(const struct pcb *b, const char *thing, const char *home)
+{
+	struct pcb_end at = { 0, 0 };
+	long q = -1;
+
+	if (!home || of_group(thing, home)) {
+		return 1;
+	}
+	q = part_named(b, thing);
+	if (q < 0 && pcb_pin(b, thing, &at)) {
+		q = (long)at.part;
+	}
+	return q >= 0 && fixed_outside(b, (size_t)q, home) &&
+	       pcb_block_stmt(b, home) < 0 && pcb_fixed_in(b, home) &&
+	       !block_in_copy(b, home);
+}
+
 // Whether the round of block home, one with a fixed part and no copy,
-// holds every pin statement st names, from word from to word to: each
-// of its parts; of a block in no other, each of a part fixed outside it
-// too, which its round knows.  A deeper block's round does not know
-// where the parts of the rounds round it stand, so the copper a
-// statement lays to a part outside it is that round's.
+// knows every pin statement st names, from word from to word to
+// (pcb_round_knows).
 static int stmt_held(const struct pcb *b, const struct pcb_stmt *st,
 		     int from, int to, const char *home)
 {
-	int top = -1; // Whether home is in no other block, once asked.
-
 	for (int k = from; k < to; k++) {
 		struct pcb_end at = { 0, 0 };
 
-		if (!pcb_pin(b, st->w[k], &at) ||
-		    of_group(b->part[at.part].name, home)) {
-			continue;
-		}
-		if (top < 0) {
-			top = pcb_block_stmt(b, home) < 0;
-		}
-		if (!top || !fixed_outside(b, at.part, home)) {
+		if (pcb_pin(b, st->w[k], &at) &&
+		    !pcb_round_knows(b, st->w[k], home)) {
 			return 0;
 		}
 	}

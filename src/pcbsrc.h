@@ -151,8 +151,8 @@ struct pcb_region {
 // rule edge from the outline and the cutouts, less the clearance round
 // the pads, holes, tracks and vias of other nets on its layer, and less
 // rule zonegap round the copper of each area before it of another net
-// there; a piece of it that holds no pad, hole or via of its net is
-// dropped.  A region is
+// there; a piece of it that holds no pad or hole of its net, nor a via
+// of a connection of the round, is dropped.  A region is
 // its box as cut, PCB_PLANE_INSET in from the edge, less the clearance
 // round what is not of its net and round each pad of its net it
 // relieves; every piece of it is copper.
@@ -409,6 +409,12 @@ int pcb_sees(const struct pcb *b, const char *g, const char *o);
 // board, in no other block, some, the rest on parts fixed outside it
 // of no block.
 int pcb_net_routed(const struct pcb *b, const char *scope, size_t n);
+// Whether the round of block home (NULL, the board's) knows where thing
+// stands, a part, pin or group: one of home; of a block in no other
+// with a fixed part and no copy, a part fixed outside it, or its pin.
+// A deeper block's round knows not where the parts of the rounds round
+// it stand.
+int pcb_round_knows(const struct pcb *b, const char *thing, const char *home);
 // The block whose round lays statement st of tracks, or NULL for that
 // of its net (pcb_net_routed): of the pins it names in order, the first
 // whose deepest block, or a block holding that one, holds them all,

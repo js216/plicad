@@ -858,10 +858,24 @@ clearance round every pad, hole, track and via of another net on its
 layer, and by rule edge from the outline and the cutouts.
 The pads of its net that it covers lie in it solid, with no thermal
 relief, and so do the tracks and vias of its net.
-A piece of it cut off from the rest that holds no pad, hole or via of
-its net is dropped, which
+A piece of it cut off from the rest that holds no pad or hole of its
+net, nor a via of a connection of the round, is dropped, which
 .IR pcbcheck (1)
-notes.
+notes: such a via, a plane's or one of a layer change (turned by a via
+statement or not), is joined to its pad by its neck, so a piece that
+holds it is kept as one that holds the pad.
+So a rail runs on the bottom from a pad on the top to a socket's hole:
+the area on the bottom from the pad's via to the hole, and on bottom
+PIN PIN from the pad to the hole, whose via the area holds; the via's
+neck is no track on the area, and the router takes off the track it
+lays from the via where it lies on the area (below), so no track of
+the rail is longer than rule railtrack:
+.PP
+.nf
+area -15V on bottom poly ... of ps.mount.h2
+on bottom ps.neg.cout.2 ps.mb.j.5
+.fi
+.PP
 The area joins the copper of its net that stands on one piece of it,
 and
 .IR pcbcheck (1)
@@ -888,9 +902,13 @@ A pad in an area of its net joins it; no track of a connection lies
 on the area too: the router takes off each segment of one that lies
 whole on a piece of the area as laid, so the track ends in the area,
 and the check faults one left there (pcbcheck(1)).
-The area of a board's round that a block's track lies on is the
-block's to answer: a statement of the block that lays it (on LAYER PIN
-PIN) goes.
+A block's round takes off its own tracks so on an area of things all
+its round knows: its own parts and, of a block in no other with a
+fixed part, the parts fixed outside it, as for a statement of tracks
+(Blocks).
+The area of a board's round that a block's track lies on otherwise is
+the block's to answer: a statement of the block that lays it (on LAYER
+PIN PIN) goes.
 An area, and a region of a plane, is drawn as what it is: each piece
 of it one outline and the outlines of its holes.
 Its outline is its box's (or its polygon's), cut back by rule edge
