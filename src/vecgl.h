@@ -71,6 +71,9 @@ struct vg_viewer {
 	// track), and a box selects in the files it shows (all, if NULL).
 	void (*clear)(struct vg *vg);
 	int (*shows)(struct vg *vg, const struct vg_file *f);
+	// Before c, C or center, the view turns to where the parts selected
+	// are (a sheet's page), if NULL nothing.
+	void (*seek)(struct vg *vg);
 	// The window's title is the directory of the first file, not the
 	// file (the layers of a board).
 	int dir_title;

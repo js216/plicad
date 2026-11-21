@@ -26,11 +26,11 @@
 // notes speak of (about) orange.  The texts over the
 // drawing and the help are in the stroke font, at one size whatever
 // the zoom.  The selected part is drawn in light cyan, and its page
-// shows when it is newly selected; c centers it (centered, or none
-// selected: zooms in two times), C as c but zooms out, F5 reads the
-// file again (Loading... in the upper right meanwhile), ? shows or
-// hides a help of the keys, and q quits.  The window's title is the
-// path of the file as given.  Commands come on stdin, one a line:
+// shows when it is newly selected; c turns to its page and centers it
+// (centered, or none selected: zooms in two times), C as c but zooms
+// out, F5 reads the file again (Loading... in the upper right
+// meanwhile), ? shows or hides a help of the keys, and q quits.  The
+// window's title is the path of the file as given.  Commands come on stdin, one a line:
 // "select NAME", "select", "center" (c), "shot FILE" (the next frame
 // as a picture), and "page next", "page prev" and "page N".  So two
 // viewers cross-probe through two FIFOs, each one's stdout the other's
@@ -279,6 +279,20 @@ static void turn(struct schv *sv, size_t p)
 	if (p < sv->npages && p != sv->now) {
 		sv->now = p;
 		vg_fit(&sv->vg, sv->pages[sv->now]->box);
+	}
+}
+
+// Before c, C or center: the page of the parts selected (of the first
+// of them, in the order of the file), at the zoom as it was.
+static void seek(struct vg *vg)
+{
+	struct schv *sv = vg->user;
+	double z = sv->vg.zoom;
+	size_t p = page_of(sv, sv->vg.sel);
+
+	if (p != sv->now) {
+		turn(sv, p);
+		sv->vg.zoom = z;
 	}
 }
 
@@ -1139,7 +1153,8 @@ int main(int argc, char **argv)
 					    .move = move,
 					    .reload = reload,
 					    .clear = clear,
-					    .shows = shows };
+					    .shows = shows,
+					    .seek = seek };
 	struct schv ctx;
 	int i = 0;
 

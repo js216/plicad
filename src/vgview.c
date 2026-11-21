@@ -677,13 +677,17 @@ static void chosen_box(struct vg *vg, double b[4])
 	}
 }
 
-// c (in 1) and C (in 0): centers the box of the parts selected; if it is
-// centered already, or none is selected, zooms in two times (out for C)
-// about the middle of the window.
+// c (in 1) and C (in 0): turns to where the parts selected are (the
+// viewer's seek) and centers the box of them; if it is centered
+// already, or none is selected, zooms in two times (out for C) about the
+// middle of the window.
 static void center(struct vg *vg, int in)
 {
 	double b[4];
 
+	if (vg->viewer->seek) {
+		vg->viewer->seek(vg);
+	}
 	chosen_box(vg, b);
 	if (b[2] >= b[0] &&
 	    !centered(vg, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2)) {
