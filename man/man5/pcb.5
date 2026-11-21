@@ -47,6 +47,8 @@ place PART WAY from PIN [rot R]     its pad of the pin's net by the pin
 place GROUP WAY from PIN             a block, whole, as one part of two sides
 place PART|GROUP near THING [WAY] [GAP] [rot R]
                                      in the nearest room by THING
+place PART at DX DY [rot R] of PART  at that offset from the second,
+                                     exact: a reference layout's
 width NET W                          its tracks
 width PIN PIN W                      the copper between two of its pins
 class CLASS width W                  the tracks of the nets of the class
@@ -379,6 +381,26 @@ and one with no room takes its first place, which
 tells; so does it each designator the rule makes smaller than 0.8 mm,
 which only a ref statement's size may ask for.
 Every program computes them alike, and no part moves for them.
+.PP
+A statement place PART at DX DY [rot R] of PART is the form for
+copying a reference layout, a datasheet's or a proven board's, part for
+part: the first part stands with its origin DX DY mm (y up) from the
+second part's origin, in the second part's frame as it stands, so the
+offset turns with it and the pair turns together when the block's root
+turns; the first part is turned R more than the second (0 by default)
+and stands on its side.
+Both parts are of the same block, which stays movable by its one root
+as any block.
+The offset is exact: no slide and no push; a spot that is not clear is
+a fault naming what is in the way, and the part is not placed.
+A layout of one's own is written in relations, of, from and near, the
+ordinary way; an offset is for what a reference fixes:
+.PP
+.RS
+.nf
+place power.supplies.v1v0.l at 3.2 -1.45 rot 90 of power.supplies.v1v0.u
+.fi
+.RE
 .PP
 A near statement puts a part, or a block whole (its one part that no
 statement places is its root), at the nearest spot where its courtyard

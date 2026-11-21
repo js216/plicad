@@ -98,7 +98,8 @@ enum {
 	QUARTER = 90,
 	FIX_WORDS = 5, // The words of fix PART at X Y,
 	PLACE_OF_WORDS = 5, // of place PART WAY of|from THING,
-	PLACE_GAP_WORDS = 6, // and of place PART WAY of THING GAP.
+	PLACE_GAP_WORDS = 6, // and of place PART WAY of THING GAP,
+	AT_OF_WORDS = 7, // and of place PART at DX DY of PART.
 	OWN_SPARE = 8, // Room in a fault beyond its part and why.
 	WHY_LEN = 1024, // Room for why a part is not clear,
 	NAME_LEN = 1200, // and why a block is not.
@@ -889,6 +890,13 @@ static int is_near(const struct pcb_stmt *st)
 	       !strcmp(st->w[2], "near");
 }
 
+// Whether st is place PART at DX DY [rot R] of PART, exact.
+static int is_at(const struct pcb_stmt *st)
+{
+	return !strcmp(st->w[0], "place") && st->n >= 3 &&
+	       !strcmp(st->w[2], "at");
+}
+
 // Tells a fault of a statement once over all passes, the first only.
 static void fault_once(struct placer *pl, const struct pcb_stmt *st,
 		       const char *what)
@@ -1039,6 +1047,40 @@ static int place_form_ok(struct placer *pl, const struct pcb_stmt *st, int n)
 	return 0;
 }
 
+// Whether place PART at DX DY [rot R] of PART has its form, of two
+// parts of one block; if not, the word that is wrong is told.
+static int at_form_ok(struct placer *pl, const struct pcb_stmt *st)
+{
+	int n = st->n;
+	long a = n >= AT_OF_WORDS ? part_named(pl, st->w[n - 1]) : -1;
+	long k = part_named(pl, st->w[1]);
+	char what[LINE_LEN];
+
+	if ((n != AT_OF_WORDS && n != AT_OF_WORDS + 2) ||
+	    strcmp(st->w[n - 2], "of") != 0 ||
+	    (n > AT_OF_WORDS && strcmp(st->w[AT_OF_WORDS - 2], "rot") != 0)) {
+		form_fault(pl, st, "place PART at DX DY [rot R] of PART");
+	} else if (!number(st->w[3]) || !number(st->w[4])) {
+		(void)snprintf(what, sizeof what, "'%s %s' is no offset DX DY",
+			       st->w[3], st->w[4]);
+		form_fault(pl, st, what);
+	} else if (a < 0) {
+		(void)snprintf(what, sizeof what, "'%s' is no part",
+			       st->w[n - 1]);
+		form_fault(pl, st, what);
+	} else if (k >= 0 && pcb_block_stmt(&pl->b, st->w[1]) !=
+				     pcb_block_stmt(&pl->b, st->w[n - 1])) {
+		(void)snprintf(what, sizeof what,
+			       "'%s' is of another block: an offset is of two "
+			       "parts of one block",
+			       st->w[n - 1]);
+		form_fault(pl, st, what);
+	} else {
+		return 1;
+	}
+	return 0;
+}
+
 // Whether a fix or place statement turns its part one of the four ways
 // and, a place statement, has a form of pcb(5); if not, the word that
 // is wrong is told.  Of near, near_thing tells the rest; of fix, place.
@@ -1058,6 +1100,9 @@ static int form_ok(struct placer *pl, const struct pcb_stmt *st)
 	}
 	if (strcmp(st->w[0], "place") != 0 || is_near(st)) {
 		return 1;
+	}
+	if (is_at(st)) {
+		return at_form_ok(pl, st);
 	}
 	for (int i = 0; i < 2; i++) {
 		if (n >= 2 && (!strcmp(st->w[n - 2], "rot") ||
@@ -1551,6 +1596,41 @@ static struct placing placing_of(const struct placer *pl, size_t k)
 	return pg;
 }
 
+// place PART at DX DY [rot R] of PART: its origin at the offset from the
+// anchor's, in the anchor's frame as it stands, turned R from it, on its
+// side; exact, so a spot not clear is a fault naming what is in the way.
+static int place_offset(struct placer *pl, struct placing *pg)
+{
+	const struct pcb_stmt *st = pg->st;
+	struct pcb_part *q = &pl->b.part[pg->k];
+	const struct pcb_part *a = &pl->b.part[pl->anchor[pg->k]];
+	double d[2] = { strtod(st->w[3], NULL), strtod(st->w[4], NULL) };
+	char what[WHY_LEN];
+
+	// The offset turned as the anchor stands, a quarter at a time.
+	for (int r = a->rot; r > 0; r -= QUARTER) {
+		double x = d[0];
+
+		d[0] = -d[1];
+		d[1] = x;
+	}
+	q->x = a->x + d[0];
+	q->y = a->y + d[1];
+	q->rot = (a->rot + (pg->rot < 0 ? 0 : pg->rot)) % TURN;
+	q->bottom = a->bottom;
+	pg->how = "at its offset";
+	q->placed = 1;
+	if (in_way(pl, pg->k, what, sizeof what)) {
+		q->placed = 0;
+		pcb_error(&pl->b, st->line,
+			  "%s (%s) at its offset of %s (%s) is not clear: in "
+			  "the way, %s",
+			  q->name, pcb_ref(q), a->name, pcb_ref(a), what);
+		return 0;
+	}
+	return 1;
+}
+
 // Carries out the placing pg by its kind of statement; returns 0 if it
 // cannot be.
 static int place_by(struct placer *pl, struct placing *pg, int block)
@@ -1583,6 +1663,9 @@ static int place_by(struct placer *pl, struct placing *pg, int block)
 	}
 	if (is_near(st)) {
 		return place_near(pl, pg, block);
+	}
+	if (is_at(st)) {
+		return place_offset(pl, pg);
 	}
 	if (pg->n >= PLACE_OF_WORDS && !strcmp(st->w[3], "of")) {
 		return place_of_stmt(pl, pg);
@@ -2167,6 +2250,11 @@ static void take_place(struct placer *pl, size_t s, long k)
 	pl->stmt_of[k] = (long)s;
 	if (is_near(st)) {
 		pl->anchor[k] = near_anchor(pl, st);
+	} else if (is_at(st)) {
+		pl->anchor[k] = part_named(pl, st->w[st->n - 1]);
+		if (pl->anchor[k] < 0) {
+			pl->stmt_of[k] = -1;
+		}
 	} else if (st->n >= PLACE_OF_WORDS && !strcmp(st->w[3], "of")) {
 		pl->anchor[k] = part_or_group(pl, st->w[4]);
 		if (pl->anchor[k] < 0) {

@@ -2441,6 +2441,8 @@ static int copied(const struct pcb *b, const struct pcb_copy *cp,
 		}
 		if (!strcmp(st->w[2], "near")) {
 			to = st->w[3];
+		} else if (!strcmp(st->w[2], "at")) {
+			to = st->w[st->n - 1];
 		}
 		return of_group(to, cp->src);
 	}
