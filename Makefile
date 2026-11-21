@@ -1,7 +1,7 @@
 PROGS := smfold smflat tostep measure place interfere numdiff param \
 	family assemble extrude bool fillet mold smview smdim smsheet tomesh \
 	view schdraw schnet schcheck schgroups netdiff pcbplace pcbroute pcbcheck \
-	pcbgerber pcbvec gbrvec vecps schview pcbview
+	pcbgerber pcbvec gbrvec vecps schview pcbview router4k
 
 LIB := util font stroke geom expr fold brep bsolid contact shape stream integ \
 	isect split merge mesh obj scene moves clash bvh coat insert asm sview \
@@ -29,6 +29,10 @@ build/%.o: src/%.c
 
 build/libplicad.a: $(addprefix build/,$(addsuffix .o,$(LIB)))
 	ar rcs $@ $^
+
+# router4k is its own, of no code of the library.
+build/router4k: build/router4k.o build/r4kread.o
+	$(CC) $(LDFLAGS) $^ -lm -o $@
 
 build/%: build/%.o build/libplicad.a
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
