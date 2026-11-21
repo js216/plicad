@@ -1078,7 +1078,11 @@ static void check_on(struct check *ck)
 			if (!l || !strcmp(l->b, "via") || !t->n) {
 				continue;
 			}
-			if (k[0] && !strcmp(l->a, k[0]) && !strcmp(l->b, k[1])) {
+			// Either way round: the pad with no via of its own
+			// is joined to the other's.
+			if (k[0] &&
+			    ((!strcmp(l->a, k[0]) && !strcmp(l->b, k[1])) ||
+			     (!strcmp(l->a, k[1]) && !strcmp(l->b, k[0])))) {
 				made = made || t->layer == ly;
 			}
 			if (st->n == 3 && t->layer != ly &&

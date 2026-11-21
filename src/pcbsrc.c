@@ -3648,6 +3648,27 @@ static int capacitor(const struct pcb *b, size_t q)
 	       !strcmp(p->type, CAPACITOR);
 }
 
+// The word of statement st, an on or path statement, naming the pin a
+// via statement (via PIN WAY) names; 0 for none.
+static int via_named(const struct pcb *b, const struct pcb_stmt *st)
+{
+	for (int j = 2; j < st->n; j++) {
+		struct pcb_end p = { 0, 0 };
+
+		for (size_t i = 0; pcb_pin(b, st->w[j], &p) && i < b->nstmt;
+		     i++) {
+			const struct pcb_stmt *v = &b->stmt[i];
+			struct pcb_end o = { 0, 0 };
+
+			if (!strcmp(v->w[0], "via") && v->n == 3 &&
+			    pcb_pin(b, v->w[1], &o) && same_pin(b, o, p)) {
+				return j;
+			}
+		}
+	}
+	return 0;
+}
+
 const struct pcb_stmt *pcb_on_from(const struct pcb *b, size_t q, size_t k)
 {
 	const struct pcb_end e = { q, k };
@@ -3661,7 +3682,19 @@ const struct pcb_stmt *pcb_on_from(const struct pcb *b, size_t q, size_t k)
 		struct pcb_end p = { 0, 0 };
 		int other = 0; // A pin of it on no capacitor.
 		int mine = 0; // Its pin of e, on a capacitor.
+		int named = (on || path) ? via_named(b, st) : 0;
 
+		// The pin a via statement names has the via, whatever the
+		// order of the pins; the others are joined to it.
+		for (int j = 2; named && j < st->n; j++) {
+			if (j != named && pcb_pin(b, st->w[j], &p) &&
+			    same_pin(b, p, e)) {
+				return st;
+			}
+		}
+		if (named) {
+			continue;
+		}
 		for (int j = 2; (on || path) && j < st->n; j++) {
 			if (!pcb_pin(b, st->w[j], &p)) {
 				continue;

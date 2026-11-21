@@ -4040,6 +4040,21 @@ static int decap_link(const struct router *rt, size_t l)
 	return same;
 }
 
+// Whether connection l, of a plane's net, ends on a pad that has no
+// via of its own, joined by the track of an on or path statement
+// (pcb_on_from): then it is that pad's way to the plane, not its first
+// pad's, whose via the pad shares.
+static int to_viafree(const struct router *rt, size_t l)
+{
+	const struct pcb_link *k = &rt->b.link[l];
+	size_t pad = 0;
+	long q = k->tee || rt->b.net[k->net].plane < 0 ?
+			 -1 :
+			 part_of_key(rt, k->net, k->b, &pad);
+
+	return q >= 0 && pcb_on_from(&rt->b, (size_t)q, pad) != NULL;
+}
+
 // Whether a connection of net n from pad key to its via, its plane or
 // its net's copper is there; with decap, the track of a decoupling
 // capacitor to its pin instead, which is no way to the plane.
@@ -4047,7 +4062,7 @@ static int has_link(const struct router *rt, int n, const char *key, int decap)
 {
 	for (size_t l = 0; l < rt->b.nlink; l++) {
 		if (rt->b.link[l].net == n && !strcmp(rt->b.link[l].a, key) &&
-		    decap_link(rt, l) == decap) {
+		    decap_link(rt, l) == decap && !to_viafree(rt, l)) {
 			return 1;
 		}
 	}
