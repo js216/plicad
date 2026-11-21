@@ -400,6 +400,10 @@ const struct pcb_stmt *pcb_placed_by(const struct pcb *b, size_t k);
 // Opens the lock of the command line: the file named, stdin for none; a
 // file that is not there is nothing locked yet (NULL).
 FILE *pcb_open_lock(const char *path);
+// Whether connection l (or -1) has a pad that stands elsewhere than
+// when its copper was made, by its net's record of its pads: the router
+// makes it anew, so its copper is no obstacle to placing.
+int pcb_link_anew(const struct pcb *b, int l);
 // The text of a section of the lock as read, or NULL.
 char *pcb_section(const struct pcb *b, const char *group);
 // Where pad k of part q stands: its footprint turned by the part's rot,

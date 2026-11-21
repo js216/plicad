@@ -1078,6 +1078,9 @@ stand, stand there as obstacles, never moved and never written; its
 tracks and vias keep their clearance from that copper and its parts are
 placed with their pads clear of it, as of those parts, and of the
 parts fixed in no block.
+Copper the router makes anew is no obstacle: a connection with a pad
+that its part, laid out anew, has no longer where the lock's record of
+the pad had it when the copper was made.
 So a block a reference places exactly beside another routes round its
 neighbor's pads in its own round, and a pass or clear statement of it
 naming a part of a block it sees holds there.
@@ -1104,7 +1107,8 @@ the pin and its other side away; its
 root is its one part that no statement places, its other parts placed
 against each other only.
 In a layout round it, a block's pads keep the clearance from the vias of
-the other blocks.
+the other blocks, but those of copper the router makes anew (above): a
+via of a pad that moved is made again, by the round of that block.
 So a board is made inside out: the leaf blocks, then the groups of
 blocks, each its own section, then the board.
 .PP

@@ -5248,6 +5248,97 @@ int pcb_sees(const struct pcb *b, const char *g, const char *o)
 	return 1;
 }
 
+// Whether the pad of key (PART.PAD) of a part placed stands elsewhere
+// than at x y, its center by the lock's record of the pad, the part
+// moved by d since; 0 if no part placed has the pad.
+static int pad_moved(const struct pcb *b, const char *key, double x,
+		     double y, const double d[2])
+{
+	const char *dot = strrchr(key, '.');
+	char *part = dot ? pcb_strdup(key) : NULL;
+	long q = -1;
+
+	if (!part) {
+		return 0;
+	}
+	part[dot - key] = 0;
+	q = part_named(b, part);
+	free(part);
+	for (size_t k = 0; q >= 0 && b->part[q].placed && b->part[q].fp &&
+			   k < b->part[q].fp->npad;
+	     k++) {
+		char *pk = pad_key(&b->part[q], k);
+		int same = !strcmp(pk, key);
+
+		free(pk);
+		if (same) {
+			struct pcb_spot sp;
+
+			pcb_spot(b, &b->part[q], k, &sp);
+			return fabs(sp.x - d[0] - x) > SEC_SAME ||
+			       fabs(sp.y - d[1] - y) > SEC_SAME;
+		}
+	}
+	return 0;
+}
+
+// Whether the end key of a connection of the copper of a section, of
+// the pad records pads (np of them, each pad NET KEY REF X Y W H SIDE,
+// split into words), is a pad of a part of the section (its parts moved
+// by d) that stands elsewhere now: the router makes the connection
+// anew.  A via or plane end is none.
+static int end_moved(const struct pcb *b, char ***pads, size_t np,
+		     const char *key, const double d[2])
+{
+	for (size_t i = 0; i < np; i++) {
+		if (!strcmp(pads[i][2], key)) {
+			long q = -1;
+			const char *dot = strrchr(key, '.');
+			char *part = dot ? pcb_strdup(key) : NULL;
+
+			if (part) {
+				part[dot - key] = 0;
+				q = part_named(b, part);
+				free(part);
+			}
+			return q >= 0 &&
+			       b->part[q].outside == PCB_FOREIGN_PART &&
+			       pad_moved(b, key, strtod(pads[i][4], NULL),
+					 strtod(pads[i][5], NULL), d);
+		}
+	}
+	return 0;
+}
+
+// Whether pad key of net n stands elsewhere than its net's record has
+// it from when its copper was made.
+static int record_moved(const struct pcb *b, int n, const char *key)
+{
+	static const double none[2] = { 0, 0 };
+	size_t len = strlen(key);
+
+	for (size_t i = 0; b->netpad && i < b->nnetpad[n]; i++) {
+		const char *p = b->netpad[n][i];
+
+		if (!strncmp(p, key, len) && p[len] == ' ') {
+			char *e = NULL;
+			double x = strtod(p + len, &e);
+			double y = strtod(e, NULL);
+
+			return pad_moved(b, key, x, y, none);
+		}
+	}
+	return 0;
+}
+
+int pcb_link_anew(const struct pcb *b, int l)
+{
+	const struct pcb_link *k = l >= 0 ? &b->link[l] : NULL;
+
+	return k && (record_moved(b, k->net, k->a) ||
+		     record_moved(b, k->net, k->b));
+}
+
 // Takes in, as obstacles of the round, the parts and copper of section
 // t, moved by d: its parts not placed here outside (PCB_FOREIGN_PART),
 // its copper of no connection here (link PCB_FOREIGN), so neither is
@@ -5256,6 +5347,12 @@ static void take_section(struct pcb *b, const char *t, const double d[2])
 {
 	char *buf = pcb_alloc(LINE);
 	char **w = (char **)pcb_alloc(WORDS * sizeof *w);
+	// The pad records of the net read, their lines and words, and
+	// whether the connection read is made anew (its copper no obstacle).
+	char **line = NULL;
+	char ***pads = NULL;
+	size_t np = 0;
+	int anew = 0;
 
 	while (t && *t) {
 		const char *nl = strchr(t, '\n');
@@ -5264,6 +5361,7 @@ static void take_section(struct pcb *b, const char *t, const double d[2])
 		size_t nt = b->ntrack;
 		size_t nv = b->nvia;
 		long q = -1;
+		const char *at = t;
 
 		len = len < LINE - 1 ? len : LINE - 1;
 		memcpy(buf, t, len);
@@ -5277,6 +5375,28 @@ static void take_section(struct pcb *b, const char *t, const double d[2])
 			b->part[q].outside = PCB_FOREIGN_PART;
 			b->part[q].x += d[0];
 			b->part[q].y += d[1];
+		} else if (r.n >= 2 && !strcmp(w[0], "net")) {
+			for (size_t i = 0; i < np; i++) {
+				free(line[i]);
+				free((void *)pads[i]);
+			}
+			np = 0;
+			anew = 0;
+		} else if (r.n == PAD_WORDS + 3 && !strcmp(w[0], "pad")) {
+			line = (char **)pcb_grow((void *)line, np, sizeof *line);
+			pads = (char ***)pcb_grow((void *)pads, np, sizeof *pads);
+			line[np] = pcb_alloc(len + 1);
+			memcpy(line[np], at, len);
+			pads[np] = (char **)pcb_alloc(WORDS * sizeof **pads);
+			(void)split(line[np], pads[np]);
+			np++;
+		} else if (r.n >= LINK_WORDS && !strcmp(w[0], "link")) {
+			// Copper whose pads a part of the section no longer
+			// has where it was made, the router makes anew.
+			anew = end_moved(b, pads, np, w[2], d) ||
+			       end_moved(b, pads, np, w[3], d);
+		} else if (anew) {
+			continue;
 		} else if (r.n >= TRACK_WORDS && !strcmp(w[0], "track") &&
 			   (r.n - 4) % 2 == 0) {
 			lock_track(b, &r, -1);
@@ -5296,6 +5416,12 @@ static void take_section(struct pcb *b, const char *t, const double d[2])
 			b->via[nv].y += d[1];
 		}
 	}
+	for (size_t i = 0; i < np; i++) {
+		free(line[i]);
+		free((void *)pads[i]);
+	}
+	free((void *)line);
+	free((void *)pads);
 	free(buf);
 	free((void *)w);
 }

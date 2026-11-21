@@ -126,6 +126,9 @@ struct block {
 	struct pcb lock;
 	long root;
 	int whole; // Placed whole by place GROUP WAY from PIN.
+	// Of each via of its lock, whether the router makes its copper anew
+	// (pcb_link_anew).
+	int *anew;
 	// It holds a part fixed: laid out where it stands, its root its
 	// first part fixed.
 	int fixed;
@@ -566,8 +569,9 @@ static int push(struct placer *pl, size_t k, const struct dir *d)
 }
 
 // Whether a pad of block b comes within the clearance of a via of
-// another block placed, as that block's lock has the via, moved with it:
-// that block, -1 for none; the fault, if so, goes to why.
+// another block placed, as that block's lock has the via, moved with it,
+// but of copper the router makes anew (pcb_link_anew): that block, -1
+// for none; the fault, if so, goes to why.
 static long on_via(const struct placer *pl, size_t b, char *why, size_t n)
 {
 	for (size_t o = 0; o < pl->nblocks; o++) {
@@ -585,7 +589,9 @@ static long on_via(const struct placer *pl, size_t b, char *why, size_t n)
 		for (size_t v = 0; v < ob->lock.nvia; v++) {
 			const struct pcb_via *w = &ob->lock.via[v];
 
-			for (size_t i = 0; i < pl->b.npart; i++) {
+			// A via of copper made anew is no obstacle.
+			for (size_t i = 0; !ob->anew[v] && i < pl->b.npart;
+			     i++) {
 				for (size_t p = 0; pl->block_of[i] == (long)b &&
 						   p < pl->b.part[i].fp->npad;
 				     p++) {
@@ -2196,6 +2202,10 @@ static void read_block(struct placer *pl, const struct pcb_stmt *st)
 	bl.root = -1;
 	pcb_read(&bl.lock, pl->b.file, pl->lib, f, NULL);
 	(void)fclose(f);
+	bl.anew = pcb_alloc((bl.lock.nvia + 1) * sizeof *bl.anew);
+	for (size_t v = 0; v < bl.lock.nvia; v++) {
+		bl.anew[v] = pcb_link_anew(&bl.lock, bl.lock.via[v].link);
+	}
 	pl->blocks = pcb_grow(pl->blocks, pl->nblocks, sizeof *pl->blocks);
 	pl->blocks[pl->nblocks++] = bl;
 }
@@ -2766,6 +2776,7 @@ static void free_pass(struct placer *pl)
 {
 	for (size_t b = 0; b < pl->nblocks; b++) {
 		free(pl->blocks[b].group);
+		free(pl->blocks[b].anew);
 		pcb_free(&pl->blocks[b].lock);
 	}
 	free(pl->blocks);
