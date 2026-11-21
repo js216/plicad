@@ -32,6 +32,11 @@ reads the board source,
 and a lock with the parts placed, and writes the lock with the copper.
 What is kept, by connection, is kept as it is; the rest is routed anew
 among the copper kept, which nothing moves.
+A round keeps of its section only the connections it would make: of a
+net it routes, between pads of its own parts, or of a statement it lays
+.RI ( pcb (5),
+Blocks: which round lays a statement); one that another round lays now
+leaves the section, and that round makes it.
 Routing is best effort
 .RI ( pcb (5)):
 the same source and lock need not give the same copper, and later

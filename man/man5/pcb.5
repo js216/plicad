@@ -1024,16 +1024,28 @@ whose other pads are on parts fixed outside any block (ref10m.ocxo.ref,
 from the OCXO's fixed header to the trimmer, is routed with
 ref10m.fctl, and so is a pair with it).
 A statement of tracks (on LAYER PIN PIN, path, fork, width PIN PIN,
-track) that names a pin of a block with a fixed part, all its other pins of
-that block or of parts fixed outside it (in no block or in another
-block), is laid in that block's round, a plane's net too, the fixed
-parts' pads ends it routes to, never moved: of the pins it names, the
-first whose deepest block, of a fixed part and no copy, so holds them
-all.
+track) is laid in the round of a block with a fixed part, and no copy,
+that holds every pin it names: each a pin of a part of the block, or,
+of a block in no other block, of a part fixed outside it (in no block
+or in another block), a plane's net too, the fixed parts' pads ends it
+routes to, never moved.
+Of the pins it names, the first whose deepest block, or a block holding
+that one, so holds them all gives the round: the deepest such.
 Any other is laid with its net, in the round that routes the net.
 So the decoupling capacitors of a processor, fixed where a proven board
 has them in no block, are joined to its pins by the round of the
 processor's block.
+A block in another does not see the loose parts of the rounds round it,
+which those rounds place, so a statement from its parts to a part fixed
+outside it is laid by the round round it that holds them all, among
+what that round sees, never by the deeper round across what it cannot
+see:
+.IP
+path ref10m.ocxo.ref ref10m.fctl.trim.tr.1 ref10m.ocxo.j.8
+.PP
+of a test point of ref10m.fctl.trim, a block in ref10m.fctl, to the
+header ref10m.ocxo.j fixed in no block, is laid in the round of
+ref10m.fctl, with the net.
 It does not move in the rounds round it, and what they place keeps
 clear of it; its root is its first part fixed.
 A block in it with a fixed part stands in its round as in its own, so

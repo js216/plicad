@@ -5795,6 +5795,62 @@ static void twin_way(struct router *rt)
 // as they were and their copper clear of the pads; the connections from
 // ours on, a block's, kept as its lock has them; none with a via that
 // has lost its room.
+static int stmt_net(const struct router *rt, const struct pcb_stmt *st);
+static int stmt_here(struct router *rt, const struct pcb_stmt *st, int n);
+
+// Whether a statement of tracks laid in this round (stmt_here) names
+// both pins of connection l.
+static int stmt_lays(struct router *rt, long l)
+{
+	const struct pcb_link *k = &rt->b.link[l];
+
+	for (size_t s = 0; s < rt->b.nstmt; s++) {
+		const struct pcb_stmt *st = &rt->b.stmt[s];
+		int a = 0;
+		int c = 0;
+		int n = stmt_net(rt, st);
+		struct pcb_end at = { 0, 0 };
+
+		// A track statement's net is that of its first pin.
+		if (n < 0 && !strcmp(st->w[0], "track") && st->n >= 3 &&
+		    pcb_pin(&rt->b, st->w[1], &at)) {
+			n = pcb_net_of(&rt->b, at.part, at.pad);
+		}
+		if (n != k->net || !stmt_here(rt, st, k->net)) {
+			continue;
+		}
+		for (int j = 1; j < st->n; j++) {
+			char *key = pin_key(rt, st->w[j]);
+
+			a |= key && !strcmp(key, k->a);
+			c |= key && !strcmp(key, k->b);
+			free(key);
+		}
+		if (a && c) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether the round's own connection l may stay as a connection of
+// this round: of a net it routes, or between pads of its own parts, or
+// laid by a statement of this round; else it is another round's now.
+static int ours_still(struct router *rt, long l)
+{
+	const struct pcb_link *k = &rt->b.link[l];
+	size_t pad = 0;
+	long qa = part_of_key(rt, k->net, k->a, &pad);
+	long qb = pcb_is_neck(&rt->b, l) ? qa :
+					   part_of_key(rt, k->net, k->b, &pad);
+
+	return !rt->scope || net_in_scope(rt, (size_t)k->net) ||
+	       (qa >= 0 && qb >= 0 &&
+		of_group(rt->b.part[qa].name, rt->scope) &&
+		of_group(rt->b.part[qb].name, rt->scope)) ||
+	       stmt_lays(rt, l);
+}
+
 static void keep_links(struct router *rt, const int *fresh, size_t ours)
 {
 	for (size_t l = 0; l < rt->b.nlink; l++) {
@@ -5820,7 +5876,8 @@ static void keep_links(struct router *rt, const int *fresh, size_t ours)
 			!net_waits(rt, (size_t)k) &&
 			(l >= ours ? link_in_region(rt, (long)l) :
 				     !fresh[k] && now &&
-					     keep_link(rt, (long)l, now, np));
+					     keep_link(rt, (long)l, now, np) &&
+					     ours_still(rt, (long)l));
 		rt->own[l] = rt->kept[l];
 		for (size_t j = 0; now && j < np; j++) {
 			free(now[j]);
@@ -6573,10 +6630,36 @@ static int in_copy(const struct router *rt, const char *group)
 	return 0;
 }
 
+// Whether the round of block home, one with a fixed part and no copy,
+// holds every pin statement st names, from word from to word to: each
+// of its parts; of a block in no other, each of a part fixed outside it
+// too, which its round knows.  A deeper block's round does not know
+// where the parts of the rounds round it stand, so the copper a
+// statement lays to a part outside it is that round's.
+static int stmt_held(const struct router *rt, const struct pcb_stmt *st,
+		     int from, int to, const char *home)
+{
+	int top = pcb_block_stmt(&rt->b, home) < 0;
+
+	if (!pcb_fixed_in(&rt->b, home) || in_copy(rt, home)) {
+		return 0;
+	}
+	for (int k = from; k < to; k++) {
+		struct pcb_end at = { 0, 0 };
+
+		if (pcb_pin(&rt->b, st->w[k], &at) &&
+		    !of_group(rt->b.part[at.part].name, home) &&
+		    !(top && fixed_outside(rt, at.part, home))) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 // The block whose round lays statement st of tracks, or NULL for that
 // of its net (net_in_scope): of the pins it names in order, the first
-// whose deepest block, one with a fixed part and no copy, holds every
-// pin it names but those of parts fixed outside it.
+// whose deepest block, or a block holding that one, holds them all
+// (stmt_held), the deepest such.
 static const char *stmt_home(const struct router *rt,
 			     const struct pcb_stmt *st)
 {
@@ -6587,22 +6670,15 @@ static const char *stmt_home(const struct router *rt,
 	for (int j = from; j < to; j++) {
 		struct pcb_end at = { 0, 0 };
 		const char *home = NULL;
-		int all = 1;
 
 		if (!pcb_pin(&rt->b, st->w[j], &at)) {
 			continue;
 		}
-		home = block_of(rt, rt->b.part[at.part].name);
-		if (!home || !pcb_fixed_in(&rt->b, home) || in_copy(rt, home)) {
-			continue;
-		}
-		for (int k = from; all && k < to; k++) {
-			all = !pcb_pin(&rt->b, st->w[k], &at) ||
-			      of_group(rt->b.part[at.part].name, home) ||
-			      fixed_outside(rt, at.part, home);
-		}
-		if (all) {
-			return home;
+		for (home = block_of(rt, rt->b.part[at.part].name); home;
+		     home = block_of(rt, home)) {
+			if (stmt_held(rt, st, from, to, home)) {
+				return home;
+			}
 		}
 	}
 	return NULL;
