@@ -95,6 +95,10 @@ struct pcb_net {
 struct pcb_layer {
 	char *name;
 	int kind;
+	// Its rule zonegap D on LAYER, and that statement's line (0 for
+	// none: the board's).
+	double zonegap;
+	int zoneline;
 };
 
 // A region of a plane, of a statement layer NAME plane NET [over
@@ -463,6 +467,9 @@ void pcb_free_on_table(const struct pcb *b, const struct pcb_stmt ***t);
 // for none or no number above 0 and below VIA_DIST_MAX.
 #define VIA_DIST_MAX 10.0
 double pcb_via_dist(const struct pcb_stmt *st);
+// The zone gap of layer l: its rule zonegap D on LAYER, else the
+// board's.
+double pcb_zonegap(const struct pcb *b, int l);
 // The keep-out of pad k of part q, a hole a screw goes through: its
 // center and radius on the board; returns 0 if it has none.
 int pcb_keepout(const struct pcb *b, const struct pcb_part *q, size_t k,

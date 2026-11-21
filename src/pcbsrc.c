@@ -1677,7 +1677,8 @@ static void st_layer(struct pcb *b, const struct pcb_stmt *st)
 	int plane = !strcmp(w[2], "plane");
 	int over = st->n > OVER_WORDS && !strcmp(w[OVER_WORDS - 1], "over");
 	int l = pcb_layer(b, w[1]);
-	struct pcb_layer ly = { NULL, plane ? LAYER_PLANE : LAYER_SIGNAL };
+	struct pcb_layer ly = { NULL, plane ? LAYER_PLANE : LAYER_SIGNAL, 0,
+				0 };
 	struct pcb_region r = { 0, -1, st->line, !over, 0, NULL, NULL, NULL, 0,
 				{ 0 }, 0, 0, NULL, 0, { NULL, 0, 0 } };
 
@@ -1853,7 +1854,10 @@ static void rule_except(struct pcb *b, const struct pcb_stmt *st)
 	}
 }
 
-// The statement rule NAME V [V].
+static void keep_stmt(struct pcb *b, const struct pcb_stmt *st);
+
+// The statement rule NAME V [V], or rule zonegap D on LAYER, which is
+// kept for layer_zonegaps.
 static void st_rule(struct pcb *b, const struct pcb_stmt *st)
 {
 	char **w = st->w;
@@ -1861,7 +1865,9 @@ static void st_rule(struct pcb *b, const struct pcb_stmt *st)
 	double v[2] = { NAN, NAN };
 	int ok = 1;
 
-	for (int i = 2; i < n && i < 4; i++) {
+	int on = n == 5 && !strcmp(w[1], "zonegap") && !strcmp(w[3], "on");
+
+	for (int i = 2; i < n && i < (on ? 3 : 4); i++) {
 		ok = number(w[i], &v[i - 2]) && ok;
 	}
 	if (!ok && strcmp(w[1], "edge") != 0) {
@@ -1900,13 +1906,15 @@ static void st_rule(struct pcb *b, const struct pcb_stmt *st)
 	} else if (!strcmp(w[1], "zonegap") && n == 3) {
 		b->zonegap = v[0];
 		b->zoneline = st->line;
+	} else if (on) {
+		keep_stmt(b, st);
 	} else if (!strcmp(w[1], "edge") && number(w[2], &b->edge)) {
 		rule_except(b, st);
 	} else {
 		pcb_error(b, st->line,
 			  "rule clearance|track|via|viagap|maskweb|drillgap|"
 			  "planemargin|railtrack|decap|probe|refsize|zonegap|"
-			  "edge ...");
+			  "edge ... (rule zonegap D [on LAYER])");
 	}
 }
 
@@ -3460,7 +3468,7 @@ static void region_cut(const struct pcb *b, struct pcb_region *g)
 	pg_box(&box, g->box, 0);
 	for (const struct pcb_region *o = b->region; o < g; o++) {
 		if (cuts(o, g)) {
-			pg_box(&less, o->box, b->zonegap);
+			pg_box(&less, o->box, pcb_zonegap(b, g->layer));
 		}
 	}
 	g->cut = pg_op(&box, &less, PG_DIFF);
@@ -3856,6 +3864,46 @@ static void read_ons(struct pcb *b)
 	}
 }
 
+// The statements rule zonegap D on LAYER: each the zone gap of its
+// layer, the last of a layer holding; a layer that is none, or a gap
+// less than rule clearance, is a fault.
+static void layer_zonegaps(struct pcb *b)
+{
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		int l = st->n == 5 ? pcb_layer(b, st->w[4]) : -1;
+		double d = NAN;
+
+		if (strcmp(st->w[0], "rule") != 0 || st->n != 5 ||
+		    strcmp(st->w[1], "zonegap") != 0 ||
+		    strcmp(st->w[3], "on") != 0 || !number(st->w[2], &d)) {
+			continue;
+		}
+		if (l < 0) {
+			pcb_error(b, st->line,
+				  "rule zonegap D on %s: no layer %s", st->w[4],
+				  st->w[4]);
+			continue;
+		}
+		if (d < b->clearance) {
+			pcb_error(b, st->line,
+				  "rule zonegap %.3f on %s: less than rule "
+				  "clearance %.3f",
+				  d, st->w[4], b->clearance);
+			d = b->clearance;
+		}
+		b->layer[l].zonegap = d;
+		b->layer[l].zoneline = st->line;
+	}
+}
+
+double pcb_zonegap(const struct pcb *b, int l)
+{
+	return l >= 0 && (size_t)l < b->nlayer && b->layer[l].zoneline ?
+		       b->layer[l].zonegap :
+		       b->zonegap;
+}
+
 double pcb_via_dist(const struct pcb_stmt *st)
 {
 	char *end = NULL;
@@ -4099,8 +4147,8 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_region *r,
 
 		if (o->area && o->layer == r->layer && d->cut.n &&
 		    strcmp(o->name, r->name) != 0 &&
-		    boxes_meet(o->box, 2 * b->zonegap, c)) {
-			kept_grown(d, b->zonegap, c, &less);
+		    boxes_meet(o->box, 2 * pcb_zonegap(b, r->layer), c)) {
+			kept_grown(d, pcb_zonegap(b, r->layer), c, &less);
 		}
 	}
 	a.cut = pg_op(&on, &less, PG_DIFF);
@@ -4686,6 +4734,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 			  b->zonegap, b->clearance);
 		b->zonegap = b->clearance;
 	}
+	layer_zonegaps(b);
 	leave_unplaced(b, &pd);
 	for (size_t i = 0; i < b->npart; i++) {
 		if (!b->part[i].fp && !b->part[i].unplaced) {

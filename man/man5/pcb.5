@@ -38,7 +38,7 @@ rule edge D [except PART...]
 rule railtrack L                     the longest track of a rail
 rule decap L                         the most copper from a decoupling
                                      capacitor to its pin
-rule zonegap D                       the gap between zones of two nets
+rule zonegap D [on LAYER]            the gap between zones of two nets
 rule probe D                         the open room round a test point
 rule refsize S                       the size of a designator, 0.5 to
                                      0.8 (a reference's text)
@@ -210,6 +210,25 @@ an ordinary split-plane gap (about 20 mil), more than twice an
 ordinary fab's least gap.
 A zone keeps rule clearance, not rule zonegap, from the pads, holes,
 tracks and vias of other nets.
+With on LAYER, rule zonegap D on LAYER is the gap of that layer alone,
+over the board's (the rule without on, or its default) there; one
+line a layer, the last holding, and a LAYER that is none, or D less
+than rule clearance, is a fault.
+The cutting of the regions and areas of the layer and the measure of
+.IR pcbcheck (1)
+take the layer's gap.
+So a board copying a reference whose pours on the top stand 0.1 mm
+apart, as a datasheet's converter draws them, and whose split planes
+inside stand 0.635 mm apart, says both:
+.PP
+.RS
+.nf
+rule zonegap 0.1
+rule zonegap 0.635 on in3
+rule zonegap 0.635 on in4
+.fi
+.RE
+.PP
 .PP
 A plane statement gives a net copper on a layer: layer NAME plane NET
 gives it the whole layer, and no other plane shares that layer.

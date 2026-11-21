@@ -3712,7 +3712,6 @@ static double zone_gap(const struct pcb_area *a, const struct pcb_area *o,
 static void check_zonegap(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
-	double most = b->zonegap - ZONE_SLACK;
 	struct pcb_area *a = pcb_areas(b, 0);
 	struct pcb_area *drawn = NULL;
 	struct pcb_area *z = pcb_alloc((b->nregion + 1) * sizeof *z);
@@ -3735,6 +3734,7 @@ static void check_zonegap(struct check *ck)
 	}
 	for (size_t i = 0; i < b->nregion; i++) {
 		const struct pcb_region *r = &b->region[i];
+		double most = pcb_zonegap(b, r->layer) - ZONE_SLACK;
 
 		for (size_t j = i + 1; z[i].cut.n && j < b->nregion; j++) {
 			const struct pcb_region *o = &b->region[j];
@@ -3759,8 +3759,8 @@ static void check_zonegap(struct check *ck)
 					       "and line %d (%s)",
 					       r->name, o->name,
 					       b->layer[r->layer].name, d,
-					       b->zonegap, r->line, r->by,
-					       o->line, o->by);
+					       pcb_zonegap(b, r->layer),
+					       r->line, r->by, o->line, o->by);
 				fault(ck, msg, at[0], at[1]);
 			}
 		}
