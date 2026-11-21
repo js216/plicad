@@ -120,7 +120,8 @@ ref main.filt.c below
 width main.filt.amp.out main.filt.rf.2 0.4
 .fi
 .PP
-A clean make prints nothing: no fault, no note.
+A clean make prints no fault and no note but the one pcbcheck always
+prints of how full the board is (BOARD AREA).
 .SH REFERENCE LAYOUTS
 Before inventing a placement, look at how an existing board of the
 same designer lays out the same circuit, and copy it as it is: the
@@ -209,6 +210,9 @@ The board is not wasted: the blocks stand close together, each part
 next to what it serves.
 The outline is drawn round the placed blocks afterwards, not the
 blocks spread to fill an outline.
+Pcbcheck notes, always, how much of the board the courtyards of both
+sides cover and its largest empty rectangle, with its corners: a large
+one says the blocks can move together and the outline shrink.
 After changing the outline, render the board and see that every block
 still stands inside it; pcbplace places nothing past the outline, and
 a block with no room is a fault, never a place to keep.

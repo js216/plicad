@@ -58,10 +58,13 @@
 // the plane, or by more copper than rule decap (or its decap
 // statement), is a fault.
 // Each fault is one line, in the names of the source, with the place it
-// is at, and printed once; nothing is printed when all is well.  Notes,
+// is at, and printed once; when all is well only the note of how full
+// the board is is printed.  Notes,
 // not faults, tell what waits for parts not placed, and each decoupling
 // capacitor farther from its supply pin than its length, past a bead,
 // or with a bead against its ground pad.
+// One note is always printed: the share of the board the courtyards of
+// both sides cover, and its largest empty rectangle.
 // With -l each net's track length and vias are printed too, one net a
 // line.
 
@@ -94,6 +97,7 @@
 // A rail of more pads than this wants a plane, a region or an area.
 #define RAIL_PADS 6
 #define RAIL_STEP 0.1 // The step along a rail's track over its areas, mm.
+#define FILL_CELL 0.25 // The cell of the board's empty room, in mm.
 enum {
 	FORK_WORDS = 6, // The words of fork NET PIN to PIN PIN.
 	NAME_LEN = 1200, // Room for a name in a message,
@@ -3634,6 +3638,147 @@ static void check_probes(struct check *ck)
 	}
 }
 
+// The area of the board: its outline less its cutouts, their corners
+// round.
+static double board_area(const struct pcb *b)
+{
+	const double *o = b->board;
+	double a = (o[2] - o[0]) * (o[3] - o[1]);
+
+	for (size_t i = 0; i < b->ncut; i++) {
+		const double *c = b->cut[i];
+
+		a -= ((c[2] - c[0]) * (c[3] - c[1])) -
+		     ((4 - M_PI) * b->cutr[i] * b->cutr[i]);
+	}
+	return a;
+}
+
+// The cells of FILL_CELL of the board's outline, w by h, each set where
+// it is taken: its middle off the outline, in a cutout, or in the
+// courtyard of a placed part of either side; and the summed area of
+// those courtyards, each cut to the outline, to *court.
+static char *fill_cells(const struct pcb *b, size_t w, size_t h, double *court)
+{
+	const double *o = b->board;
+	char *t = pcb_alloc((w * h) + 1);
+
+	*court = 0;
+	for (size_t i = 0; i < b->ncut; i++) {
+		for (size_t y = 0; y < h; y++) {
+			for (size_t x = 0; x < w; x++) {
+				double cx = o[0] + (((double)x + 0.5) * FILL_CELL);
+				double cy = o[1] + (((double)y + 0.5) * FILL_CELL);
+				const double *c = b->cut[i];
+
+				if (cx > c[0] && cx < c[2] && cy > c[1] &&
+				    cy < c[3]) {
+					t[(y * w) + x] = 1;
+				}
+			}
+		}
+	}
+	for (size_t q = 0; q < b->npart; q++) {
+		double c[4];
+		double x0 = 0;
+		double y0 = 0;
+		double x1 = 0;
+		double y1 = 0;
+
+		if (!b->part[q].placed || !b->part[q].fp) {
+			continue;
+		}
+		pcb_court(&b->part[q], c);
+		x0 = fmax(c[0], o[0]);
+		y0 = fmax(c[1], o[1]);
+		x1 = fmin(c[2], o[2]);
+		y1 = fmin(c[3], o[3]);
+		if (x1 <= x0 || y1 <= y0) {
+			continue;
+		}
+		*court += (x1 - x0) * (y1 - y0);
+		for (size_t y = (size_t)((y0 - o[1]) / FILL_CELL);
+		     y < h && o[1] + ((double)y * FILL_CELL) < y1; y++) {
+			for (size_t x = (size_t)((x0 - o[0]) / FILL_CELL);
+			     x < w && o[0] + ((double)x * FILL_CELL) < x1; x++) {
+				t[(y * w) + x] = 1;
+			}
+		}
+	}
+	return t;
+}
+
+// The largest rectangle of cells free in t, w by h, by the heights of
+// the free columns over each row: its cells x0 y0 x1 y1 (x1, y1 past
+// it) into r.
+static void largest_free(const char *t, size_t w, size_t h, size_t r[4])
+{
+	size_t *ht = pcb_alloc((w + 1) * sizeof *ht);
+	size_t *st = pcb_alloc((w + 2) * sizeof *st);
+	size_t best = 0;
+
+	memset(r, 0, 4 * sizeof *r);
+	for (size_t y = 0; y < h; y++) {
+		size_t n = 0;
+
+		for (size_t x = 0; x < w; x++) {
+			ht[x] = t[(y * w) + x] ? 0 : ht[x] + 1;
+		}
+		ht[w] = 0;
+		for (size_t x = 0; x <= w; x++) {
+			while (n && ht[st[n - 1]] >= ht[x]) {
+				size_t top = ht[st[--n]];
+				size_t left = n ? st[n - 1] + 1 : 0;
+
+				if (top * (x - left) > best) {
+					best = top * (x - left);
+					r[0] = left;
+					r[1] = y + 1 - top;
+					r[2] = x;
+					r[3] = y + 1;
+				}
+			}
+			st[n++] = x;
+		}
+	}
+	free(ht);
+	free(st);
+}
+
+// Notes how full the board is: the summed courtyards of its parts, both
+// sides, over its area, and its largest empty rectangle, clear of the
+// courtyards of both sides and of the cutouts, on a grid of FILL_CELL.
+static void fill_note(const struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	const double *o = b->board;
+	double area = board_area(b);
+	double court = 0;
+	size_t w = 0;
+	size_t h = 0;
+	size_t r[4];
+	char *t = NULL;
+
+	if (o[2] <= o[0] || o[3] <= o[1] || area <= 0) {
+		return;
+	}
+	w = (size_t)((o[2] - o[0]) / FILL_CELL);
+	h = (size_t)((o[3] - o[1]) / FILL_CELL);
+	t = fill_cells(b, w, h, &court);
+	largest_free(t, w, h, r);
+	free(t);
+	printf("%s: note: the courtyards of the parts, both sides, cover %.0f%% "
+	       "of the board (%.0f of %.0f mm2); its largest empty rectangle "
+	       "is %.2f x %.2f mm, from %.3f %.3f to %.3f %.3f\n",
+	       b->file, 100 * court / area, court, area,
+	       (double)(r[2] - r[0]) * FILL_CELL,
+	       (double)(r[3] - r[1]) * FILL_CELL,
+	       o[0] + ((double)r[0] * FILL_CELL),
+	       o[1] + ((double)r[1] * FILL_CELL),
+	       o[0] + ((double)r[2] * FILL_CELL),
+	       o[1] + ((double)r[3] * FILL_CELL));
+}
+
 // Prints the length of the tracks of each net and its vias.
 static void print_lengths(const struct pcb *b)
 {
@@ -3721,6 +3866,7 @@ int main(int argc, char **argv)
 	notes(&ctx);
 	doubled(&ctx);
 	paired(&ctx);
+	fill_note(&ctx);
 	if (room) {
 		rooms(&ctx);
 	}

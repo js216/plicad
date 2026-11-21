@@ -212,7 +212,8 @@ The text of a text statement must not run over an opening of the mask,
 off the board or over a cutout.
 Each fault is a line, naming a part by its name and designator
 (ch1.gain.rf (R401)) and a pad as ch1.gain.rf.1 (R401), and each once,
-however many ways it is found; nothing is printed when all is well.
+however many ways it is found; when all is well it prints the one
+note of how full the board is (below), and nothing else.
 With
 .B \-l
 it prints, a net a line, the length of its tracks and its vias, and,
@@ -343,6 +344,21 @@ outputs.pcb: note: ref10m.vpos.c (C101) decouples
     comes before it
 outputs.pcb: note: ref10m.vpos.fb (FB101) stands against the ground
     pad of ref10m.vpos.c (C101); the supply node goes round it
+.fi
+.RE
+.PP
+It notes, always, one line, how full the board is: the summed area of
+the courtyards of the placed parts of both sides, each cut to the
+outline, over the area inside the outline less the cutouts, and the
+largest rectangle, square to the axes, clear of every courtyard of
+either side and of the cutouts, on a grid of 0.25 mm, with its
+corners:
+.PP
+.RS
+.nf
+outputs.pcb: note: the courtyards of the parts, both sides, cover 16%
+    of the board (2774 of 17612 mm2); its largest empty rectangle is
+    79.25 x 93.00 mm, from 131.114 -123.124 to 210.364 -30.124
 .fi
 .RE
 .PP
