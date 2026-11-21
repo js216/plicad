@@ -85,7 +85,14 @@
 // need be.  The nets are routed once, the fewest and nearest pads
 // first; a connection with no way is a fault, and all the rest is
 // routed and written.
-// With -v each connection and via is told on stderr.
+// A round lays, in order: the copper kept; the tracks of decoupling
+// capacitors at their pins; the vias of the plane nets' pads, then those
+// the on statements need (on_vias); the tracks the statements ask for,
+// of all nets in the order of the source (stmt_tracks), a statement
+// naming a block's pin and parts fixed outside it in that block's round
+// (stmt_home); the other connections; the joins of pads with no room
+// for a via.  With -v each connection and via is told on stderr, and
+// the CPU time of each stage.
 //
 // A run routes every group of a block statement alone, the deepest
 // first, then the board, each section of the lock in turn (the lock from
@@ -268,8 +275,10 @@ struct router {
 	int lead;
 	int *told; // Of each statement: its fault told already.
 	int pairs; // The pairs being routed, one for the next.
-	// Of each net: routed, 1, and with a connection lost, 2.
+	// Of each net: routed, 1, and with a connection lost, 2; and the
+	// connections of its statements that found no way (stmt_tracks).
 	unsigned char *done;
+	int *slost;
 	// A net is routed on trial (pair_room): its first fault ends it,
 	// and is not told, nor the net done.
 	int trial;
@@ -3205,7 +3214,7 @@ static int pair_way(const struct router *rt, const struct net_ends *ne,
 	return side;
 }
 
-static int route_net(struct router *rt, int n);
+static int route_net(struct router *rt, int n, int stmts);
 static void rip(struct router *rt, int n, long l);
 
 // Whether connection l is of the lock, and kept.
@@ -3280,7 +3289,7 @@ static int pair_room(struct router *rt, int a, const struct pair *one)
 		rt->pairs++;
 		rt->done[a] = 0;
 		rt->trial = trial || with; // Clear of the place: on trial.
-		ok = route_net(rt, a);
+		ok = route_net(rt, a, 1);
 		rt->trial = trial;
 		rt->pairs--;
 		if (ok) {
@@ -3344,7 +3353,7 @@ static void pair_net(struct router *rt, struct net_ends *ne,
 	}
 	if (!net_waits(rt, (size_t)a) && net_in_scope(rt, (size_t)a)) {
 		rt->pairs++;
-		ok = route_net(rt, a);
+		ok = route_net(rt, a, 0);
 		rt->pairs--;
 		if (!ok) {
 			return;
@@ -3422,17 +3431,18 @@ static int goes_on(const struct router *rt, const struct net_ends *ne)
 }
 
 // Routes net n, once in a pass: joins its groups of pads by
-// connections, those its forks name first, then those of its paths,
-// widths and on statements of two pins, then that of a pair it is the
-// second of, then the nearest pad not joined to the nearest joined; of
-// a plane's net, those of its on statements of two pins alone.  A
+// connections, with stmts those its forks name first, then those of its
+// paths, widths and on statements of two pins (else they are made
+// already, stmt_tracks), then that of a pair it is the second of, then
+// the nearest pad not joined to the nearest joined; of a plane's net,
+// those of its on and path statements alone.  A
 // connection with no way is a fault (told_way) and the others are made
 // all the same: a pad that found no way is left out, and the rest of
 // the net is joined; then the pads left out join each other where they
 // can, and a fault is told for each piece still apart (join_left); then
 // each pass statement of the net is named.  Returns 0 if a connection
 // found no way.
-static int route_net(struct router *rt, int n)
+static int route_net(struct router *rt, int n, int stmts)
 {
 	struct net_ends ne = { n, NULL, 0, NULL, 0, NULL };
 	unsigned char *out = NULL;
@@ -3451,16 +3461,20 @@ static int route_net(struct router *rt, int n)
 	left = pcb_alloc((ne.m + 1) * sizeof *left);
 	why = (char **)pcb_alloc((ne.m + 1) * sizeof *why);
 	groups(rt, &ne);
-	for (size_t i = 0; goes_on(rt, &ne) && !plane && i < rt->b.nstmt;
-	     i++) {
+	ne.lost = stmts ? 0 : rt->slost[n];
+	for (size_t i = 0;
+	     stmts && goes_on(rt, &ne) && !plane && i < rt->b.nstmt; i++) {
 		if (is_fork(rt, &rt->b.stmt[i], n)) {
 			fork_net(rt, &ne, &rt->b.stmt[i]);
 		}
 	}
-	// Of a plane's net, the tracks of its on statements alone.
+	// Of a plane's net, the tracks of its on and path statements alone.
 	for (size_t i = 0; goes_on(rt, &ne) && i < rt->b.nstmt; i++) {
-		if (!plane || !strcmp(rt->b.stmt[i].w[0], "on")) {
-			path_net(rt, &ne, &rt->b.stmt[i]);
+		if (!plane || !strcmp(rt->b.stmt[i].w[0], "on") ||
+		    !strcmp(rt->b.stmt[i].w[0], "path")) {
+			if (stmts) {
+				path_net(rt, &ne, &rt->b.stmt[i]);
+			}
 			on_out(rt, &ne, &rt->b.stmt[i], out);
 		}
 	}
@@ -4891,7 +4905,7 @@ static size_t route_all(struct router *rt, const int *order)
 		if (!net_waits(rt, (size_t)k) && net_in_scope(rt, (size_t)k)) {
 			left += spent(rt) ? 1U : 0U;
 			if (!rt->over) {
-				(void)route_net(rt, k);
+				(void)route_net(rt, k, 0);
 			}
 		}
 	}
@@ -4927,17 +4941,168 @@ static void decap_tracks(struct router *rt)
 	}
 }
 
-// The vias of the plane nets, in order; then each pad with no room for
-// its own joins its net's copper that has one, and a pad that finds no
-// way is a fault.
-static void plane_vias(struct router *rt, const int *order)
+// The vias of the plane nets, in order; with join, each pad with no
+// room for its own joins its net's copper that has one, and a pad that
+// finds no way is a fault.
+static void plane_vias(struct router *rt, const int *order, int join)
 {
-	for (int join = 0; join < 2; join++) {
-		for (size_t o = 0; o < rt->b.nnet; o++) {
-			if (rt->b.net[order[o]].plane >= 0) {
-				vias(rt, order[o], join);
+	for (size_t o = 0; o < rt->b.nnet; o++) {
+		if (rt->b.net[order[o]].plane >= 0) {
+			vias(rt, order[o], join);
+		}
+	}
+}
+
+// The net of statement st if it asks for tracks (fork, path, width PIN
+// PIN, on LAYER PIN PIN), or -1.
+static int stmt_net(const struct router *rt, const struct pcb_stmt *st)
+{
+	struct pcb_end at = { 0, 0 };
+	int on = !strcmp(st->w[0], "on");
+
+	if ((!strcmp(st->w[0], "fork") && st->n == FORK_WORDS) ||
+	    (!strcmp(st->w[0], "path") && st->n >= 4)) {
+		return net_of_name(rt, st->w[1]);
+	}
+	if (st->n == 4 && (on || !strcmp(st->w[0], "width")) &&
+	    pcb_pin(&rt->b, st->w[on ? 2 : 1], &at)) {
+		return pcb_net_of(&rt->b, at.part, at.pad);
+	}
+	return -1;
+}
+
+// The group of the deepest block holding name, or NULL.
+static const char *block_of(const struct router *rt, const char *name)
+{
+	long s = pcb_block_stmt(&rt->b, name);
+
+	return s < 0 ? NULL : rt->b.stmt[s].w[1];
+}
+
+// Whether part q is fixed (a fix statement places it) and not of group.
+static int fixed_outside(const struct router *rt, size_t q, const char *group)
+{
+	const struct pcb_stmt *st = pcb_placed_by(&rt->b, q);
+
+	return st && !strcmp(st->w[0], "fix") &&
+	       !of_group(rt->b.part[q].name, group);
+}
+
+// Whether group is a copy (block GROUP as SRC) or in one.
+static int in_copy(const struct router *rt, const char *group)
+{
+	for (size_t c = 0; c < rt->b.ncopy; c++) {
+		if (!strcmp(group, rt->b.copy[c].group) ||
+		    of_group(group, rt->b.copy[c].group)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The block whose round lays statement st of tracks, or NULL for that
+// of its net (net_in_scope): of the pins it names in order, the first
+// whose deepest block, one with a fixed part and no copy, holds every
+// pin it names but those of parts fixed outside it.
+static const char *stmt_home(const struct router *rt,
+			     const struct pcb_stmt *st)
+{
+	int from = strcmp(st->w[0], "width") != 0 ? 2 : 1;
+
+	for (int j = from; j < st->n; j++) {
+		struct pcb_end at = { 0, 0 };
+		const char *home = NULL;
+		int all = 1;
+
+		if (!pcb_pin(&rt->b, st->w[j], &at)) {
+			continue;
+		}
+		home = block_of(rt, rt->b.part[at.part].name);
+		if (!home || !pcb_fixed_in(&rt->b, home) || in_copy(rt, home)) {
+			continue;
+		}
+		for (int k = from; all && k < st->n; k++) {
+			all = !pcb_pin(&rt->b, st->w[k], &at) ||
+			      of_group(rt->b.part[at.part].name, home) ||
+			      fixed_outside(rt, at.part, home);
+		}
+		if (all) {
+			return home;
+		}
+	}
+	return NULL;
+}
+
+// Whether statement st of tracks, of net n, is laid in this round: in
+// its block's (stmt_home), else with its net.
+static int stmt_here(struct router *rt, const struct pcb_stmt *st, int n)
+{
+	const char *home = stmt_home(rt, st);
+
+	if (home) {
+		return rt->scope && !strcmp(home, rt->scope);
+	}
+	return net_in_scope(rt, (size_t)n);
+}
+
+// The vias the on statements of two pins laid in this round need, in
+// the order of the source: of each pin whose pad is not on the layer
+// of its connection (end_spot), the one it has (of its plane) or one
+// made now.  One with no room is told by its connection.
+static void on_vias(struct router *rt)
+{
+	for (size_t i = 0; i < rt->b.nstmt && !spent(rt); i++) {
+		const struct pcb_stmt *st = &rt->b.stmt[i];
+		int n = stmt_net(rt, st);
+		struct pcb_end e[2] = { { 0, 0 }, { 0, 0 } };
+		struct conn cn = { n, NAN, 0 };
+		char why[STUCK_LEN / 2];
+
+		if (n < 0 || strcmp(st->w[0], "on") != 0 ||
+		    net_waits(rt, (size_t)n) ||
+		    !stmt_here(rt, st, n) || !pcb_pin(&rt->b, st->w[2], &e[0]) ||
+		    !pcb_pin(&rt->b, st->w[3], &e[1])) {
+			continue;
+		}
+		cn.layer = pcb_on_layer(&rt->b, n, e[0], e[1]);
+		for (int k = 0; k < 2; k++) {
+			struct pcb_spot s;
+
+			if (rt->b.part[e[k].part].placed) {
+				(void)end_spot(rt, &cn, &e[k], &s, why);
 			}
 		}
+	}
+}
+
+// Lays the tracks the statements ask for (fork, path, width PIN PIN, on
+// LAYER PIN PIN), of every net routed here, in the order of the source;
+// of a plane's net, those of on and path; of a net not routed here
+// whole, those laid in this round (stmt_here).  A connection that finds
+// no way is a fault, and counted for its net.
+static void stmt_tracks(struct router *rt)
+{
+	for (size_t i = 0; i < rt->b.nstmt && !spent(rt); i++) {
+		const struct pcb_stmt *st = &rt->b.stmt[i];
+		int n = stmt_net(rt, st);
+		struct net_ends ne = { n, NULL, 0, NULL, 0, NULL };
+
+		if (n < 0 || net_waits(rt, (size_t)n) || !stmt_here(rt, st, n) ||
+		    (rt->b.net[n].plane >= 0 && strcmp(st->w[0], "on") != 0 &&
+		     strcmp(st->w[0], "path") != 0)) {
+			continue;
+		}
+		ne.m = top_ends(rt, n, &ne.e);
+		ne.g = pcb_alloc((ne.m + 1) * sizeof *ne.g);
+		groups(rt, &ne);
+		if (is_fork(rt, st, n)) {
+			fork_net(rt, &ne, st);
+		} else {
+			path_net(rt, &ne, st);
+		}
+		rt->slost[n] += ne.lost;
+		free(ne.e);
+		free(ne.g);
 	}
 }
 
@@ -5044,6 +5209,7 @@ static int pass(const struct pcb_run *r)
 	int *fresh = NULL;
 	int *order = NULL;
 	int status = 0;
+	double stage[4] = { 0, 0, 0, 0 };
 
 	rt->t0 = cpu();
 	rt->all = r->ctx;
@@ -5076,6 +5242,7 @@ static int pass(const struct pcb_run *r)
 	rt->told = pcb_alloc((rt->b.nstmt + 1) * sizeof *rt->told);
 	memset(rt->told, 0, (rt->b.nstmt + 1) * sizeof *rt->told);
 	rt->done = pcb_alloc(rt->b.nnet + 1);
+	rt->slost = pcb_alloc((rt->b.nnet + 1) * sizeof *rt->slost);
 	fresh = pcb_alloc((rt->b.nnet + 1) * sizeof *fresh);
 	order = pcb_alloc((rt->b.nnet + 1) * sizeof *order);
 	words = (char **)pcb_alloc((rt->b.nnet + 1) * sizeof *words);
@@ -5097,9 +5264,16 @@ static int pass(const struct pcb_run *r)
 	} while (keep_legal(rt));
 	drop_aside(rt);
 	net_order(rt, order);
+	stage[0] = cpu();
 	decap_tracks(rt);
+	plane_vias(rt, order, 0);
+	on_vias(rt);
+	stage[1] = cpu();
+	stmt_tracks(rt);
+	stage[2] = cpu();
 	left = route_all(rt, order);
-	plane_vias(rt, order);
+	plane_vias(rt, order, 1);
+	stage[3] = cpu();
 	region_faults(rt);
 	for (size_t l = rt->nkept; l < rt->b.nlink; l++) {
 		nfresh += rt->b.link[l].net >= 0;
@@ -5112,6 +5286,12 @@ static int pass(const struct pcb_run *r)
 		(void)fprintf(stderr, "%s: the round of %s took %.3f s CPU\n",
 			      rt->b.file, rt->scope ? rt->scope : "the board",
 			      cpu() - rt->t0);
+		(void)fprintf(stderr,
+			      "%s: its stages: keep %.3f s, vias %.3f s, "
+			      "statement tracks %.3f s, free connections "
+			      "%.3f s\n",
+			      rt->b.file, stage[0] - rt->t0, stage[1] - stage[0],
+			      stage[2] - stage[1], stage[3] - stage[2]);
 	}
 	pcb_write_lock(&rt->b, r->out);
 	status = rt->b.failed;
@@ -5124,6 +5304,7 @@ static int pass(const struct pcb_run *r)
 	free(rt->own);
 	free(rt->told);
 	free(rt->done);
+	free(rt->slost);
 	pcb_free(&rt->b);
 	free(rt);
 	return status;

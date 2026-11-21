@@ -105,6 +105,9 @@ in a block in no other block, its nets to parts fixed outside any block
 too (so a pair from a fixed header to a fixed trimmer is routed in the
 round of the block holding the trimmer).
 It never moves; the rounds round it place their parts clear of it.
+Its round also lays the on, path and via statements that join its pins
+to parts fixed outside it, as a processor's decoupling capacitors fixed
+where a proven board has them (pcb(5), Blocks).
 .SH EXAMPLE
 An op amp, its feedback resistor between amp.in- and amp.out (so
 main.filt.rf.2 is on the output) and a capacitor at its supply pin v+,

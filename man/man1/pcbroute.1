@@ -88,8 +88,20 @@ right at it, its neighbors beside it) joins the plane through the
 nearest copper of its net that has one: a track as wide as its neck,
 routed as a connection to the copper of a net, to a pad with a via or a
 hole, that pad's neck, or the via.
-The vias are made after the tracks, and no track is moved for one: a
-pad the tracks leave neither room nor way is the fault no room for the
+The vias are made before the tracks, so a via's place depends on the
+pads, the copper kept and the statements alone: a round lays, in this
+order, the copper the lock keeps; the tracks of the decoupling
+capacitors at their pins (below); the vias of the pads of the plane
+nets, the nets in the order they are routed, each turned by its via
+statement; the vias the on LAYER PIN PIN statements need, in the order
+of the source, of each pin whose pad is not on the layer (a pin of a
+plane's net has its plane's via for it, one via for both); the tracks
+the statements ask for, fork, path, width PIN PIN and on LAYER PIN PIN,
+of all nets, in the order of the source; then the other connections of
+each net, net by net; last, each pad with no room for its via joins the
+copper of its net that has one.
+No track is moved for a via, nor a via for a track: a pad the tracks
+leave neither room nor way is the fault no room for the
 via, naming the way straight out of the pad (or the way its via
 statement says), what stands in the way there at the place nearest the
 pad that keeps the via gap from it, and the statement to write, via PIN
@@ -135,11 +147,15 @@ The router chooses no layer and tries no other: a connection with no
 way is a fault naming what is in the way at the point it stuck, and,
 for each other signal layer, the statement that moves the connection
 there.
-Of a plane's net only the connections of its on LAYER PIN PIN
+Of a plane's net only the connections of its on LAYER PIN PIN and path
 statements are routed, pad to pad, each as wide as a track of any net
 between those two pins (pcb(5): of the width statement naming them,
-else the net's, its class's or rule track); the first pin of each gets
-no via to the plane.
+else the net's, its class's or rule track); the first pin of an on
+statement gets no via to the plane, nor the pad of a capacitor joined
+by an on or path statement to a pin of a part that is no capacitor,
+which is joined to that pin and through it to the plane: the pin's via
+is its own (its via statement's, else the rule's), and a track on the
+other layer runs from that one via to the capacitor's pad.
 The width of every track and neck is that of
 .IR pcbcheck (1),
 which holds the copper to it: the router and the checker take it from
@@ -362,7 +378,9 @@ blocks, or give those connections their way with a path, pass or on
 statement.
 With
 .B \-v
-each net and via is told on stderr, and the CPU time of each round; a
+each net and via is told on stderr, and the CPU time of each round and
+of its stages, the copper kept, the vias, the statements' tracks and
+the free connections; a
 part is named by its name and designator, there and in the faults.
 The lock, with the parts placed, comes from the file
 .IR lock ,

@@ -1200,6 +1200,18 @@ const char *pcb_ref(const struct pcb_part *q)
 	return q->ref && *q->ref ? q->ref : q->name;
 }
 
+// Whether a connection of net k joins the pad of key.
+static int joined(const struct pcb *b, size_t k, const char *key)
+{
+	for (size_t l = 0; l < b->nlink; l++) {
+		if (b->link[l].net == (int)k && (!strcmp(b->link[l].a, key) ||
+						 !strcmp(b->link[l].b, key))) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 char **pcb_net_pads(const struct pcb *b, size_t k, size_t *n)
 {
 	char **p = (char **)pcb_alloc((b->net[k].nend + 1) * sizeof *p);
@@ -1214,13 +1226,18 @@ char **pcb_net_pads(const struct pcb *b, size_t k, size_t *n)
 		int len = 0;
 
 		// A plane's pads fixed outside the group are not its own: each
-		// joins its plane on its own; an obstacle's are none.
-		if (!q->placed || q->outside == PCB_FOREIGN_PART ||
-		    (q->outside && b->net[k].plane >= 0)) {
+		// joins its plane on its own, but one a connection of the
+		// group's joins (a capacitor's joined by an on statement); an
+		// obstacle's are none.
+		if (!q->placed || q->outside == PCB_FOREIGN_PART) {
+			continue;
+		}
+		key = pcb_pad_key(b, b->net[k].end[j].part, pad);
+		if (q->outside && b->net[k].plane >= 0 && !joined(b, k, key)) {
+			free(key);
 			continue;
 		}
 		pcb_spot(b, q, pad, &s);
-		key = pcb_pad_key(b, b->net[k].end[j].part, pad);
 		if (s.layer < 0) {
 			side = "all";
 		} else if (s.layer == 0) {
@@ -3537,16 +3554,44 @@ int pcb_on_layer(const struct pcb *b, int n, struct pcb_end a, struct pcb_end c)
 	return lc >= 0 ? lc : 0;
 }
 
+// Whether part q is a capacitor of two pads.
+static int capacitor(const struct pcb *b, size_t q)
+{
+	const struct pcb_part *p = &b->part[q];
+
+	return p->fp && p->fp->npad == 2 && p->type &&
+	       !strcmp(p->type, CAPACITOR);
+}
+
 const struct pcb_stmt *pcb_on_from(const struct pcb *b, size_t q, size_t k)
 {
 	const struct pcb_end e = { q, k };
 
 	for (size_t i = 0; i < b->nstmt; i++) {
 		const struct pcb_stmt *st = &b->stmt[i];
+		int on = !strcmp(st->w[0], "on") && st->n == ON_WORDS;
+		long n = st->n >= 2 ? net_named(b, st->w[1]) : -1;
+		int path = !strcmp(st->w[0], "path") && st->n >= 4 && n >= 0 &&
+			   b->net[n].plane >= 0;
 		struct pcb_end p = { 0, 0 };
+		int other = 0; // A pin of it on no capacitor.
+		int mine = 0; // Its pin of e, on a capacitor.
 
-		if (!strcmp(st->w[0], "on") && st->n == ON_WORDS &&
-		    pcb_pin(b, st->w[2], &p) && same_pin(b, p, e)) {
+		for (int j = 2; (on || path) && j < st->n; j++) {
+			if (!pcb_pin(b, st->w[j], &p)) {
+				continue;
+			}
+			other = other || !capacitor(b, p.part);
+			mine = mine || (same_pin(b, p, e) && capacitor(b, q));
+		}
+		if (mine && other) {
+			return st; // A capacitor joined to its pin.
+		}
+		// Else the first pin of an on statement, but one whose
+		// second is a capacitor's, joined instead.
+		if (on && pcb_pin(b, st->w[2], &p) && same_pin(b, p, e) &&
+		    !(pcb_pin(b, st->w[3], &p) && capacitor(b, p.part) &&
+		      !capacitor(b, q))) {
 			return st;
 		}
 	}

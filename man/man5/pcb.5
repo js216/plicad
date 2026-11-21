@@ -528,7 +528,11 @@ width ps.pos.c1.2 ps.fan.j.2 1.27
 .PP
 lays the ground of the capacitor to the fan's connector 1.27 mm wide.
 The first pin is then joined by that track: it gets no via to the
-plane, and it is no fault that it, a hole or its via, stands in no
+plane (but of a capacitor's pad and a pin of a part that is no
+capacitor, by on or path, in either order, the capacitor's: the pin
+keeps its via, the one its via statement says, made before any track,
+and a track on the other layer goes from that via to the capacitor, the
+two sharing it), and it is no fault that it, a hole or its via, stands in no
 region of its net.
 So a pin outside every region of its net is joined to one inside:
 .PP
@@ -763,6 +767,17 @@ One in no other block also routes its nets
 whose other pads are on parts fixed outside any block (ref10m.ocxo.ref,
 from the OCXO's fixed header to the trimmer, is routed with
 ref10m.fctl, and so is a pair with it).
+A statement of tracks (on LAYER PIN PIN, path, fork, width PIN PIN)
+that names a pin of a block with a fixed part, all its other pins of
+that block or of parts fixed outside it (in no block or in another
+block), is laid in that block's round, a plane's net too, the fixed
+parts' pads ends it routes to, never moved: of the pins it names, the
+first whose deepest block, of a fixed part and no copy, so holds them
+all.
+Any other is laid with its net, in the round that routes the net.
+So the decoupling capacitors of a processor, fixed where a proven board
+has them in no block, are joined to its pins by the round of the
+processor's block.
 It does not move in the rounds round it, and what they place keeps
 clear of it; its root is its first part fixed.
 A block in it with a fixed part stands in its round as in its own, so
