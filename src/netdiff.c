@@ -5,7 +5,8 @@
 // Usage: netdiff a.nl b.nl
 //
 // Reads two netlists (netlist(5)) and matches the parts of one to those
-// of the other by their type, value, rating and part number and by how
+// of the other by their type, value, rating and part number (and board
+// no, a part of the bill of materials alone) and by how
 // they are connected; designators and the names of nets play no part,
 // but a global net matches only the global net of its name, and the
 // class of a net plays no part.  Then
@@ -317,6 +318,7 @@ static void read_part(struct part *p, char **w, size_t n, const char *file,
 	char v[VALUE_LEN] = "";
 	char r[VALUE_LEN] = "";
 	char mpn[VALUE_LEN] = "";
+	const char *board = "";
 	char show[SHOW_LEN];
 	size_t len = 0;
 	int fits = 1;
@@ -342,6 +344,13 @@ static void read_part(struct part *p, char **w, size_t n, const char *file,
 			} else if (!strcmp(k, "mpn")) {
 				fits = fits && strlen(x) < sizeof mpn;
 				(void)snprintf(mpn, sizeof mpn, "%s", x);
+			} else if (!strcmp(k, "board")) {
+				// Of the one value no: on the bill of materials
+				// alone.
+				if (strcmp(x, "no") != 0) {
+					die("board takes no", file, ln);
+				}
+				board = "no";
 			} else if (!strcmp(k, "swap")) {
 				size_t room = strlen(x) + 3;
 
@@ -357,7 +366,8 @@ static void read_part(struct part *p, char **w, size_t n, const char *file,
 					       i > 2 ? " " : "", w[i]);
 		}
 	}
-	len = (size_t)snprintf(sig, sizeof sig, "%s|%s|%s|%s", w[2], v, r, mpn);
+	len = (size_t)snprintf(sig, sizeof sig, "%s|%s|%s|%s|%s", w[2], v, r,
+			       mpn, board);
 	if (!fits || len >= sizeof sig) {
 		die("a value of a part record is too long", file, ln);
 	}
