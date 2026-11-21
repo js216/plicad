@@ -386,8 +386,9 @@ double pcb_edge_dist(const struct pcb *b, int box, const double s[4], double r,
 // Makes the boxes the pass and clear statements close to tracks, of the
 // parts as they stand: of pass NET WAY of THING, the strip from the box
 // of THING (cutout [N]; a part's courtyard; a group's, the box of its
-// parts' courtyards) straight out, the way opposite WAY, past the
-// board's edge; of clear PART|GROUP, the courtyard of the part, or of
+// parts' courtyards; a pin's, its pads') straight out, the way opposite
+// WAY, past the board's edge, or with to THING2 up to the near side of
+// THING2's box (a fault if that is not on that side); of clear PART|GROUP, the courtyard of the part, or of
 // each part of the group, on the layer of its side.  A statement that names no
 // net, way, thing or part is a fault, told for the board; one of a
 // thing not placed here, or of a cutout for a group alone, closes

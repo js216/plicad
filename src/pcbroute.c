@@ -29,8 +29,9 @@
 //   pair NET NET [GAP]     the second net's two pads farthest apart
 //                          joined by one track beside the first net's
 //                          longest, GAP (rule clearance) apart
-//   pass NET WAY of THING  no track of the net passes the cutout, part
-//                          or group on the side opposite WAY
+//   pass NET WAY of THING [to THING]  no track of the net passes the
+//                          cutout, part, group or pin on the side
+//                          opposite WAY (up to the second thing)
 //   clear PART|GROUP       no track of a net with no pad on the part
 //                          in its courtyard, a group's parts'
 //   via PIN WAY            the via of a pin goes that way

@@ -2579,59 +2579,77 @@ void pcb_strip(double box[4], int way)
 	box[way] = way < 2 ? -OUT : OUT;
 }
 
-// The statement pass NET WAY of THING: closes to the net the strip from
-// the box of THING out, the way opposite WAY.  Returns 0 if it names no
-// net, way or thing.
+static int thing_box(const struct pcb *b, const char *thing, double box[4]);
+
+// The box of the thing of a pass statement at its word *i, cutout [N]
+// (a group alone knows none), a part, a group or a pin, into box (the
+// box of nothing, if it is not here), *i moved past it.  Returns 0 if
+// it names none.
+static int pass_box(const struct pcb *b, const struct pcb_stmt *st, int *i,
+		    double box[4])
+{
+	const char *w = st->w[(*i)++];
+	long k = 1;
+
+	box[0] = box[1] = FAR;
+	box[2] = box[3] = -FAR;
+	if (strcmp(w, "cutout") != 0) {
+		return thing_box(b, w, box);
+	}
+	if (*i < st->n && strcmp(st->w[*i], "to") != 0) {
+		k = strtol(st->w[(*i)++], NULL, DECIMAL);
+	}
+	if (k < 1 || (size_t)k > b->ncut) {
+		return 0;
+	}
+	if (!b->group || b->onboard) {
+		memcpy(box, b->cut[k - 1], 4 * sizeof *box);
+	}
+	return 1;
+}
+
+// The statement pass NET WAY of THING [to THING2]: closes to the net
+// the strip from the box of THING out, the way opposite WAY, to the
+// edge, or to the near side of THING2's box.  Returns 0 if it names no
+// net, way or thing, -1 if THING2 does not lie that way of THING.
 static int st_pass(struct pcb *b, const struct pcb_stmt *st)
 {
 	static const char *const ways[] = { "right", "up", "left", "down" };
-	struct pcb_closed c = { { FAR, FAR, -FAR, -FAR }, -1, st->line, NULL,
-				0, -1 };
+	struct pcb_closed c = { { 0 }, -1, st->line, NULL, 0, -1 };
+	double to[4];
 	int way = 0;
-	int any = 0;
+	int i = PASS_WORDS - 1;
+	int far = 0;
 
-	if (st->n < PASS_WORDS || st->n > PASS_WORDS + 1 ||
-	    strcmp(st->w[3], "of") != 0) {
+	if (st->n < PASS_WORDS || strcmp(st->w[3], "of") != 0) {
 		return 0;
 	}
 	c.net = (int)net_named(b, st->w[1]);
 	while (way < 4 && strcmp(st->w[2], ways[way]) != 0) {
 		way++;
 	}
-	if (!strcmp(st->w[4], "cutout")) {
-		long k = st->n > PASS_WORDS ?
-				 strtol(st->w[PASS_WORDS], NULL, DECIMAL) :
-				 1;
-
-		any = k >= 1 && (size_t)k <= b->ncut;
-		if (any && (!b->group || b->onboard)) {
-			memcpy(c.box, b->cut[k - 1], sizeof c.box);
-		}
-	}
-	for (size_t q = 0; st->n == PASS_WORDS && q < b->npart; q++) {
-		const struct pcb_part *p = &b->part[q];
-		double t[4];
-
-		if (strcmp(p->name, st->w[4]) != 0 &&
-		    !of_group(p->name, st->w[4])) {
-			continue;
-		}
-		any = 1;
-		if (p->placed && p->fp) {
-			pcb_court(p, t);
-			c.box[0] = fmin(c.box[0], t[0]);
-			c.box[1] = fmin(c.box[1], t[1]);
-			c.box[2] = fmax(c.box[2], t[2]);
-			c.box[3] = fmax(c.box[3], t[3]);
-		}
-	}
-	if (c.net < 0 || way == 4 || !any) {
+	if (c.net < 0 || way == 4 || !pass_box(b, st, &i, c.box)) {
 		return 0;
 	}
-	if (c.box[2] < c.box[0]) {
+	if (i < st->n) {
+		i++;
+		if (strcmp(st->w[i - 1], "to") != 0 || i >= st->n ||
+		    !pass_box(b, st, &i, to) || i < st->n) {
+			return 0;
+		}
+		far = 1;
+	}
+	if (c.box[2] < c.box[0] || (far && to[2] < to[0])) {
 		return 1;
 	}
+	if (far && (way < 2 ? to[(way + 2) % 4] > c.box[way] + EPS :
+			      to[(way + 2) % 4] < c.box[way] - EPS)) {
+		return -1;
+	}
 	pcb_strip(c.box, way);
+	if (far) {
+		c.box[way] = to[(way + 2) % 4];
+	}
 	c.by = pcb_words(st->w, st->n);
 	b->closed = pcb_grow(b->closed, b->nclosed, sizeof *b->closed);
 	b->closed[b->nclosed++] = c;
@@ -2666,17 +2684,47 @@ static int st_clear(struct pcb *b, const struct pcb_stmt *st)
 	return any;
 }
 
+// Tells the fault of pass NET WAY of THING to THING2 whose THING2 does
+// not lie on the side of THING its strip runs to.
+static void pass_wrong(struct pcb *b, const struct pcb_stmt *st)
+{
+	static const char *const sides[] = { "left of", "below", "right of",
+					     "above" };
+	static const char *const ways[] = { "right", "up", "left", "down" };
+	int way = 0;
+	int to = PASS_WORDS;
+	char *two = NULL;
+
+	while (strcmp(st->w[2], ways[way]) != 0) {
+		way++;
+	}
+	while (strcmp(st->w[to], "to") != 0) {
+		to++;
+	}
+	two = pcb_words(st->w + to + 1, st->n - to - 1);
+	pcb_error(b, st->line,
+		  "%s does not lie %s %s, where the strip the statement "
+		  "closes runs; name a thing on that side",
+		  two, sides[way], st->w[4]);
+	free(two);
+}
+
 void pcb_closed(struct pcb *b)
 {
 	for (size_t i = 0; i < b->nstmt; i++) {
 		const struct pcb_stmt *st = &b->stmt[i];
 		int tell = !b->group && i < b->nown;
 
-		if (!strcmp(st->w[0], "pass") && !st_pass(b, st) && tell) {
+		int ps = strcmp(st->w[0], "pass") != 0 ? 1 : st_pass(b, st);
+
+		if (ps == 0 && tell) {
 			pcb_error(b, st->line,
-				  "pass NET WAY of THING: a net, up, down, "
-				  "left or right, and cutout [N], a part or "
-				  "a group");
+				  "pass NET WAY of THING [to THING]: a net, "
+				  "up, down, left or right, and cutout [N], a "
+				  "part, a group or a pin");
+		}
+		if (ps < 0 && tell) {
+			pass_wrong(b, st);
 		}
 		if (!strcmp(st->w[0], "clear") && !st_clear(b, st) && tell) {
 			pcb_error(b, st->line,

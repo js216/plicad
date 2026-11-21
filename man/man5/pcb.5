@@ -63,6 +63,8 @@ pair NET NET [GAP]                   the second net laid beside the
                                      first, their copper GAP apart
 pass NET WAY of THING                its tracks pass the cutout, part or
                                      group on that side, not the other
+pass NET WAY of THING to THING       the same, the gap to the second
+                                     thing alone closed, not to the edge
 via PIN WAY                          the way its via goes
 on LAYER NET                         its tracks run on that layer
 on LAYER PIN PIN                     the two pins joined by a track
@@ -337,7 +339,8 @@ notes a pair that runs apart.)
 A pass statement says on which side of a thing the tracks of a net
 pass: pass NET WAY of THING, WAY up, down, left or right, THING a
 cutout (cutout N, the Nth of the source, the first if N is not said), a
-part (its courtyard) or a group (the box of its parts' courtyards).
+part (its courtyard), a group (the box of its parts' courtyards) or a
+pin (the box of its pads).
 No track of the net then passes THING on the opposite side: the strip
 from THING's box straight out to the board's edge, away from WAY, as
 wide as the box, is closed to the net's tracks, their edges too.
@@ -352,6 +355,21 @@ any way the strip leaves it, round either end of the box on the side
 named.
 Several statements of one net add up, each closing its strip.
 The box itself is not closed, so a net may pass a part it has a pad on.
+With to THING2, a thing as THING is, the strip ends at THING2 instead
+of the edge: it runs from THING's box to the near side of THING2's box,
+so only the gap between the two across the way is closed, and the net
+may still pass round THING2 beyond it.
+THING2 must lie on that side of THING, its near side no nearer than the
+side of THING's box the strip leaves; else the statement is a fault and
+closes nothing.
+So a line whose pair has no room in the gap between a mounting screw's
+keep-out and the edge rule of a cutout (room for one track) goes round
+the outside of the screw, the board beyond the screw left open to it:
+.PP
+.nf
+pass ref10m.ocxo.ref left of ref10m.screws.h2 to cutout
+.fi
+.PP
 A connection kept in the lock with a track in a strip is made anew, and
 .IR pcbcheck (1)
 faults such a track.
