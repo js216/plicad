@@ -173,7 +173,8 @@ enum {
 #define LOCK_UNITS 1e4 // The steps of the lock in a mm: 0.1 um.
 #define NEAR_FAR 1e299 // A score below this is of a place found.
 #define VIA_FROM 0.3 // How far from its pad a via is looked for first,
-#define VIA_TO 3.0 // and last, in mm.
+#define VIA_TO 3.0 // and last, in mm (of a large pad, VIA_TO - VIA_FROM on).
+#define VIA_PAD_MAX 20.0 // The largest pad a via is looked for past, mm.
 #define OUT_SHARE 0.3 // What going out from the part weighs, in mm.
 // What a cell keeps from copper beyond the clearance: a run between two
 // cells passes a corner nearer than either by up to half a diagonal
@@ -4586,8 +4587,10 @@ static int via_way(const struct router *rt, struct via_pad *vp)
 
 		if (pcb_is_via(st) && pcb_pin(&rt->b, st->w[1], &at) &&
 		    at.part == vp->e->part &&
-		    !strcmp(vp->q->fp->pad[at.pad].name,
-			    vp->q->fp->pad[vp->e->pad].name)) {
+		    (pcb_one_pad(st->w[1]) ?
+			     at.pad == vp->e->pad :
+			     !strcmp(vp->q->fp->pad[at.pad].name,
+				     vp->q->fp->pad[vp->e->pad].name))) {
 			int exactly = pcb_via_point(&rt->b, st, &vp->pt);
 
 			want = exactly ? -1 : way_word(st->w[2]);
@@ -4710,6 +4713,9 @@ static int neck_clear(const struct router *rt, const struct via_pad *vp,
 // FAR if none is, and what is in the way at the first of them the via
 // gap off the pad, where a designer looks first, copied into who (of
 // PAD_LABEL_LEN, if not NULL: a label is a buffer the next overwrites).
+// The places run VIA_TO - VIA_FROM long from the first the via gap off
+// the pad's edge along the way, however large the pad (a D2PAK's tab),
+// but never nearer its center than VIA_FROM.
 static double via_along(const struct router *rt, const struct via_pad *vp,
 			int d, double at[2], char *who)
 {
@@ -4725,9 +4731,16 @@ static double via_along(const struct router *rt, const struct via_pad *vp,
 		out = ((ux * ox) + (uy * oy)) / hypot(ox, oy);
 	}
 	int n = steps_below(VIA_TO - VIA_FROM, CELL);
+	int k0 = 0;
 	int told = 0;
 
-	for (int k = 0; k < n; k++) {
+	while (k0 < steps_below(VIA_PAD_MAX, CELL) &&
+	       pcb_spot_dist(s, s->x + (ux * (VIA_FROM + (k0 * CELL))),
+			     s->y + (uy * (VIA_FROM + (k0 * CELL)))) <
+		       (rt->b.via_dia / 2) + rt->b.viagap - TOUCH) {
+		k0++;
+	}
+	for (int k = k0; k < k0 + n; k++) {
 		double t = VIA_FROM + (k * CELL);
 		struct disk_on v = { s->x + (ux * t), s->y + (uy * t),
 				     rt->b.via_dia / 2, -1, vp->net };
@@ -4740,7 +4753,8 @@ static double via_along(const struct router *rt, const struct via_pad *vp,
 		}
 		if (who && !told &&
 		    pcb_spot_dist(s, v.x, v.y) > v.r + rt->b.viagap - TOUCH) {
-			(void)snprintf(who, PAD_LABEL_LEN, "%s", by);
+			(void)snprintf(who, PAD_LABEL_LEN, "%s",
+				       *by ? by : "the pad itself");
 			told = 1;
 		}
 	}
@@ -4800,7 +4814,7 @@ static int via_at(const struct router *rt, const struct via_pad *vp,
 	if (free_at(rt, &v, &by) && neck_clear(rt, vp, at, &by)) {
 		return 1;
 	}
-	(void)snprintf(who, PAD_LABEL_LEN, "%s", by);
+	(void)snprintf(who, PAD_LABEL_LEN, "%s", *by ? by : "the pad itself");
 	return 0;
 }
 
@@ -5248,10 +5262,12 @@ static void vias(struct router *rt, int n, int join)
 	}
 }
 
-// Whether a pad of the pin of p, of plane net n, reaches its plane
-// itself: a hole, a pad in the pour, or a pad with a via of its own; a
-// pin of a part not placed, or of another block, is not told.
-static int pin_on_plane(const struct router *rt, int n, struct pcb_end p)
+// Whether a pad of the pin of p (with one, pad p alone), of plane net
+// n, reaches its plane itself: a hole, a pad in the pour, or a pad with
+// a via of its own; a pin of a part not placed, or of another block, is
+// not told.
+static int pin_on_plane(const struct router *rt, int n, struct pcb_end p,
+			int one)
 {
 	const struct pcb_part *q = &rt->b.part[p.part];
 	int on = 0;
@@ -5263,7 +5279,9 @@ static int pin_on_plane(const struct router *rt, int n, struct pcb_end p)
 		struct pcb_spot sp;
 		char *key = NULL;
 
-		if (strcmp(q->fp->pad[k].name, q->fp->pad[p.pad].name) != 0) {
+		if (one ? k != p.pad :
+			  strcmp(q->fp->pad[k].name, q->fp->pad[p.pad].name) !=
+				  0) {
 			continue;
 		}
 		pcb_spot(&rt->b, q, k, &sp);
@@ -5289,7 +5307,8 @@ static void by_faults(struct router *rt)
 			continue;
 		}
 		n = pcb_net_of(&rt->b, p.part, p.pad);
-		if (n < 0 || rt->b.net[n].plane < 0 || pin_on_plane(rt, n, p)) {
+		if (n < 0 || rt->b.net[n].plane < 0 ||
+		    pin_on_plane(rt, n, p, pcb_one_pad(st->w[3]))) {
 			continue;
 		}
 		pcb_error(&rt->b, st->line,

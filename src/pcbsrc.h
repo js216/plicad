@@ -476,6 +476,9 @@ int pcb_is_via(const struct pcb_stmt *st);
 // Whether st is via PIN by PIN2: PIN has no via of its own, and joins
 // its plane through PIN2's (pcb_on_table marks it).
 int pcb_is_via_by(const struct pcb_stmt *st);
+// Whether pin word s names one pad of its pin, PART.PIN/N (pcb_pin: the
+// N-th pad of the pin, as the lock names it), not all of them.
+int pcb_one_pad(const char *s);
 // The place on the board of the via of via PIN at DX DY of PART: the
 // point DX DY of PART's frame (pcb_part_pt), into *p; returns 0 if st
 // is none of that form, of numbers and a part placed.

@@ -69,10 +69,14 @@ unplated hole), as
 measures it: the nearest
 such place straight out of the pad (away from the middle of its part:
 along a long pad, of any other along x or y, as it stands farther out),
-0.3 to 3 mm from its center, or the way a
+0.3 to 3 mm from its center, or, of a pad larger than that (a DPAK's or
+D2PAK's tab), 2.7 mm on from the first place the via gap off its edge,
+or the way a
 .B via
 statement says; with none clear there, the nearest along x or y, then
 of 16 ways round, a way out from the part before one over it.
+The fault of a via with no room always names what is in the way, the
+pad itself when the via gap from it is all there is.
 A via statement that says a distance too (via PIN WAY DIST) puts the
 via there, that far from the pad's center out that way, and nowhere
 else: not clear there, it is the fault no room for the via, naming what

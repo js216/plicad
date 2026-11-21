@@ -16,6 +16,11 @@ group path: a part is PAGE.GROUP...PART (outputs.ch1.term.r1), a pin is
 PART.PIN by the symbol's pin name or number (outputs.ch1.gain.amp.out,
 outputs.ch1.jack.j.1), and a group is named the same way without the
 part (outputs.ch1.term).
+A pin of several pads (a regulator's tab and lead of one number) names
+all of them; PART.PIN/N names its N-th pad alone, as the lock names it
+(power.pos5.reg.2/2), so a via statement turns the via of the tab
+alone (via power.pos5.reg.2/2 down), or gives one pad of it no via of
+its own (via PIN/N by PIN2).
 The netlist, the output of schnet, lists every name.
 .PP
 A statement a line, words separated by blanks; # starts a comment.

@@ -9,6 +9,7 @@
 #include "pcbsrc.h"
 #include "stroke.h"
 #include "util.h"
+#include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -631,7 +632,9 @@ int pcb_pin(const struct pcb *b, const char *s, struct pcb_end *at)
 {
 	char name[NAME_LEN];
 	char *dot = NULL;
+	char *slash = NULL;
 	long q = 0;
+	long nth = 1;
 	const char *num = NULL;
 
 	if (strlen(s) >= sizeof name) {
@@ -643,6 +646,17 @@ int pcb_pin(const struct pcb *b, const char *s, struct pcb_end *at)
 		return 0;
 	}
 	*dot++ = 0;
+	// One pad of a pin of several, by its place among them (j.2/1).
+	slash = strchr(dot, '/');
+	if (slash) {
+		char *end = NULL;
+
+		*slash++ = 0;
+		nth = strtol(slash, &end, 10);
+		if (!isdigit((unsigned char)*slash) || *end || nth < 1) {
+			return 0;
+		}
+	}
 	q = part_named(b, name);
 	if (q < 0 || !b->part[q].fp) {
 		return 0;
@@ -673,13 +687,20 @@ int pcb_pin(const struct pcb *b, const char *s, struct pcb_end *at)
 		}
 	}
 	for (size_t k = 0; k < b->part[q].fp->npad; k++) {
-		if (!strcmp(b->part[q].fp->pad[k].name, num)) {
+		if (!strcmp(b->part[q].fp->pad[k].name, num) && --nth == 0) {
 			at->part = (size_t)q;
 			at->pad = k;
 			return 1;
 		}
 	}
 	return 0;
+}
+
+int pcb_one_pad(const char *s)
+{
+	const char *dot = strrchr(s, '.');
+
+	return dot && strchr(dot, '/') != NULL;
 }
 
 // The point p turned by rot degrees, a multiple of 90.
@@ -3744,7 +3765,8 @@ const struct pcb_stmt *pcb_on_from(const struct pcb *b, size_t q, size_t k)
 		struct pcb_end p = { 0, 0 };
 
 		if (pcb_is_via_by(st) && pcb_pin(b, st->w[1], &p) &&
-		    same_pin(b, p, e)) {
+		    (pcb_one_pad(st->w[1]) ? p.pad == e.pad :
+					     same_pin(b, p, e))) {
 			return st; // It shares PIN2's via.
 		}
 	}
@@ -3835,9 +3857,14 @@ const struct pcb_stmt ***pcb_on_table(const struct pcb *b)
 		const struct pcb_stmt *st = &b->stmt[i];
 		struct pcb_end p = { 0, 0 };
 
-		// The pin of via PIN by PIN2 shares PIN2's via.
+		// The pin of via PIN by PIN2 shares PIN2's via; PIN/N, that
+		// pad of it alone.
 		if (pcb_is_via_by(st) && pcb_pin(b, st->w[1], &p)) {
-			on_mark(b, t, p, st);
+			if (pcb_one_pad(st->w[1])) {
+				t[p.part][p.pad] = st;
+			} else {
+				on_mark(b, t, p, st);
+			}
 		}
 	}
 	for (size_t i = 0; i < b->nstmt; i++) {
@@ -4271,7 +4298,9 @@ static void read_via_by(struct pcb *b, const struct pcb_stmt *st)
 			  n[1] < 0 ? "none" : b->net[n[1]].name);
 		return;
 	}
-	if (same_pin(b, p[0], p[1])) {
+	if (pcb_one_pad(st->w[1]) || pcb_one_pad(st->w[3]) ?
+		    p[0].part == p[1].part && p[0].pad == p[1].pad :
+		    same_pin(b, p[0], p[1])) {
 		pcb_error(b, st->line, "via %s by %s: a pin by itself",
 			  st->w[1], st->w[3]);
 		return;
@@ -4280,8 +4309,10 @@ static void read_via_by(struct pcb *b, const struct pcb_stmt *st)
 		const struct pcb_stmt *o = &b->stmt[i];
 		struct pcb_end e = { 0, 0 };
 
-		if (pcb_is_via_by(o) && pcb_pin(b, o->w[1], &e) &&
-		    same_pin(b, e, p[1])) {
+		if (o != st && pcb_is_via_by(o) && pcb_pin(b, o->w[1], &e) &&
+		    (pcb_one_pad(o->w[1]) || pcb_one_pad(st->w[3]) ?
+			     e.part == p[1].part && e.pad == p[1].pad :
+			     same_pin(b, e, p[1]))) {
 			pcb_error(b, st->line,
 				  "via %s by %s: %s is itself by another pin "
 				  "(line %d); no chains: name the pin whose "
