@@ -124,15 +124,16 @@ of the class the netlist gives the net,
 else rule track.
 A class will carry the other requirements of its nets later, as an
 impedance.
-A track keeps its width end to end, into a pad narrower than it too;
-the one copper narrower is the neck of a plane net's pad, to its via or
-its plane.
-Of a part of more than two pins the neck is as wide as its net but no
-wider than the pad it leaves (the pad's narrow side), so it keeps clear
-of the pads beside it, a fine lead's too: a lead 0.23 wide of a net 0.4
-wide has a neck 0.23 wide; a neck is narrower than rule track only
-where its pad or its net is.
-Of a part of two pins it is no wider than rule track, nor than
+A track keeps its width end to end, into a pad narrower than it too,
+whatever its net and whatever statement lays it; the one copper
+narrower is a neck: the track from a pad to its via, or from a plane
+net's pad to its plane (or, with no room for its via, to its net's
+copper).
+A neck is as wide as its net but no wider than the pad it leaves (the
+pad's narrow side), so it keeps clear of the pads beside it, a fine
+lead's too: a lead 0.23 wide of a net 0.4 wide has a neck 0.23 wide;
+a neck is narrower than rule track only where its pad or its net is.
+Of a plane net's pad on a part of two pins it is besides no wider than
 the copper that joins its other pad (the widest of its tracks, or its
 own neck if it is on a plane too), so the part heats alike at its pads.
 A decoupling capacitor that stands at its supply pin is joined to it by
@@ -141,7 +142,7 @@ a capacitor (its symbol capacitor) of two pins, one on a ground (a net
 whose name holds GND) and the other on a net of class power, of a plane,
 its center no farther than its own length (its pads end to end) from
 the nearest pad of that net on a part of three pins or more; the track
-is as wide as the capacitor's neck.
+is as wide as the capacitor's neck, as the neck it stands for.
 The rules, in mm: clearance between copper of two nets (0.2); track,
 the width of a track (0.2); via, a via's diameter and drill (0.6 0.3);
 viagap, from the edge of a pad soldered (a pad with paste, or a plated
@@ -406,9 +407,9 @@ a width statement is; it holds over an on LAYER NET.
 A pad not on the layer its connection runs on gets a via: found by the
 rule of a plane's via
 .RI ( pcbroute (1);
-via PIN WAY turns it), on a neck on the pad's own layer as wide as the
-net's tracks (of a part of more than two pins no wider than the pad, as
-a plane's neck), and the track runs from the via on the layer said.
+via PIN WAY turns it), on a neck on the pad's own layer (as wide as
+the net, no wider than the pad, above), and the track runs from the
+via on the layer said.
 A pad has one such via for all its connections; a hole needs none.
 A connection to the copper of its net laid already ends on that
 copper where it lies on the connection's layer, a pad, a hole or a
@@ -435,9 +436,16 @@ pass closes its strip to the net on every layer; clear closes the
 courtyard of a part on the layer of the part's side.
 The run of a pair statement is laid on the top alone.
 A net of a plane takes no on LAYER NET, a fault; on LAYER PIN PIN of
-two of its pins lays a track between them, as wide as the neck of
-the first (above: the net's width, but no wider than rule track on a
-part of two pins).
+two of its pins lays a track between them as wide as any track between
+two pins (above: a width statement naming the two, else the net's,
+its class's or rule track); the neck of a pad alone is narrower:
+.PP
+.nf
+on bottom ps.pos.c1.2 ps.fan.j.2
+width ps.pos.c1.2 ps.fan.j.2 1.27
+.fi
+.PP
+lays the ground of the capacitor to the fan's connector 1.27 mm wide.
 The first pin is then joined by that track: it gets no via to the
 plane, and it is no fault that it, a hole or its via, stands in no
 region of its net.

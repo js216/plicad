@@ -471,13 +471,23 @@ char *pcb_pad_key(const struct pcb *b, size_t q, size_t k);
 // else rule track.
 double pcb_link_width(const struct pcb *b, int n, const char *a,
 		      const char *bb);
-// The width of the neck of pad k of part q on plane net n, to its via,
-// its plane, or its net's copper with a via (no room for its own): the
-// net's, but no wider than the pad (its narrow side), so it clears the
-// pads beside it; on a part of two pins, which takes heat alike at its
-// two pads, no wider than rule track nor than the copper that joins its
-// other pad (the widest of its tracks, or its own neck on a plane too).
+// The width of the neck of pad k of part q on net n, to its via, or of
+// a plane's net to its plane, or its net's copper with a via (no room
+// for its own): the net's, but no wider than the pad (its narrow side),
+// so it clears the pads beside it; of a plane's net on a part of two
+// pins, which takes heat alike at its two pads, no wider than the copper
+// that joins its other pad (the widest of its tracks, or its own neck
+// on a plane too).
 double pcb_neck_width(const struct pcb *b, size_t q, size_t k, int n);
+// The width of the copper of net n from pad e, of key a, to pad bb (or
+// a tee on the connection of pad bb): of a plane's net its neck
+// (pcb_neck_width: the track by which a pad with no room for its via
+// joins its net's copper, or a decoupling capacitor its pin), but for
+// the track of a statement on LAYER PIN PIN naming the two; that and
+// the copper of any other net pcb_link_width.  The router lays it and
+// the checker holds it to it.
+double pcb_pads_width(const struct pcb *b, int n, struct pcb_end e,
+		      const char *a, const char *bb);
 // Adds a connection; returns its index.
 int pcb_add_link(struct pcb *b, int n, const char *a, const char *bb, double w);
 // The designator of a part, or its name if it has none: for the lock,

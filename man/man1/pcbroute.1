@@ -94,12 +94,12 @@ One that finds no way to its pin goes without the track, which
 .IR pcbcheck (1)
 notes.
 A part of two pins must heat alike at its pads: its pad on a plane joins
-by a neck no wider than a track, nor than the copper that joins its
-other pad (the widest of its tracks, or its own neck if it is on a
-plane too), whatever the net's width; a small part of two pins (each pad 1 mm2 or less, an 0402
-or 0603) has its pad on the plane's own layer relieved, cleared from
-the pour and joined to it by a neck out along the pad's longer side; any other pad on its plane's layer is in
-the pour.
+by a neck no wider than the copper that joins its other pad (the widest
+of its tracks, or its own neck if it is on a plane too); a small part
+of two pins (each pad 1 mm2 or less, an 0402 or 0603) has its pad on
+the plane's own layer relieved, cleared from the pour and joined to it
+by a neck out along the pad's longer side; any other pad on its
+plane's layer is in the pour.
 A net with pins on parts not placed yet (of an
 .B unplaced
 statement) waits whole: none of it is routed, and its copper leaves the
@@ -109,15 +109,21 @@ LAYER PIN PIN; else the layer of its pads, of the first if they
 differ), among that layer's obstacles: its pads and tracks, the holes,
 and the vias of every layer.
 A pad not on that layer gets a via by the rule above, once for all its
-connections, on a neck as wide as the net's tracks, of a part of more
-than two pins no wider than the pad, and the track ends at the via.
+connections, on its neck (as wide as the net, no wider than the pad),
+and the track ends at the via.
 The router chooses no layer and tries no other: a connection with no
 way is a fault naming what is in the way at the point it stuck, and,
 for each other signal layer, the statement that moves the connection
 there.
 Of a plane's net only the connections of its on LAYER PIN PIN
-statements are routed, pad to pad; the first pin of each gets no via
-to the plane.
+statements are routed, pad to pad, each as wide as a track of any net
+between those two pins (pcb(5): of the width statement naming them,
+else the net's, its class's or rule track); the first pin of each gets
+no via to the plane.
+The width of every track and neck is that of
+.IR pcbcheck (1),
+which holds the copper to it: the router and the checker take it from
+one rule.
 Every other net is routed as a tree of connections,
 each from a pad's center (of a long pad, twice as long as wide or more,
 from any point of the line between its ends, each a half width in from

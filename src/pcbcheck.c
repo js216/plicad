@@ -18,15 +18,13 @@
 //   long pad), at a via, on the copper a fork of its net feeds, or at
 //   the point of a tee on another track of its net;
 //   the copper between two pins of a width statement, and each
-//   connection of every net, is no narrower than its width (the width
-//   statements, else its class's width, else rule track; a
-//   neck to a via or plane, or a plane net's pad to its net's copper,
-//   pcb_neck_width);
+//   connection of every net, is no narrower than its width
+//   (pcb_pads_width between two pads; a neck, pcb_neck_width);
 //   every via keeps the via gap from the pads of its net, so a neck
 //   joins them; the solder mask keeps its web between two openings and
 //   between an opening and a via; a small part of two pins with one pad
-//   on a plane joins it by a neck no wider than a track or the copper of
-//   its other pad, with no via by it, so its pads heat alike;
+//   on a plane joins it by a neck no wider than the copper of its other
+//   pad, with no via by it, so its pads heat alike;
 //   no silkscreen (a footprint's lines, a designator) runs over an
 //   opening of the solder mask, where it would be cut, and the rule
 //   makes no designator smaller than full size (a ref statement may);
@@ -1294,8 +1292,8 @@ static void check_maskweb(struct check *ck)
 
 // The heat of soldering: a small part of two pins with one pad on a
 // plane's net and the other not must join the plane by a neck no wider
-// than a track or the copper of its other pad (pcb_neck_width), and no
-// via by it, so both pads heat alike.
+// than the copper of its other pad (pcb_neck_width), and no via by it,
+// so both pads heat alike.
 // Pad at of a small part of two pins, on the plane net n, whose other
 // pad is on no plane: no via by it, and no track wider than its neck.
 static void thermal_pad(struct check *ck, struct pcb_end at, int n)
@@ -1714,10 +1712,10 @@ static void link_width(struct check *ck, const struct pcb_track *t, char *done)
 	if (!neck && !link_pad(ck, l->net, l->b, &ab[1])) {
 		return;
 	}
-	// A plane net's pad joins by its neck, to its net's copper too.
-	w = neck || ck->b.net[l->net].plane >= 0 ?
-		    pcb_neck_width(&ck->b, ab[0].part, ab[0].pad, l->net) :
-		    pcb_link_width(&ck->b, l->net, l->a, l->b);
+	// A neck as wide as pcb_neck_width, the copper between two pads
+	// as pcb_pads_width, as the router lays them.
+	w = neck ? pcb_neck_width(&ck->b, ab[0].part, ab[0].pad, l->net) :
+		   pcb_pads_width(&ck->b, l->net, ab[0], l->a, l->b);
 	if (t->w >= w - SLACK || (!neck && stated(ck, ab))) {
 		return;
 	}

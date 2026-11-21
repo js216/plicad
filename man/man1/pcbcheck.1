@@ -72,9 +72,16 @@ between the two pins of a
 statement (the fewest pieces from one to the other), and each
 connection of the lock, of every net, is no narrower than its width
 .RI ( pcb (5):
-the width statements, else its class's, else rule track), a neck to a via or plane, or a plane net's pad joined to its net's copper, no narrower than the net's width or, if less, its pad (the narrow side), or
-on a part of two pins than rule track or the copper that joins its
-other pad (one fault a connection);
+the width statements, else the net's, its class's, else rule track,
+for a track of any net between two pins, an on LAYER PIN PIN track of
+a plane's net too), and a neck no narrower than its own width alone,
+never its connection's: the track from a pad to its via, or from a
+plane net's pad to its plane or to its net's copper (and the track of
+a decoupling capacitor to its pin), as wide as the net or, if less, its
+pad (the narrow side), or of a plane net's pad on a part of two pins
+the copper that joins its other pad, as
+.IR pcbroute (1)
+lays it, by the same rule (one fault a connection);
 no track of a net runs on another layer than its on LAYER NET
 statement says, but the neck of a pad's via (a track of ps.sw.s runs on
 top where line 131 (on LAYER NET) says bottom), and a track on LAYER
@@ -97,9 +104,9 @@ the via gap from
 the pads of its net (a via inside or tangent to its pad is a fault); the
 solder mask keeps its web between two openings of two nets, or of one
 net apart (a sliver), and between an opening and a via; a small part of
-two pins with one pad on a plane joins it by a neck no wider than a
-track or the copper of its other pad, with no via by it, or its pads heat unevenly (a thermal
-imbalance); no silkscreen, a footprint's lines or a designator, runs
+two pins with one pad on a plane joins it by a neck no wider than the
+copper of its other pad, with no via by it, and by no track wider, a
+statement's too, or its pads heat unevenly (a thermal imbalance); no silkscreen, a footprint's lines or a designator, runs
 over an opening of the solder mask, where it would be cut, and no two
 designators of a side overlap; no two
 courtyards on one side overlap, and no courtyard on either side, nor

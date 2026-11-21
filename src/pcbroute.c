@@ -2188,12 +2188,7 @@ static int join(struct router *rt, struct net_ends *ne, size_t i, size_t j)
 	}
 	ka = pcb_pad_key(&rt->b, ne->e[i].part, ne->e[i].pad);
 	kb = pcb_pad_key(&rt->b, ne->e[j].part, ne->e[j].pad);
-	cn.w = pcb_link_width(&rt->b, ne->net, ka, kb);
-	if (rt->b.net[ne->net].plane >= 0) {
-		// A plane net's pad joins its net's copper by its neck.
-		cn.w = pcb_neck_width(&rt->b, ne->e[i].part, ne->e[i].pad,
-				      ne->net);
-	}
+	cn.w = pcb_pads_width(&rt->b, ne->net, ne->e[i], ka, kb);
 	cn.layer = pcb_on_layer(&rt->b, ne->net, ne->e[i], ne->e[j]);
 	free(ka);
 	free(kb);
@@ -3749,30 +3744,10 @@ static const struct pcb_via *own_via(const struct router *rt, int n,
 	return NULL;
 }
 
-// The width of the neck from pad k of part q, of key, to its via, of
-// net n: of a plane's net, its neck; of any other, the net's tracks',
-// of a part of more than two pins no wider than the pad, as a plane's
-// neck (pcb_neck_width), so it clears the pads beside it.
-static double via_neck(const struct router *rt, int n, size_t q, size_t k,
-		       const char *key)
-{
-	const struct pcb_part *p = &rt->b.part[q];
-	double w = NAN;
-
-	if (rt->b.net[n].plane >= 0) {
-		return pcb_neck_width(&rt->b, q, k, n);
-	}
-	w = pcb_link_width(&rt->b, n, key, "via");
-	if (p->fp && p->fp->npad != 2) {
-		w = fmin(w, fmin(p->fp->pad[k].w, p->fp->pad[k].h));
-	}
-	return w;
-}
-
 // Where a track of the connection cn ends for pad e, into s: the pad,
 // on the layer of cn or a hole; else the via of the pad, as a round pad
 // of every layer: the one it has, or one made now by the rule of a
-// plane's via (via_spot), on its neck (via_neck).  Returns 0 if the
+// plane's via (via_spot), on its neck (pcb_neck_width).  Returns 0 if the
 // via finds no room, and why says so as the fault of a plane's pad
 // does, into why of STUCK_LEN / 2.
 static int end_spot(struct router *rt, const struct conn *cn,
@@ -3800,7 +3775,7 @@ static int end_spot(struct router *rt, const struct conn *cn,
 		at[0] = v->x;
 		at[1] = v->y;
 	} else {
-		vp.w = via_neck(rt, n, e->part, e->pad, key);
+		vp.w = pcb_neck_width(&rt->b, e->part, e->pad, n);
 		vp.want = via_way(rt, &vp);
 		ok = via_spot(rt, &vp, at, who);
 		if (ok) {
@@ -4197,6 +4172,7 @@ static int keep_link(struct router *rt, long l, char **now, size_t nnow)
 	const char *a1 = pad_line(now, nnow, k->a);
 	size_t pad = 0;
 	long q = part_of_key(rt, n, k->a, &pad);
+	struct pcb_end e = { 0, 0 };
 	double w = NAN;
 
 	if (!a0 || !a1 || strcmp(a0, a1) != 0 || q < 0) {
@@ -4211,15 +4187,10 @@ static int keep_link(struct router *rt, long l, char **now, size_t nnow)
 			return 0;
 		}
 	}
-	// A plane net's pad joins by its neck, to its net's copper too;
-	// the via of any other net by its neck (via_neck).
-	if (to_pad && rt->b.net[n].plane < 0) {
-		w = pcb_link_width(&rt->b, n, k->a, k->b);
-	} else if (rt->b.net[n].plane < 0) {
-		w = via_neck(rt, n, (size_t)q, pad, k->a);
-	} else {
-		w = pcb_neck_width(&rt->b, (size_t)q, pad, n);
-	}
+	e.part = (size_t)q;
+	e.pad = pad;
+	w = to_pad ? pcb_pads_width(&rt->b, n, e, k->a, k->b) :
+		     pcb_neck_width(&rt->b, e.part, e.pad, n);
 	return fabs(w - k->w) < SAME && link_clear(rt, l);
 }
 
@@ -4689,9 +4660,9 @@ static void decap_tracks(struct router *rt)
 		}
 		cn.net = pcb_net_of(&rt->b, q, e[0].pad);
 		cn.layer = pcb_on_layer(&rt->b, cn.net, e[0], e[1]);
-		cn.w = pcb_neck_width(&rt->b, q, e[0].pad, cn.net);
 		ka = pcb_pad_key(&rt->b, e[0].part, e[0].pad);
 		kb = pcb_pad_key(&rt->b, e[1].part, e[1].pad);
+		cn.w = pcb_pads_width(&rt->b, cn.net, e[0], ka, kb);
 		if (link_of(rt, cn.net, ka, kb) < 0) {
 			connect(rt, &cn, &e[0], &e[1], NULL);
 		}

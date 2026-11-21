@@ -1130,11 +1130,13 @@ double pcb_neck_width(const struct pcb *b, size_t q, size_t k, int n)
 	if (!p->fp) {
 		return w;
 	}
-	if (p->fp->npad != 2) {
-		// No wider than the pad it leaves, so it clears the next.
-		return fmin(w, fmin(p->fp->pad[k].w, p->fp->pad[k].h));
+	// No wider than the pad it leaves, so it clears the next.
+	w = fmin(w, fmin(p->fp->pad[k].w, p->fp->pad[k].h));
+	if (p->fp->npad != 2 || b->net[n].plane < 0) {
+		return w;
 	}
-	w = fmin(w, b->track);
+	// A part of two pins heats alike at its pads: no wider than the
+	// copper of its other pad.
 	o = pcb_net_of(b, q, 1 - k);
 	if (o < 0) {
 		return w;
@@ -1143,6 +1145,38 @@ double pcb_neck_width(const struct pcb *b, size_t q, size_t k, int n)
 		return fmin(w, b->net[o].width);
 	}
 	return fmin(w, joint_width(b, q, 1 - k, o));
+}
+
+// Whether a statement on LAYER PIN PIN names pads a and bb, either way.
+static int on_names(const struct pcb *b, const char *a, const char *bb)
+{
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		char *k[2] = { NULL, NULL };
+		int hit = 0;
+
+		if (strcmp(st->w[0], "on") != 0 || st->n != ON_WORDS) {
+			continue;
+		}
+		k[0] = pin_key(b, st->w[2]);
+		k[1] = pin_key(b, st->w[3]);
+		hit = keys_are((const char *const *)k, a, bb);
+		free(k[0]);
+		free(k[1]);
+		if (hit) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+double pcb_pads_width(const struct pcb *b, int n, struct pcb_end e,
+		      const char *a, const char *bb)
+{
+	if (b->net[n].plane >= 0 && !on_names(b, a, bb)) {
+		return pcb_neck_width(b, e.part, e.pad, n);
+	}
+	return pcb_link_width(b, n, a, bb);
 }
 
 int pcb_add_link(struct pcb *b, int n, const char *a, const char *bb, double w)
