@@ -85,11 +85,25 @@ A part kept from the lock, fixed or placed near a thing is never told;
 with
 .B \-v
 a part or block pushed any way at all is.
-A block that finds no room out its way, off the board, is a fault naming
-what was in its way where its statement asked: the courtyard, keep-out
-or plated hole of a part, a via of another block, the board's edge or a
-cutout (no room for block ps.ctl; in the way where it asks: the
-keep-out of a hole of ps.mount.h2 (H102)).
+A part or block pushed out its way stops as soon as its courtyard (of a
+block, the box of its parts') goes past the outline on that side,
+where the round knows the outline (the board's, or that of a group
+with a fixed part); a group laid out alone has none, and a push in it
+stops 200 mm out.
+A part or block that finds no room so, or none near the thing it is
+placed near, has no place: it is not placed, never written where the
+search left it, and the fault names it and, of a block, what was in
+its way where its statement asked: the courtyard, keep-out or plated
+hole of a part, a via of another block, the board's edge or a cutout
+(no room for block ps.ctl; in the way where it asks: the keep-out of a
+hole of ps.mount.h2 (H102); pushed out its way to the board's edge; it
+is not placed).
+The parts placed against it have no place either; pcbroute routes none
+of their nets, and pcbcheck faults each.
+A part kept in the lock past the outline or in a cutout, but for one
+rule edge excepts, is placed anew; so no place off the board is
+written but a fixed part's, where the mechanics put it, which pcbcheck
+faults.
 What is not moved, a part fixed or kept from the lock or a block fixed
 by its root, and comes on another part or a keep-out, is a fault: its
 line and both parts.

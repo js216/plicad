@@ -40,7 +40,11 @@
 // across the way the least that clears it (0.025 mm steps, up to half
 // its width, the positive side first), or else is moved out the way
 // it lies until its courtyard is clear of all placed, of the keep-outs
-// of the holes (pcbfp(5)) and inside the board.  What is not moved, a
+// of the holes (pcbfp(5)) and inside the board; a push stops when it
+// goes past the outline on its side (with no outline, a group laid out
+// alone, 200 mm out), and what found no room has no place: it is not
+// placed, never written off the board, and a fault.  A part the lock
+// has off the board is placed anew.  What is not moved, a
 // part fixed or kept, or a block fixed by its root, and comes on
 // another part or a keep-out is a fault.  A part or block pushed past
 // its size and past 2 mm is told in a note on stderr, with what was in
@@ -518,9 +522,31 @@ static int slide(struct placer *pl, size_t k, const struct dir *d)
 	return 0;
 }
 
+// Whether the round knows the outline: the board's, or a group's laid
+// out on the board (with a fixed part); a group laid out alone has none.
+static int knows_outline(const struct placer *pl)
+{
+	return !pl->scope || pl->b.onboard;
+}
+
+// Whether box c, pushed the way d, has gone past the outline on that
+// side: pushed on, it only goes farther off.  Never, with no outline.
+static int past_outline(const struct placer *pl, const double c[4],
+			const struct dir *d)
+{
+	const double *o = pl->b.board;
+
+	return knows_outline(pl) &&
+	       ((d->dx > 0 && c[2] > o[2] + SLACK) ||
+		(d->dx < 0 && c[0] < o[0] - SLACK) ||
+		(d->dy > 0 && c[3] > o[3] + SLACK) ||
+		(d->dy < 0 && c[1] < o[1] - SLACK));
+}
+
 // Moves part k, blocked where it asks, across the way the least that
 // clears it, or else out the way until it stands clear; returns 0 if
-// it leaves the board first.
+// it goes past the outline first, or, with no outline, STEPS_MOST steps
+// out (200 mm).
 static int push(struct placer *pl, size_t k, const struct dir *d)
 {
 	struct pcb_part *q = &pl->b.part[k];
@@ -530,20 +556,12 @@ static int push(struct placer *pl, size_t k, const struct dir *d)
 		return 1;
 	}
 	for (int steps = 0; !clear(pl, k); steps++) {
-		int out = 0;
-
-		q->x += d->dx * STEP;
-		q->y += d->dy * STEP;
 		pcb_court(q, c);
-		if (pl->scope) {
-			out = steps > STEPS_MOST;
-		} else {
-			out = c[2] < pl->b.board[0] || c[0] > pl->b.board[2] ||
-			      c[3] < pl->b.board[1] || c[1] > pl->b.board[3];
-		}
-		if (out) {
+		if (past_outline(pl, c, d) || steps > STEPS_MOST) {
 			return 0;
 		}
+		q->x += d->dx * STEP;
+		q->y += d->dy * STEP;
 	}
 	return 1;
 }
@@ -647,12 +665,35 @@ static int block_clear_why(struct placer *pl, size_t b, char *why, size_t n)
 	return block_clear_on(pl, b, 0, why, n);
 }
 
+// The box of the courtyards of block b, into c.
+static void block_box(const struct placer *pl, size_t b, double c[4])
+{
+	c[0] = c[1] = FAR;
+	c[2] = c[3] = -FAR;
+	for (size_t i = 0; i < pl->b.npart; i++) {
+		double e[4];
+
+		if (pl->block_of[i] != (long)b || !pl->b.part[i].fp) {
+			continue;
+		}
+		pcb_court(&pl->b.part[i], e);
+		c[0] = fmin(c[0], e[0]);
+		c[1] = fmin(c[1], e[1]);
+		c[2] = fmax(c[2], e[2]);
+		c[3] = fmax(c[3], e[3]);
+	}
+}
+
 // Moves block b out the way, rigidly, until it stands clear; returns 0
-// if it leaves the board (200 mm out of a group).
+// if it goes past the outline first, or, with no outline (a group laid
+// out alone), STEPS_MOST steps out (200 mm).
 static int push_block(struct placer *pl, size_t b, const struct dir *d)
 {
 	for (int steps = 0; !block_clear(pl, b); steps++) {
-		if (!d || steps > STEPS_MOST) {
+		double c[4];
+
+		block_box(pl, b, c);
+		if (!d || steps > STEPS_MOST || past_outline(pl, c, d)) {
 			return 0;
 		}
 		for (size_t i = 0; i < pl->b.npart; i++) {
@@ -1250,6 +1291,18 @@ static int set_clear(struct placer *pl, struct mover m)
 	return m.b >= 0 ? block_clear(pl, (size_t)m.b) : clear(pl, m.k);
 }
 
+// Whether rule edge excepts part k, by its name or its group's.
+static int edge_excepted(const struct placer *pl, size_t k)
+{
+	for (size_t i = 0; i < pl->b.nexcept; i++) {
+		if (!strcmp(pl->b.edge_except[i], pl->b.part[k].name) ||
+		    of_group(pl->b.part[k].name, pl->b.edge_except[i])) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Whether part k keeps the edge rule, its courtyard that far inside the
 // outline and off the cutouts, where the outline is known (on the
 // board), unless the rule excepts it.
@@ -1257,14 +1310,8 @@ static int keeps_edge(const struct placer *pl, size_t k)
 {
 	double c[4];
 
-	if (pl->scope && !pl->b.onboard) {
+	if ((pl->scope && !pl->b.onboard) || edge_excepted(pl, k)) {
 		return 1;
-	}
-	for (size_t i = 0; i < pl->b.nexcept; i++) {
-		if (!strcmp(pl->b.edge_except[i], pl->b.part[k].name) ||
-		    of_group(pl->b.part[k].name, pl->b.edge_except[i])) {
-			return 1;
-		}
 	}
 	pcb_court(&pl->b.part[k], c);
 	return pcb_edge_dist(&pl->b, 1, c, 0, NULL) >= pl->b.edge - TOUCH;
@@ -1799,8 +1846,13 @@ static int push_block_told(struct placer *pl, size_t b, const struct dir *d)
 	ask_block(pl, b, r, &a);
 	if (!push_block(pl, b, d)) {
 		pcb_error(&pl->b, pl->b.stmt[pl->stmt_of[r]].line,
-			  "no room for block %s; in the way where it asks: %s",
-			  bl->group, a.what[0] ? a.what : "nothing");
+			  "no room for block %s; in the way where it asks: "
+			  "%s; %s; it is not placed",
+			  bl->group, a.what[0] ? a.what : "nothing",
+			  knows_outline(pl) ?
+				  "pushed out its way to the board's edge" :
+				  "pushed out its way 200 mm, as far as a "
+				  "group laid out alone goes");
 		return 0;
 	}
 	(void)snprintf(who, sizeof who, "block %s", bl->group);
@@ -1853,9 +1905,22 @@ static void fixed_where(struct placer *pl, size_t b)
 	}
 }
 
+// Takes the place of every part of block b back: a block with no room
+// is not placed, never written where the search left it.
+static int unplace_block(struct placer *pl, size_t b)
+{
+	for (size_t i = 0; i < pl->b.npart; i++) {
+		if (pl->block_of[i] == (long)b) {
+			pl->b.part[i].placed = 0;
+		}
+	}
+	return 0;
+}
+
 // Places block b: its root by its statement, turned as its lock has it;
 // its parts as its lock has them, moved with the root, unturned; then
-// pushed out the root's way until it stands clear.
+// pushed out the root's way until it stands clear.  With no room it is
+// not placed.
 static int place_block(struct placer *pl, size_t b)
 {
 	const struct block *bl = &pl->blocks[b];
@@ -1914,15 +1979,19 @@ static int place_block(struct placer *pl, size_t b)
 		}
 		if (!near_search(pl, (struct mover){ r, (long)b }, st, n)) {
 			pcb_error(&pl->b, st->line,
-				  "no room for block %s near %s", bl->group,
-				  st->w[3]);
+				  "no room for block %s near %s; it is not "
+				  "placed",
+				  bl->group, st->w[3]);
+			return unplace_block(pl, b);
 		}
 		return 1;
 	}
 	// A fixed root is the mechanics': the block stays where it puts it,
 	// and what it comes on is a fault.
 	if (way >= 0) {
-		(void)push_block_told(pl, b, &dirs[way]);
+		if (!push_block_told(pl, b, &dirs[way])) {
+			return unplace_block(pl, b);
+		}
 	} else {
 		char why[NAME_LEN];
 
@@ -2377,10 +2446,19 @@ static size_t keep_parts(struct placer *pl, int *kept, int *done)
 				pcb_by(&pl->b, k, &pl->b.stmt[pl->stmt_of[k]]) :
 				NULL;
 
+		char why[WHY_LEN];
+
+		// A part the lock has past the outline or in a cutout is
+		// placed anew: no place off the board is written.
 		kept[k] = pl->b.part[k].placed && by && pl->b.part[k].by &&
 			  !strcmp(by, pl->b.part[k].by) &&
 			  pl->block_of[k] < 0 && in_scope(pl, k) &&
-			  (!is_fixed(pl, k) || at_fix(pl, k));
+			  (is_fixed(pl, k) ?
+				   at_fix(pl, k) :
+				   pl->b.part[k].fp &&
+					   (edge_excepted(pl, k) ||
+					    off_board(pl, k, why, sizeof why) ==
+						    ON_BOARD));
 		free(by);
 	}
 	for (int changed = 1; changed;) {
@@ -2465,7 +2543,9 @@ static void tell_unplaced(struct placer *pl, const int *kept)
 		const struct pcb_part *p = &pl->b.part[k];
 		char why[WHY_LEN];
 
-		if (p->fp && !p->placed && in_scope(pl, k)) {
+		// A block not placed is told as a block, by its root.
+		if (p->fp && !p->placed && in_scope(pl, k) &&
+		    pl->block_of[k] < 0) {
 			pcb_error(&pl->b, 0, "%s (%s) is not placed", p->name,
 				  pcb_ref(p));
 		}

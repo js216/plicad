@@ -14,6 +14,9 @@
 // part's box is given by name, so pcbview names and selects them.  A
 // designator is a text record of its part (mirrored on the bottom), the
 // Gerber's strokes of it, so a viewer knows it for the part's label.
+// A part with no place (not placed, and no unplaced statement leaves it
+// off; of the group with -g) is not drawn: it is named on stderr, and
+// the exit status is 1.
 
 #include "pcbplot.h"
 #include "pcbsrc.h"
@@ -368,6 +371,29 @@ static void holes(struct vec_out *v)
 	v_end(v);
 }
 
+// Tells on stderr each part of the round (the board's, or the group's)
+// that has no place, which is not drawn; returns whether any has none.
+static int no_place(const struct pcb *b, const char *group)
+{
+	int none = 0;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+		size_t n = group ? strlen(group) : 0;
+
+		if (!p->fp || p->placed ||
+		    (group && (strncmp(p->name, group, n) != 0 ||
+			       p->name[n] != '.'))) {
+			continue;
+		}
+		(void)fprintf(stderr,
+			      "%s: %s (%s) has no place, and is not drawn\n",
+			      b->file, p->name, pcb_ref(p));
+		none = 1;
+	}
+	return none;
+}
+
 int main(int argc, char **argv)
 {
 	static const char usage[] =
@@ -399,5 +425,5 @@ int main(int argc, char **argv)
 	pcb_regions(&b, 0);
 	pcb_plot(&b, &vec, &v);
 	holes(&v);
-	return b.failed;
+	return no_place(&b, group) || b.failed;
 }

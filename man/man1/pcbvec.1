@@ -63,6 +63,13 @@ block's round does not lay (of things not all in it, or of any block
 with no fixed part), which is not drawn; so the block is looked at with
 .B vecps \-p
 .IR group .
+.PP
+A part with no place (not placed, and no unplaced statement leaves it
+off; with
+.BR \-g ,
+a part of the group) is not drawn anywhere: it is named on stderr
+(outputs.pcb: ref10m.tank.c1 (C103) has no place, and is not drawn),
+and the exit status is 1.
 .SH EXAMPLES
 .nf
 pcbvec -o view ch1.pcb < ch1.lock

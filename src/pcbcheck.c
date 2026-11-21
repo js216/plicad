@@ -32,6 +32,10 @@
 //   no two courtyards on one side overlap, and no courtyard on either
 //   side, nor any via, comes into the keep-out of a hole (pcbfp(5)),
 //   whatever the nets;
+//   no part, of either side, has its courtyard, a pad or a hole past the
+//   outline or in a cutout, but for the parts rule edge excepts; every
+//   part of the netlist that no unplaced statement leaves off has a
+//   place;
 //   every part is placed by a current statement, with the nets of its
 //   pads as they are, and each net's copper was made by its current
 //   statements for its pads where they stand; the lock tells these in
@@ -1708,6 +1712,88 @@ static void check_widths(struct check *ck)
 	free(done);
 }
 
+// Where box c leaves the board, into at (the middle of its part past
+// the edge): 1 past the outline, 2 in a cutout, 0 on the board.  Touching
+// the edge is on the board.
+static int box_off(const struct pcb *b, const double c[4], double at[2])
+{
+	const double *o = b->board;
+	double in[4] = { fmax(c[0], o[0]), fmax(c[1], o[1]), fmin(c[2], o[2]),
+			 fmin(c[3], o[3]) };
+
+	if (c[0] < o[0] - SLACK || c[1] < o[1] - SLACK ||
+	    c[2] > o[2] + SLACK || c[3] > o[3] + SLACK) {
+		// The middle of the part outside, or of the box if none is in.
+		at[0] = c[0] < o[0] - SLACK   ? (c[0] + fmin(c[2], o[0])) / 2 :
+			c[2] > o[2] + SLACK   ? (fmax(c[0], o[2]) + c[2]) / 2 :
+						(c[0] + c[2]) / 2;
+		at[1] = c[1] < o[1] - SLACK   ? (c[1] + fmin(c[3], o[1])) / 2 :
+			c[3] > o[3] + SLACK   ? (fmax(c[1], o[3]) + c[3]) / 2 :
+						(c[1] + c[3]) / 2;
+		return 1;
+	}
+	for (size_t k = 0; k < b->ncut; k++) {
+		const double *u = b->cut[k];
+		double cr = fmin(b->cutr[k], fmin(u[2] - u[0], u[3] - u[1]) / 2);
+		const double core[4] = { u[0] + cr, u[1] + cr, u[2] - cr,
+					 u[3] - cr };
+
+		// The cutout is its core grown by its corners' radius.
+		if (pcb_box_gap(in, core) < cr - SLACK) {
+			at[0] = (fmax(c[0], u[0]) + fmin(c[2], u[2])) / 2;
+			at[1] = (fmax(c[1], u[1]) + fmin(c[3], u[3])) / 2;
+			return 2;
+		}
+	}
+	return 0;
+}
+
+// Each part placed, of either side, whose courtyard, a pad or a hole
+// lies past the outline or in a cutout: a fault naming the part and
+// what of it, but for the parts rule edge excepts, which may stand over
+// the edge (a connector at it).
+static void check_outline(struct check *ck)
+{
+	static const char *const where[] = { "", "past the board's outline",
+					     "in a cutout" };
+
+	for (size_t q = 0; q < ck->b.npart; q++) {
+		const struct pcb_part *p = &ck->b.part[q];
+		char msg[MSG_LEN];
+		char what[NAME_LEN] = "its courtyard";
+		double c[4];
+		double at[2] = { 0, 0 };
+		int off = 0;
+
+		if (!p->placed || !p->fp || is_except(ck, p->name)) {
+			continue;
+		}
+		pcb_court(p, c);
+		off = box_off(&ck->b, c, at);
+		for (size_t k = 0; !off && k < p->fp->npad; k++) {
+			struct pcb_spot sp;
+
+			pcb_spot(&ck->b, p, k, &sp);
+			c[0] = sp.x - (fmax(sp.w, sp.drill) / 2);
+			c[1] = sp.y - (fmax(sp.h, sp.drill) / 2);
+			c[2] = sp.x + (fmax(sp.w, sp.drill) / 2);
+			c[3] = sp.y + (fmax(sp.h, sp.drill) / 2);
+			off = box_off(&ck->b, c, at);
+			(void)snprintf(what, sizeof what, "its %s %s",
+				       sp.layer < 0 ? "hole" : "pad",
+				       p->fp->pad[k].name);
+		}
+		if (off) {
+			(void)snprintf(msg, sizeof msg,
+				       "%s (%s), on the %s: %s lies %s",
+				       p->name, pcb_ref(p),
+				       p->bottom ? "bottom" : "top", what,
+				       where[off]);
+			fault(ck, msg, at[0], at[1]);
+		}
+	}
+}
+
 // Every part placed by a current statement.
 static void check_lock(struct check *ck)
 {
@@ -1726,8 +1812,9 @@ static void check_lock(struct check *ck)
 			       ck->b.file, p->name, pcb_ref(p));
 			ck->faults = 1;
 		} else if (!p->placed) {
-			printf("%s: %s (%s) is not placed\n", ck->b.file,
-			       p->name, pcb_ref(p));
+			printf("%s: %s (%s) has no place: it is not placed, "
+			       "and no unplaced statement leaves it off\n",
+			       ck->b.file, p->name, pcb_ref(p));
 			ck->faults = 1;
 		} else if (strcmp(by, p->by ? p->by : "") != 0) {
 			stale_part(ck, p, by, p->by ? p->by : "");
@@ -2624,6 +2711,7 @@ int main(int argc, char **argv)
 	check_on(&ctx);
 	check_silk(&ctx);
 	check_parts(&ctx);
+	check_outline(&ctx);
 	check_lock(&ctx);
 	check_nets(&ctx);
 	notes(&ctx);

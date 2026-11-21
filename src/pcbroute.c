@@ -49,7 +49,8 @@
 // a track of their own as wide as its neck (decap_tracks); each has
 // its way to the plane besides.  A net with pins on parts not placed yet (unplaced
 // GROUP) waits whole: none of it is routed, and its copper leaves the
-// lock; a plane net still gets its vias.  Every
+// lock; a plane net still gets its vias.  So does a net with a pad on a
+// part with no place (no_place), a fault told once.  Every
 // other net is routed, each connection on its layer (pcb_on_layer: of
 // an on statement, else of its pads; a pad not on it by a via,
 // end_spot), as a tree of connections from a
@@ -172,6 +173,8 @@ enum {
 // What lasts over all passes: whether to tell what is done.
 struct across {
 	int verbose;
+	char **told; // The parts with no place told of.
+	size_t ntold;
 };
 
 // What a connection may end on, of the copper of its net joined so far:
@@ -4903,6 +4906,44 @@ static void over_budget(struct router *rt, size_t left)
 		  left, *slow ? slow : "none was slow alone");
 }
 
+// Makes each net with a pad on a part of the round that has no place
+// (pcbplace found it no room, or nothing placed it) wait, as for a part
+// not placed yet: none of it is routed, and its copper leaves the lock.
+// Each such part is a fault, told once over the rounds.
+static void no_place(struct router *rt)
+{
+	for (size_t q = 0; q < rt->b.npart; q++) {
+		const struct pcb_part *p = &rt->b.part[q];
+		int told = 0;
+
+		if (!p->fp || p->placed ||
+		    (rt->scope && !of_group(p->name, rt->scope))) {
+			continue;
+		}
+		for (size_t k = 0; k < rt->b.nnet; k++) {
+			for (size_t j = 0; j < rt->b.net[k].nend; j++) {
+				if (rt->b.net[k].end[j].part == q) {
+					rt->b.net[k].waits = 1;
+				}
+			}
+		}
+		for (size_t i = 0; i < rt->all->ntold; i++) {
+			told = told || !strcmp(rt->all->told[i], p->name);
+		}
+		if (told) {
+			continue;
+		}
+		rt->all->told = (char **)pcb_grow((void *)rt->all->told,
+						  rt->all->ntold,
+						  sizeof *rt->all->told);
+		rt->all->told[rt->all->ntold++] = pcb_strdup(p->name);
+		pcb_error(&rt->b, 0,
+			  "%s (%s) has no place: the nets of its pads wait "
+			  "for it, not routed; place it (pcbplace(1))",
+			  p->name, pcb_ref(p));
+	}
+}
+
 static int pass(const struct pcb_run *r)
 {
 	struct router *rt = pcb_alloc(sizeof *rt);
@@ -4927,6 +4968,7 @@ static int pass(const struct pcb_run *r)
 		free(rt);
 		return 1;
 	}
+	no_place(rt);
 	rt->padnet = (int **)pcb_alloc((rt->b.npart + 1) * sizeof *rt->padnet);
 	ours = block_copper(rt);
 	twins(rt, ours);
@@ -5027,5 +5069,9 @@ int main(int argc, char **argv)
 		(void)fclose(r.in);
 	}
 	pcb_free_lib(&lib);
+	for (size_t k = 0; k < all.ntold; k++) {
+		free(all.told[k]);
+	}
+	free((void *)all.told);
 	return failed;
 }

@@ -119,6 +119,11 @@ A net with pins on parts not placed yet (of an
 .B unplaced
 statement) waits whole: none of it is routed, and its copper leaves the
 lock; a plane net still gets its vias.
+So does a net with a pad on a part of the round that has no place, one
+pcbplace found no room for (pcbplace(1)) or nothing placed: no
+connection is routed toward where it is not, and each such part is a
+fault, told once (ref10m.tank.c1 (C103) has no place: the nets of its
+pads wait for it, not routed; place it (pcbplace(1))).
 Each connection runs on one signal layer (pcb(5): on LAYER NET, on
 LAYER PIN PIN; else the layer of its pads, of the first if they
 differ), among that layer's obstacles: its pads and tracks, the holes,
