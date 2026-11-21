@@ -13,7 +13,10 @@
 // click within 3 pixels of the box of an element of a part on
 // a layer shown (a pad, its silk, its courtyard) selects the part, of
 // the smallest such element, prints "select NAME", and draws it
-// brightened as KiCad does; a click on none clears it here alone.  The
+// brightened as KiCad does; a click on none clears it here alone.  A
+// click on a track selects its connected track, and one on the copper
+// of a zone (no track, pad or via there) the zone, each brightened, its
+// net in the corner.  The
 // keys t and b show or hide the top and bottom copper, 1 to 9 the inner
 // layers, y the courtyards, s the silkscreen, m the solder mask, p the
 // paste, e the edge, d the holes;
@@ -29,9 +32,11 @@
 // "zones outline" and "bar".
 //
 // The opaque layers are drawn from the top down at depths, so a pixel is
-// drawn about once; of each, the clear records go first into the
-// stencil, the dark ones before them where it is not set, the dark ones
-// after them over all (a plane: its clearances, then the pads in them).
+// drawn about once; of each, its runs alike in polarity from the last
+// group to the first, each where the stencil is not yet set, setting it:
+// a dark one in its color, a clear one only into the stencil, so a clear
+// record erases what came before it alone (a plane's clearances cut it
+// and the zones before it, not the pads after).
 
 #include "stroke.h"
 #include "util.h"
@@ -53,6 +58,7 @@ static const char *const help[] = {
 	"Shift click     add a part to the selection, or take it out",
 	"Shift drag      add the parts of the box",
 	"click a track   select its connected track, its net named",
+	"click a zone    select it, its net named (tracks, pads first)",
 	"space           fit all",
 	"F5              read the files again",
 	"Esc             deselect parts and tracks, hide this help",
@@ -158,6 +164,24 @@ struct via {
 	char net[NET_NAME_LEN];
 };
 
+// A record of a layer's file that makes or clears the copper of its
+// zones: a dark polygon, disk or line of a zone (kind 'p', 'd' or 'l'),
+// or a clear one of anywhere (zone -1), which erases what came before
+// it; its numbers and its box.
+struct zrec {
+	int zone, n;
+	char kind;
+	double *v, b[4];
+};
+
+// A zone of a layer: a zone ... end bracket of its file, of its net,
+// its first record and the box of its dark ones.
+struct zone {
+	char net[NET_NAME_LEN];
+	size_t first;
+	double b[4];
+};
+
 struct names {
 	struct vg_file pad[NAMES], track[NAMES];
 	struct track *tracks;
@@ -166,24 +190,28 @@ struct names {
 	size_t npads;
 	struct via *vias;
 	size_t nvias;
+	struct zrec *zrecs; // The records of the zones, in the file's order.
+	size_t nzrecs;
+	struct zone *zones;
+	size_t nzones;
 };
 
 // A layer: its file, shown or not, the key that shows it (0: always
-// shown), its color and opacity, where its clear runs are, and its
-// names (copper only).
+// shown), its color and opacity, and its names (copper only).
 struct layer {
 	struct vg_file f;
 	int shown, key;
 	size_t rank; // Its place in the order of drawing, the highest on top.
 	double rgba[4];
-	size_t c0, c1;
 	struct names *names;
 };
 
-// The board shown: the viewer; the layers, their files; the track
-// selected: its layer (or -1), its net, and the file of its lines, drawn
-// brightened over its layer; whether the bar and the outline show, the
-// layer key hovered, the pass of the drawing and the layer drawn; the
+// The board shown: the viewer; the layers, their files; the track or
+// the zone selected: its layer (or -1), whether a zone, the text of the
+// corner, and the file of its lines, or of the zone's copper and of what
+// clears it, drawn brightened over its layer; whether the bar and the
+// outline show, the layer key hovered, the runs drawn (r0 up to r1) and
+// the layer drawn; the
 // color of the names drawn; the rank above all: each Shift of a layer
 // key gives its layers the next, so they go on top and the rest keep
 // their order; and the names of the vias, once for all the layers.
@@ -193,9 +221,11 @@ struct pcbv {
 	size_t nls;
 	char **paths;
 	long sel_layer;
+	int sel_zone;
 	char sel_net[NET_LEN];
 	struct vg_file sel_file;
-	int bar_on, outline, hover, pass;
+	int bar_on, outline, hover;
+	size_t r0, r1;
 	const struct layer *now;
 	const double *name_color;
 	size_t ranks;
@@ -249,9 +279,8 @@ static void style(const char *path, struct layer *l)
 	l->rgba[3] = t[i].a;
 }
 
-// The runs drawn in a pass: 0 the dark before the clear ones (in the
-// stencil's holes), 1 the clear (into the stencil), 2 the dark after; a
-// zone's outline only when the zones are outlines, its fill only else.
+// The runs drawn: those from r0 up to r1; a zone's outline only when
+// the zones are outlines, its fill only else.
 static int want(struct vg *vg, const struct vg_run *r)
 {
 	struct pcbv *pv = vg->user;
@@ -261,13 +290,7 @@ static int want(struct vg *vg, const struct vg_run *r)
 	if (!(r->edge ? pv->outline : !(pv->outline && r->zone))) {
 		return 0;
 	}
-	if (pv->pass == 0) {
-		return i < pv->now->c0 && r->dark;
-	}
-	if (pv->pass == 1) {
-		return i >= pv->now->c0 && i <= pv->now->c1 && !r->dark;
-	}
-	return i > pv->now->c1 && r->dark;
+	return i >= pv->r0 && i < pv->r1;
 }
 
 static int dark(struct vg *vg, const struct vg_run *r)
@@ -323,31 +346,34 @@ static void bright(struct vg *vg, const struct vg_run *r)
 	vg_color(&pv->vg, s, 1);
 }
 
+// Draws layer l at depth, a clear record erasing what came before it
+// alone (vec(5)): its runs alike in polarity one after another, from the
+// last such group to the first, each where none drawn after it has gone
+// (the stencil set), a dark one in its color, a clear one only into the
+// stencil; then the stencil cleared.
 static void draw_layer(struct pcbv *pv, const struct layer *l, double depth)
 {
 	pv->now = l;
 	glDepthRange(depth, depth);
-	glColorMask(0, 0, 0, 0);
-	glDepthMask(GL_FALSE);
-	glStencilFunc(GL_ALWAYS, 1, 1);
-	pv->pass = 1;
-	vg_draw(&pv->vg, &l->f, want, color);
-	glColorMask(1, 1, 1, 1);
-	glDepthMask(l->rgba[3] >= 1);
 	glStencilFunc(GL_NOTEQUAL, 1, 1);
-	pv->pass = 0;
-	vg_draw(&pv->vg, &l->f, want, color);
-	glStencilFunc(GL_ALWAYS, 1, 1);
-	pv->pass = 2;
-	vg_draw(&pv->vg, &l->f, want, color);
-	if (l->c0 < l->f.nrun) { // The stencil cleared where it was set.
-		glColorMask(0, 0, 0, 0);
-		glDepthMask(GL_FALSE);
-		glStencilFunc(GL_ALWAYS, 0, 1);
-		pv->pass = 1;
+	for (size_t e = l->f.nrun; e > 0;) {
+		int d = l->f.run[e - 1].dark;
+		size_t s = e - 1;
+
+		while (s > 0 && l->f.run[s - 1].dark == d) {
+			s--;
+		}
+		GLboolean on = d ? GL_TRUE : GL_FALSE;
+
+		glColorMask(on, on, on, on);
+		glDepthMask(d && l->rgba[3] >= 1 ? GL_TRUE : GL_FALSE);
+		pv->r0 = s;
+		pv->r1 = e;
 		vg_draw(&pv->vg, &l->f, want, color);
-		glColorMask(1, 1, 1, 1);
+		e = s;
 	}
+	glColorMask(1, 1, 1, 1);
+	glClear(GL_STENCIL_BUFFER_BIT);
 }
 
 // The names, at the depth of their layer, so the copper above hides
@@ -446,6 +472,35 @@ static void via_names_of(struct pcbv *pv)
 	}
 }
 
+// The runs over a zone: the dark ones of no zone (pads, tracks, vias).
+static int over_zone(struct vg *vg, const struct vg_run *r)
+{
+	(void)vg;
+	return r->dark && !r->zone && !r->edge;
+}
+
+// The zone selected of layer l, its copper as its layer draws it (its
+// clear runs first into the stencil), brightened over its layer, and
+// the pads, tracks and vias of its layer over it again.
+static void draw_zone(struct pcbv *pv, size_t l)
+{
+	struct layer z = pv->ls[l];
+
+	z.f = pv->sel_file;
+	brighten(pv->ls[l].rgba, z.rgba);
+	z.rgba[3] = 1;
+	// As an opaque layer is drawn: a soft edge to the samples it covers.
+	glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+	glEnable(GL_SAMPLE_ALPHA_TO_ONE);
+	draw_layer(pv, &z, depth_of(pv, l, SEL_WITHIN));
+	glDisable(GL_STENCIL_TEST);
+	pv->now = &pv->ls[l];
+	vg_draw(&pv->vg, &pv->ls[l].f, over_zone, color);
+	glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+	glDisable(GL_SAMPLE_ALPHA_TO_ONE);
+	glEnable(GL_STENCIL_TEST);
+}
+
 // The key of the layer on top: the shown one of the highest rank (the
 // edge, drawn over all, aside); 0 for none.
 static int top_key(struct pcbv *pv)
@@ -493,7 +548,9 @@ static void draw(struct vg *vg)
 	if (pv->vg.sel >= 0) {
 		pv->sel_layer = -1; // A part selected since.
 	}
-	if (pv->sel_layer >= 0 && pv->ls[pv->sel_layer].shown) {
+	if (pv->sel_layer >= 0 && pv->sel_zone && pv->ls[pv->sel_layer].shown) {
+		draw_zone(pv, (size_t)pv->sel_layer);
+	} else if (pv->sel_layer >= 0 && pv->ls[pv->sel_layer].shown) {
 		glDisable(GL_STENCIL_TEST);
 		glDepthRange(depth_of(pv, (size_t)pv->sel_layer, SEL_WITHIN),
 			     depth_of(pv, (size_t)pv->sel_layer, SEL_WITHIN));
@@ -953,6 +1010,88 @@ static void via_record(struct reader *rd, const double *v)
 	memcpy(q->net, rd->net, sizeof q->net);
 }
 
+// A zone record, of the net: a zone of the layer begins.
+static void zone_open(struct reader *rd, const char *net)
+{
+	struct names *nm = rd->nm;
+	struct zone *z = realloc(nm->zones, (nm->nzones + 1) * sizeof *z);
+
+	if (!z) {
+		out_of_memory();
+	}
+	nm->zones = z;
+	z = &nm->zones[nm->nzones++];
+	xsnprintf(z->net, "%s", net);
+	z->first = nm->nzrecs;
+	z->b[0] = z->b[1] = NONE_YET;
+	z->b[2] = z->b[3] = -NONE_YET;
+}
+
+// Grows box b by the n points xy, each by r.
+static void grow(double b[4], const double *xy, int n, double r)
+{
+	for (int k = 0; k + 1 < 2 * n; k += 2) {
+		b[0] = fmin(b[0], xy[k] - r);
+		b[1] = fmin(b[1], xy[k + 1] - r);
+		b[2] = fmax(b[2], xy[k] + r);
+		b[3] = fmax(b[3], xy[k + 1] + r);
+	}
+}
+
+// A drawing of the zone open, or a clear one, line its text: all its
+// numbers (an outline may have many), and its box.
+static void zone_record(struct reader *rd, const char *line)
+{
+	struct names *nm = rd->nm;
+	struct zrec *z = realloc(nm->zrecs, (nm->nzrecs + 1) * sizeof *z);
+	const char *p = line + strlen("poly");
+	char *end = NULL;
+	size_t cap = 0;
+	double d = strtod(p, &end);
+
+	if (!z) {
+		out_of_memory();
+	}
+	nm->zrecs = z;
+	z = &nm->zrecs[nm->nzrecs];
+	memset(z, 0, sizeof *z);
+	z->kind = line[0];
+	z->zone = rd->clear || !nm->nzones ? -1 : (int)nm->nzones - 1;
+	while (end != p) {
+		if ((size_t)z->n == cap) {
+			double *v = realloc(z->v, (2 * cap + 1) * sizeof *v);
+
+			if (!v) {
+				out_of_memory();
+			}
+			z->v = v;
+			cap = (2 * cap) + 1;
+		}
+		z->v[z->n++] = d;
+		p = end;
+		d = strtod(p, &end);
+	}
+	z->b[0] = z->b[1] = NONE_YET;
+	z->b[2] = z->b[3] = -NONE_YET;
+	if (z->kind == 'd' && z->n == 3) {
+		grow(z->b, z->v, 1, z->v[2]);
+	} else if (z->kind == 'l' && z->n >= 3 && z->v[0] > 0) {
+		grow(z->b, z->v + 1, (z->n - 1) / 2, z->v[0] / 2);
+	} else if (z->kind == 'p' && z->n >= 6) {
+		grow(z->b, z->v, z->n / 2, 0);
+	} else {
+		free(z->v); // Draws nothing.
+		return;
+	}
+	if (z->zone >= 0) {
+		double *b = nm->zones[z->zone].b;
+
+		grow(b, z->b, 1, 0);
+		grow(b, z->b + 2, 1, 0);
+	}
+	nm->nzrecs++;
+}
+
 // A record of the layer.
 static void record(struct reader *rd, char *line)
 {
@@ -976,6 +1115,9 @@ static void record(struct reader *rd, char *line)
 	}
 	if (starts(line, "zone ") || !strcmp(line, "end")) {
 		rd->in_zone = line[0] == 'z';
+		if (rd->in_zone) {
+			zone_open(rd, line + strlen("zone "));
+		}
 		return;
 	}
 	if (!strcmp(line, "dark") || !strcmp(line, "clear")) {
@@ -985,6 +1127,9 @@ static void record(struct reader *rd, char *line)
 	if (!starts(line, "line ") && !starts(line, "poly ") &&
 	    !starts(line, "disk ")) {
 		return;
+	}
+	if (rd->clear || rd->in_zone) {
+		zone_record(rd, line);
 	}
 	while (n < NUMS && (v[n] = strtod(p, &end), end != p)) {
 		p = end;
@@ -1214,6 +1359,18 @@ static int command(struct vg *vg, const char *s)
 	return 1;
 }
 
+// The distance from (x, y) to the segment from a to b.
+static double seg_dist(double x, double y, const double *a, const double *b)
+{
+	double dx = b[0] - a[0];
+	double dy = b[1] - a[1];
+	double l = (dx * dx) + (dy * dy);
+	double u = l > 0 ? (((x - a[0]) * dx) + ((y - a[1]) * dy)) / l : 0;
+
+	u = fmin(1, fmax(0, u));
+	return hypot(x - a[0] - (u * dx), y - a[1] - (u * dy));
+}
+
 // The track under a point of the board within tol, on the copper shown
 // from the top down, out of the pads (a pad is its part's), and its layer
 // into *layer; NULL for none.
@@ -1230,23 +1387,8 @@ static const struct track *track_at(struct pcbv *pv, double x, double y,
 			for (int j = 1; j < r->n; j++) {
 				const double *a = &r->xy[(2 * j) - 2];
 				const double *b = &r->xy[2 * (size_t)j];
-				double dx = b[0] - a[0];
-				double dy = b[1] - a[1];
-				double l = (dx * dx) + (dy * dy);
-				double u = NAN;
 
-				u = l > 0 ? ((x - a[0]) * dx +
-					     (y - a[1]) * dy) /
-						    l :
-					    0;
-				if (u < 0) {
-					u = 0;
-				} else if (u > 1) {
-					u = 1;
-				}
-				if (hypot(x - a[0] - (u * dx),
-					  y - a[1] - (u * dy)) <=
-					    r->w / 2 + tol &&
+				if (seg_dist(x, y, a, b) <= r->w / 2 + tol &&
 				    !in_pad(nm, x, y)) {
 					*layer = i;
 					return r;
@@ -1255,6 +1397,178 @@ static const struct track *track_at(struct pcbv *pv, double x, double y,
 		}
 	}
 	return NULL;
+}
+
+// Whether (x, y) is in what record z draws: in its polygon (by the
+// crossings of a ray from it, so a hole joined to the outline by a slit
+// is out), its disk, or within half its width of its line.
+static int in_zrec(const struct zrec *z, double x, double y)
+{
+	const double *v = z->v;
+	int in = 0;
+
+	if (x < z->b[0] || x > z->b[2] || y < z->b[1] || y > z->b[3]) {
+		return 0;
+	}
+	if (z->kind == 'd') {
+		return hypot(x - v[0], y - v[1]) <= v[2];
+	}
+	if (z->kind == 'l') {
+		for (int k = 1; k + 1 < z->n; k += 2) {
+			const double *b = k + 3 < z->n ? &v[k + 2] : &v[k];
+
+			if (seg_dist(x, y, &v[k], b) <= v[0] / 2) {
+				return 1;
+			}
+		}
+		return 0;
+	}
+	for (int i = 0; i < z->n / 2; i++) {
+		const double *a = &v[2 * i];
+		const double *b = &v[2 * ((i + 1) % (z->n / 2))];
+
+		if ((a[1] > y) != (b[1] > y) &&
+		    x < a[0] + ((b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]))) {
+			in = !in;
+		}
+	}
+	return in;
+}
+
+// The zone of a layer whose copper is at (x, y) as its file draws it,
+// of the last record there: a dark one of a zone, not a clear one,
+// which erases; -1 for none.
+static int zone_at(const struct names *nm, double x, double y)
+{
+	int z = -1;
+
+	for (size_t i = 0; i < nm->nzrecs; i++) {
+		if (in_zrec(&nm->zrecs[i], x, y)) {
+			z = nm->zrecs[i].zone;
+		}
+	}
+	return z;
+}
+
+// Whether (x, y) is in a via of the layer.
+static int in_via(const struct names *nm, double x, double y)
+{
+	for (size_t i = 0; i < nm->nvias; i++) {
+		const struct via *v = &nm->vias[i];
+
+		if (hypot(x - v->x, y - v->y) <= v->d / 2) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The zone under a point of the board, on the copper shown from the
+// layer on top down (the highest rank), and its layer into *layer; -1
+// for none, or for a pad or a via above it or there.
+static int zone_under(struct pcbv *pv, double x, double y, size_t *layer)
+{
+	size_t above = (pv->ranks + 1) * pv->nls; // A layer's place, unique.
+
+	for (;;) {
+		long top = -1;
+		size_t at = 0;
+
+		for (size_t i = 0; i < pv->nls; i++) {
+			size_t p = (pv->ls[i].rank * pv->nls) + i;
+
+			if (pv->ls[i].shown && pv->ls[i].names && p < above &&
+			    (top < 0 || p > at)) {
+				top = (long)i;
+				at = p;
+			}
+		}
+		if (top < 0) {
+			return -1;
+		}
+		const struct names *nm = pv->ls[top].names;
+		int z = -1;
+
+		if (in_pad(nm, x, y) || in_via(nm, x, y)) {
+			return -1;
+		}
+		z = zone_at(nm, x, y);
+		if (z >= 0) {
+			*layer = (size_t)top;
+			return z;
+		}
+		above = at;
+	}
+}
+
+// The class of a net, by its net records in the files read; "" for
+// none.
+static const char *class_of(struct pcbv *pv, const char *net)
+{
+	for (size_t i = 0; i < pv->vg.nnets; i++) {
+		if (!strcmp(pv->vg.nets[i], net)) {
+			const char *c = vg_net_class(&pv->vg, (int)i);
+
+			return c ? c : "";
+		}
+	}
+	return "";
+}
+
+// Selects zone z of layer l: its copper, and the clear records after
+// its first that may cut it, into a file of their own, a zone of it,
+// drawn brightened as its layer draws it; CLASS:NET and the layer in the
+// corner.
+static void select_zone(struct pcbv *pv, size_t l, int z)
+{
+	const struct names *nm = pv->ls[l].names;
+	const struct zone *zn = &nm->zones[z];
+	const char *c = class_of(pv, zn->net);
+	char layer[LAYER_LEN];
+	FILE *out = tmpfile();
+	int dark = 1;
+
+	if (!out) {
+		return;
+	}
+	// An error of a write shows as the file is read back.
+	(void)fprintf(out, "zone %s\n", zn->net);
+	for (size_t i = zn->first; i < nm->nzrecs; i++) {
+		const struct zrec *r = &nm->zrecs[i];
+
+		if (r->zone != z &&
+		    (r->zone >= 0 || r->b[0] > zn->b[2] || r->b[2] < zn->b[0] ||
+		     r->b[1] > zn->b[3] || r->b[3] < zn->b[1])) {
+			continue;
+		}
+		if ((r->zone >= 0) != dark) {
+			dark = r->zone >= 0;
+			(void)fprintf(out, dark ? "dark\n" : "clear\n");
+		}
+		(void)fprintf(out, "%s",
+			      r->kind == 'p' ? "poly" :
+			      r->kind == 'd' ? "disk" :
+					       "line");
+		for (int j = 0; j < r->n; j++) {
+			(void)fprintf(out, " %.5f", r->v[j]);
+		}
+		(void)fprintf(out, "\n");
+	}
+	(void)fprintf(out, "end\n");
+	if (!stream_rewind(out)) {
+		no_temp();
+	}
+	vg_free(&pv->vg, &pv->sel_file);
+	vg_load_stream(&pv->vg, &pv->sel_file, out, -1);
+	(void)fclose(out);
+	pv->sel_layer = (long)l;
+	pv->sel_zone = 1;
+	vg_layer(pv->paths[l], layer, sizeof layer);
+	// A text too long for the corner is cut.
+	if (snprintf(pv->sel_net, sizeof pv->sel_net, "%s%s%s  zone on %s", c,
+		     *c ? ":" : "", zn->net, layer) < 0) {
+		*pv->sel_net = 0;
+	}
 }
 
 // The text of the corner for track t selected: CLASS:NET (NET for a net
@@ -1318,12 +1632,15 @@ static void select_track(struct pcbv *pv, size_t l, const struct track *t)
 	vg_load_stream(&pv->vg, &pv->sel_file, out, -1);
 	(void)fclose(out);
 	pv->sel_layer = (long)l;
+	pv->sel_zone = 0;
 	corner_text(pv, t);
 }
 
 // A click: on a key of the bar, as the key; on a track, out of the pads,
-// its connected track selected, the part cleared; on neither, the track
-// cleared, and the part is the viewer's to pick.
+// its connected track selected, the part cleared; else on the copper of
+// a zone, out of the pads and vias, the zone selected, the part cleared;
+// on none, the track or zone cleared, and the part is the viewer's to
+// pick.
 static int click(struct vg *vg, int x, int y)
 {
 	struct pcbv *pv = vg->user;
@@ -1332,6 +1649,7 @@ static int click(struct vg *vg, int x, int y)
 	struct vg_point w = vg_point_at(&pv->vg, x, y);
 	size_t l = 0;
 	const struct track *t = NULL;
+	int z = -1;
 
 	if (k) {
 		return key(&pv->vg, (KeySym)k);
@@ -1341,6 +1659,12 @@ static int click(struct vg *vg, int x, int y)
 	if (t) {
 		vg_select(&pv->vg, -1);
 		select_track(pv, l, t);
+		return 1;
+	}
+	z = zone_under(pv, w.x, w.y, &l);
+	if (z >= 0) {
+		vg_select(&pv->vg, -1);
+		select_zone(pv, l, z);
 		return 1;
 	}
 	return 0;
@@ -1368,16 +1692,6 @@ static void load_layer(struct pcbv *pv, size_t i)
 	if (pv->ls[i].key == 't' || pv->ls[i].key == 'b' ||
 	    (pv->ls[i].key >= '1' && pv->ls[i].key <= '9')) {
 		pv->ls[i].names = make_names(pv, pv->paths[i]);
-	}
-	// The first and last clear runs; with none, the runs after the
-	// last are none either, so no run is drawn twice.
-	pv->ls[i].c0 = pv->ls[i].f.nrun;
-	pv->ls[i].c1 = pv->ls[i].f.nrun;
-	for (size_t k = 0; k < pv->ls[i].f.nrun; k++) {
-		if (!pv->ls[i].f.run[k].dark) {
-			pv->ls[i].c0 = pv->ls[i].c0 < k ? pv->ls[i].c0 : k;
-			pv->ls[i].c1 = k;
-		}
 	}
 }
 
@@ -1433,6 +1747,11 @@ static void reload(struct vg *vg)
 			}
 			free(pv->ls[i].names->tracks);
 			free(pv->ls[i].names->vias);
+			for (size_t z = 0; z < pv->ls[i].names->nzrecs; z++) {
+				free(pv->ls[i].names->zrecs[z].v);
+			}
+			free(pv->ls[i].names->zrecs);
+			free(pv->ls[i].names->zones);
 			free(pv->ls[i].names);
 			pv->ls[i].names = NULL;
 		}

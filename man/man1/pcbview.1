@@ -66,7 +66,8 @@ but its text records, its labels (its designator, as
 writes it): a window may cut through a label, and a crossing that
 meets only the labels of a part does not select it.
 The box selects the parts afresh, or, with Shift held at the press,
-adds them to those selected; it clears the track selected, and prints
+adds them to those selected; it clears the track or zone selected,
+and takes no track or zone itself, and prints
 the parts selected on stdout as
 .B select
 and then
@@ -108,6 +109,31 @@ power:outputs.ch1.gain.vp  width 0.500 mm = 19.7 mil  routed 12.34 mm = 485.8 mi
 stroke font, its capitals 14 pixels high whatever the zoom, as
 Loading..., and the bar and the help), the part
 selected is cleared and nothing is printed; a click on anything else clears it.
+A click on the copper of a zone, where no track, pad or via of a layer
+above it, or of its own, lies under the pointer, selects the zone as a
+click on a track selects a track: of the layers of copper shown, from
+the one drawn on top (Shift) down, the first with a pad or a via there
+ends the search, and the first with the copper of a zone there gives
+the zone.
+A point is in the copper of a zone as its file draws it: in its last
+record there, a dark polygon, disk or line of the zone, and not in a
+clear one after it (a clearance, a hole), however many polygons the
+zone has; the zones drawn filled or outlined, a click picks by the
+copper.
+What is selected is one
+.B zone
+bracket of the file (a region of a plane, or an area, all its pieces):
+it is drawn brightened, as a track, its clearances and holes cut from
+it and the pads, tracks and vias of its layer over it, and the corner
+gives its net, after its class and a colon if a net record of the net
+gives one, and its layer, as
+.PP
+.RS
+power:+19VDC  zone on B.Cu
+.RE
+.PP
+The part selected is cleared and nothing is printed, as for a track.
+With Shift, a click selects no track and no zone.
 A selected part's records are drawn brightened as KiCad draws a
 selected item: each color c of brightness br (0.299 r + 0.587 g +
 0.117 b) goes toward white by f = 0.25 + br^3, or, if that changes
@@ -142,7 +168,7 @@ Space       fit all
 F5          read the files again, the view, the layers shown and
             their order kept; Loading... in the upper right corner
             meanwhile
-Esc         deselect the parts and the track, here alone; hide
+Esc         deselect the parts, the track and the zone, here alone; hide
             the help
 ?           a help of the keys, on and off
 q           quit
@@ -188,7 +214,7 @@ It reads commands on stdin, a line each:
 selects that part alone,
 .B add
 .I NAME
-adds it to the parts selected (and clears the track selected),
+adds it to the parts selected (and clears the track or zone selected),
 .B select
 clears;
 .BR "layer top" ,
@@ -222,6 +248,9 @@ shows all the keys and clicks that came before it.
 The layers go to the GPU once, as triangles; a frame only sets the
 matrix and draws them, by OpenGL, multisampled and in linear light,
 the opaque layers from the top down so each pixel is drawn about once.
+A layer's runs of records alike in polarity are drawn from the last to
+the first, each where none after it has drawn, so a clear record
+erases what came before it in its file, and no more.
 .SH EXAMPLES
 Two viewers cross-probe through two FIFOs:
 .PP
