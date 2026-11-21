@@ -326,7 +326,8 @@ static int spent(struct router *rt)
 
 // Notes that the connection of net n from pad a, told by its label, to
 // what (the words after "to") took t seconds, if it is of the two
-// slowest so far.
+// slowest so far; with what NULL, a is the statement whose copper took
+// that long.
 static void note_slow(struct router *rt, int n, const char *a,
 		      const char *what, double t)
 {
@@ -340,6 +341,12 @@ static void note_slow(struct router *rt, int n, const char *a,
 		memcpy(rt->slow[1], rt->slow[0], sizeof rt->slow[1]);
 	}
 	rt->slow_t[k] = t;
+	if (!what) {
+		(void)snprintf(rt->slow[k], sizeof rt->slow[k],
+			       "%s, its statement %.400s,", rt->b.net[n].name,
+			       a);
+		return;
+	}
 	(void)snprintf(rt->slow[k], sizeof rt->slow[k], "%s %.200s to %.300s",
 		       rt->b.net[n].name, a, what);
 }
@@ -3624,6 +3631,7 @@ static void hop_net(struct router *rt, struct net_ends *ne,
 	char who[PAD_LABEL_LEN];
 	char *ka = NULL;
 	char *kb = NULL;
+	double t0 = 0;
 	int ok = 1;
 
 	if (u == 3) {
@@ -3648,6 +3656,11 @@ static void hop_net(struct router *rt, struct net_ends *ne,
 		(void)route_net(rt, n2, 0);
 		rt->pairs--;
 	}
+	if (spent(rt)) {
+		return;
+	}
+	// Timed from here, NET2's own connections told by themselves.
+	t0 = cpu();
 	ka = pcb_pad_key(b, ne->e[e[0]].part, ne->e[e[0]].pad);
 	kb = pcb_pad_key(b, ne->e[e[1]].part, ne->e[e[1]].pad);
 	cn.w = pcb_pads_width(b, ne->net, ne->e[e[0]], ka, kb);
@@ -3808,6 +3821,17 @@ static void hop_net(struct router *rt, struct net_ends *ne,
 	ne->lost += !ok;
 	free(ka);
 	free(kb);
+	{
+		char words[STUCK_LEN / 4] = "";
+
+		for (int k = 0; k < st->n; k++) {
+			size_t len = strlen(words);
+
+			(void)snprintf(words + len, sizeof words - len, "%s%s",
+				       k ? " " : "", st->w[k]);
+		}
+		note_slow(rt, ne->net, words, NULL, cpu() - t0);
+	}
 }
 
 // Whether the routing of the net of ne goes on: a fault ends a trial
