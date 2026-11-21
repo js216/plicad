@@ -48,6 +48,9 @@ its first stroke stood, of the strokes the Gerber draws for it (a
 mirrored one, of a negative size, on the bottom), so a viewer knows
 the label of a part from its drawing; the text statements of the
 board stay lines.
+It draws the board as the board's section of the lock has it, so a
+block is drawn only once the board's round has placed it: before that
+round there is nothing of the block to draw.
 .PP
 A part with no place (not placed, and no unplaced statement leaves it
 off) is not drawn anywhere: it is named on stderr

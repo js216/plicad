@@ -116,13 +116,9 @@ the part, the place of a part by another (up of ... by PIN), via PIN
 WAY; pcbplace -v tells each block pushed, with what was in its way.
 .IP 5. 3
 When a block's round runs with no fault, check the board and read the
-block's lines, and render the block and look at it (LOOKING):
+block's lines:
 .nf
 pcbcheck board.pcb < board.lock | grep GROUP
-mkdir -p vec && pcbvec -o vec board.pcb < board.lock
-cd vec && vecps -p GROUP edge.vec=.5,.5,.5,line \e
-  top.vec=.8,.2,.2 topsilk.vec drill.vec=.2,.2,.2 |
-  ps2pdf - ../GROUP.pdf
 .fi
 The check is of the whole board, as the board's section of the lock
 has it, and each of its lines begins with the name it is about, a
@@ -131,21 +127,31 @@ Before the board's round has run, the block's parts read "has no
 place", and a statement naming them may be faulted too: the board does
 not place them yet, and that is no fault of the block.
 The check that matters for a block is the one after the board's
-round; before it, the faults of the block's own round are those its
-router tells.
-pcbvec draws what the board's section of the lock places, and vecps -p
-crops the drawing to the group: a block is drawn once the board's
-round has run with it.
-Fix what the check and the view show, and run again; then go on to the
-next block.
+round; before it, the block's own faults are those its router reports
+in its round.
+A block is looked at only after the board's round has placed it:
+pcbvec draws the board as the board's section of the lock has it, and
+before the board's round there is nothing of the block to draw, so
+there is no render step here.
+Fix what the router reports, and run again; then go on to the next
+block.
 .IP 6. 3
 Last the board's round, named board: pcbplace board and pcbroute
 board into board.lock, then pcbcheck board.pcb < board.lock.
 It holds the fixed mechanics, the blocks placed whole by their roots'
 statements, and the statements of the nets between the blocks.
 Draw the outline round the placed blocks (BOARD AREA), render the
-board from its vec files, look at it, and stop when it
-checks clean and reads right.
+board from its vec files, and look at it and at each block, cropped to
+its group by vecps -p GROUP (LOOKING):
+.nf
+mkdir -p vec && pcbvec -o vec board.pcb < board.lock
+cd vec && vecps -p GROUP edge.vec=.5,.5,.5,line \e
+  top.vec=.8,.2,.2 topsilk.vec drill.vec=.2,.2,.2 |
+  ps2pdf - ../GROUP.pdf
+.fi
+Fix what the check and the views show in the block's lines, run its
+round and every round after it again, and stop when the board checks
+clean and reads right.
 .PD
 .SS Blocks with fixed parts
 A block holding a part the mechanics fix (fix statements, a connector,
@@ -359,6 +365,8 @@ the layout is not called current.
 .SH LOOKING
 Every drawing and layout is looked at before it is called done: render
 it, read it, and run pcbcheck; a count of faults is not a look.
+A block is rendered and looked at once the board's round has placed
+it (THE LOOP, step 6), never before.
 Read the block against its group's notes, junction by junction: the
 chain in signal order, every connection short and direct, no part far
 from what it connects to, no detours, vias straight out of their pads,
