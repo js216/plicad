@@ -819,8 +819,9 @@ static long hint_pin(const struct draw *dr, const struct group *gr,
 }
 
 // Routes the wires of group g that the source names, with their sides,
-// first; *wired is set once a wire is laid.  Returns 0 if one finds no
-// way.
+// first: the first from pin to pin, each after it from a pin not yet
+// wired to the tree, and from both if neither is; *wired is set once a
+// wire is laid.  Returns 0 if one finds no way.
 static int route_hints(struct draw *dr, size_t g, struct group_pins *gp,
 		       int *wired)
 {
@@ -833,6 +834,7 @@ static int route_hints(struct draw *dr, size_t g, struct group_pins *gp,
 		long b = hint_pin(dr, gr, hn, 1);
 		struct keep k = { 0, { 0, 0 }, { 0, 0 } };
 		struct leg lg = { (int)g, to_tree, to_tree, &k, hn->near };
+		int both = 0;
 
 		if (a < 0 || b < 0 || (gp->done[a] && gp->done[b])) {
 			continue;
@@ -845,8 +847,14 @@ static int route_hints(struct draw *dr, size_t g, struct group_pins *gp,
 			lg.t = p[a];
 		} else if (gp->done[b]) {
 			lg.s = p[a];
+		} else {
+			both = !gp->done[a];
 		}
 		if (!route(dr, &lg)) {
+			return 0;
+		}
+		lg.s = p[a];
+		if (both && !route(dr, &lg)) {
 			return 0;
 		}
 		gp->done[a] = gp->done[b] = 1;
