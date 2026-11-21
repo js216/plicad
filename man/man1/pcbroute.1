@@ -276,7 +276,8 @@ The copper is kept by connection: one keeps its copper if its net's
 statements, its pads and its width are as they were and its copper is
 legal among the copper kept (a part placed since, a rule changed, the
 copper round a block may break a rule; of two connections that come too
-near each other the later is kept), so an edit makes anew only the
+near each other the later is kept, and a round's own over a block's),
+so an edit makes anew only the
 connections it touches; a tee keeps its copper only with the copper it
 ends on.
 A net two of whose tracks in the lock run side by side, the one doubling
@@ -375,11 +376,13 @@ outline) or whose via has no room among the parts round its block, which
 is made anew.
 What the lock had of a block is taken off for its section's copper: the
 connections of its nets, whole on it, and the vias of its pads as its
-section has them.
+section has them; but one the round made in place of the block's is
+the block's twin, below.
 The connections of a net that leaves the block, between pads of it, are
 routed in the round of the group round it, and stay.
-A via that a round made in place of its block's, which could not stay,
-is kept in place of the block's for as long as the block's still cannot.
+A connection or via that a round made in place of its block's, which
+could not stay, is kept in place of the block's for as long as the
+block's still cannot.
 So a second run from the lock a run wrote makes nothing anew.
 A copy
 .RB ( block

@@ -250,6 +250,7 @@ struct router {
 	// in, in mm (0: it fit one window).
 	int *kept; // Of each connection: read from the lock and kept.
 	size_t nkept;
+	size_t ours; // The first connection of the blocks'.
 	// Of each connection the lock had of a block, the block's own
 	// (twin, -1 none); and whether it would be kept on its own, as it
 	// is while its twin is not (revived, 2 once it is).
@@ -4293,19 +4294,41 @@ static int net_within(const struct router *rt, int n, const char *group)
 	return 1;
 }
 
+// Whether connection l has a twin in the block's lock lk: of its net,
+// from and to the same pads.
+static int in_block_lock(const struct router *rt, const struct pcb *lk,
+			 size_t l)
+{
+	const struct pcb_link *k = &rt->b.link[l];
+
+	for (size_t j = 0; j < lk->nlink; j++) {
+		const struct pcb_link *o = &lk->link[j];
+
+		if (o->net == k->net && o->tee == k->tee &&
+		    !strcmp(o->a, k->a) && !strcmp(o->b, k->b)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Takes the connections before first that the lock had of the block of
-// the group off the board: of a net it routes, whole on it or routed
-// on the board.  One of a pad of it that its own lock has too (the via
-// of a pad) is its twin (twins), and goes only if the block's is kept.
-// A connection of a net to a port, between two of its pads, is routed
-// in the round of the group round the block, and stays.
-static void rip_block(struct router *rt, const char *group, size_t first)
+// the group, lk its own lock, off the board: of a net it routes, whole
+// on it or routed on the board, that its lock has no twin of.  One its
+// lock has too (the via of a pad, a connection the round made in place
+// of the block's) is its twin (twins), and goes only if the block's is
+// kept.  A connection of a net to a port, between two of its pads, is
+// routed in the round of the group round the block, and stays.
+static void rip_block(struct router *rt, const struct pcb *lk,
+		      const char *group, size_t first)
 {
 	for (size_t l = 0; l < first; l++) {
 		int n = rt->b.link[l].net;
 
-		if (n >= 0 && (routed_on_board(rt, n, group) ||
-			       net_within(rt, n, group))) {
+		if (n >= 0 &&
+		    (routed_on_board(rt, n, group) ||
+		     net_within(rt, n, group)) &&
+		    !in_block_lock(rt, lk, l)) {
 			rip(rt, n, (long)l);
 		}
 	}
@@ -4389,7 +4412,7 @@ static void take_block(struct router *rt, const struct pcb_stmt *st,
 	mv.y = round((rt->b.part[r].y - lk.part[r].y) * LOCK_UNITS) /
 	       LOCK_UNITS;
 	// What the lock had of the block's copper goes.
-	rip_block(rt, st->w[1], first);
+	rip_block(rt, &lk, st->w[1], first);
 	for (size_t l = 0; l < lk.nlink; l++) {
 		if (lk.link[l].net >= 0) {
 			copy_link(rt, &lk, l, mv);
@@ -4558,6 +4581,14 @@ static void keep_links(struct router *rt, const int *fresh, size_t ours)
 	}
 }
 
+// Whether connection l is kept, or stands for its twin that is.
+static int held(const struct router *rt, long l)
+{
+	return rt->kept[l] ||
+	       ((size_t)l < rt->nkept && rt->twin[l] >= 0 &&
+		rt->kept[rt->twin[l]]);
+}
+
 static void keep_forks(struct router *rt)
 {
 	// A fork's first connection, to the middle of its second, is kept
@@ -4579,7 +4610,7 @@ static void keep_forks(struct router *rt)
 			kb = pin_key(rt, st->w[FORK_WORDS - 1]);
 			stem = kp && ka ? link_of(rt, (int)k, kp, ka) : -1;
 			trunk = ka && kb ? link_of(rt, (int)k, ka, kb) : -1;
-			if (stem >= 0 && (trunk < 0 || !rt->kept[trunk])) {
+			if (stem >= 0 && (trunk < 0 || !held(rt, trunk))) {
 				rt->kept[stem] = 0;
 			}
 			free(kp);
@@ -4606,7 +4637,7 @@ static void keep_pairs(struct router *rt)
 		b = net_of_name(rt, st->w[2]);
 		for (size_t l = 0; l < rt->nkept; l++) {
 			if (rt->b.link[l].net == a && a >= 0) {
-				kept = kept < 0 || !rt->kept[l] ? -1 : 1;
+				kept = kept < 0 || !held(rt, (long)l) ? -1 : 1;
 			}
 		}
 		for (size_t l = 0; kept <= 0 && l < rt->nkept; l++) {
@@ -4747,14 +4778,18 @@ static void rip_fresh(struct router *rt)
 // Drops each connection kept whose copper is not legal among the copper
 // kept (pcb_link_legal, as pcbcheck(1) holds it: a part placed since, a
 // rule changed, the copper of the board round a block), each in turn,
-// so of two that come too near each other the later stays; the copper
+// the blocks' first, so of two that come too near each other the later
+// stays, and the round's own over a block's; the copper
 // goes, and the connection is made anew.  Returns whether it dropped
 // any.
 static int keep_legal(struct router *rt)
 {
 	int changed = 0;
 
-	for (size_t l = 0; l < rt->nkept; l++) {
+	// The blocks' copper first (from ours on): a block's that comes on
+	// the round's own copper, or on its parts, goes, not the round's.
+	for (size_t i = 0; i < rt->nkept; i++) {
+		size_t l = (i + rt->ours) % rt->nkept;
 		int n = rt->b.link[l].net;
 
 		if (rt->kept[l] && n >= 0 &&
@@ -4971,6 +5006,7 @@ static int pass(const struct pcb_run *r)
 	no_place(rt);
 	rt->padnet = (int **)pcb_alloc((rt->b.npart + 1) * sizeof *rt->padnet);
 	ours = block_copper(rt);
+	rt->ours = ours;
 	twins(rt, ours);
 	for (size_t q = 0; q < rt->b.npart; q++) {
 		size_t np = rt->b.part[q].fp ? rt->b.part[q].fp->npad : 0;
