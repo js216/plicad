@@ -207,10 +207,10 @@ its CPU time and its peak memory on stderr.
 The memory is fixed, the same for every board: the grid, 4096 by 3072
 cells (204.8 by 153.6 mm) of 4 bytes for each of 2 signal layers at
 most, 100 MB; the search's costs (4 bytes a cell), ways (1 byte), open
-list and the cells it visits, 4 Mi entries each, 150 MB; and the board
+list and the cells it visits, 4 Mi entries each, 130 MB; and the board
 read, 4096 parts and nets, 16384 pads of footprints, 8192 statements,
 32768 connections and tracks, 1 Mi points, 16384 vias, 16 MB of names
-and 16 MB of lock, 40 MB: 283 MB in all, every array touched once.
+and 16 MB of lock, about 50 MB: 283 MB in all, every array touched once.
 A board past one of them, or a round whose grid does not fit, is a
 fault that names the size it needs.
 .SS Not done
