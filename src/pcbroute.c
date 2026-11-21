@@ -4428,6 +4428,39 @@ static int join_plane(struct router *rt, const struct via_pad *vp,
 	return ok;
 }
 
+static long top_block_of(const struct router *rt, const char *name);
+
+// Whether pad key of net n, of part q, is a pad of a block inside the
+// round whose section did not join it to its plane: its via is the
+// block's, so the round makes none for it.  A block's pad its section
+// joined, whose copper the round dropped (it breaks a rule here), is
+// joined anew.
+static int blocks_pad(const struct router *rt, int n, const char *key,
+		      const struct pcb_part *q)
+{
+	long s = top_block_of(rt, q->name);
+	const char *t = NULL;
+	size_t kn = strlen(key);
+	size_t nn = strlen(rt->b.net[n].name);
+
+	if (s < 0 || (rt->scope && !strcmp(rt->b.stmt[s].w[1], rt->scope))) {
+		return 0;
+	}
+	t = pcb_section(&rt->b, rt->b.stmt[s].w[1]);
+	while (t && *t) {
+		const char *nl = strchr(t, '\n');
+
+		if (!strncmp(t, "link ", 5) &&
+		    !strncmp(t + 5, rt->b.net[n].name, nn) &&
+		    t[5 + nn] == ' ' && !strncmp(t + 6 + nn, key, kn) &&
+		    t[6 + nn + kn] == ' ') {
+			return 0;
+		}
+		t = nl ? nl + 1 : NULL;
+	}
+	return 1;
+}
+
 // Gives pad e of plane net n its via, or on the plane's own layer its
 // neck if it needs one; with no room for the via, if join, joins it to
 // its net's copper that has one (join_plane).  Returns 0 if it finds
@@ -4454,9 +4487,9 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 	}
 	key = pcb_pad_key(&rt->b, e->part, e->pad);
 	vp.w = pcb_neck_width(&rt->b, e->part, e->pad, n);
-	if (has_link(rt, n, key, 0)) {
+	if (has_link(rt, n, key, 0) || blocks_pad(rt, n, key, vp.q)) {
 		free(key);
-		return 1; // Kept.
+		return 1; // Kept, or a block's.
 	}
 	if (pcb_region_at(&rt->b, n, vp.s.layer, vp.s.x, vp.s.y, 0)) {
 		if (pcb_relieved(&rt->b, e->part, e->pad)) {

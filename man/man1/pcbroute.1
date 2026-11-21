@@ -83,6 +83,12 @@ Two vias, of one net too, never stand nearer than rule drillgap: the
 later finds the next place clear, or, with none, is the fault no room
 for the via, naming the net of the via in the way.
 A pad of a pin with a plated hole needs none.
+A pad gets its via in the round that owns it, the round of its deepest
+block (the board's, for a part of no block): in a round round that
+block, its via is the block's, kept as the block's copper is, and a pad
+the block left without one gets no search there; only a block's via
+that breaks a rule in the round round it (the edge, the parts round
+the block) is made anew there.
 A pad on the top with no room for its via (its decoupling capacitor
 right at it, its neighbors beside it) joins the plane through the
 nearest copper of its net that has one: a track as wide as its neck,
