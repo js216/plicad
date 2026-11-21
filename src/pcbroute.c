@@ -4403,7 +4403,10 @@ static int join_plane(struct router *rt, const struct via_pad *vp,
 		struct aim a = new_aim(AIM_PAD, -1);
 		char *k = NULL;
 
-		if (!rt->b.part[e->part].placed) {
+		// A part of another block the round sees is an obstacle,
+		// never joined.
+		if (!rt->b.part[e->part].placed ||
+		    rt->b.part[e->part].outside == PCB_FOREIGN_PART) {
 			continue;
 		}
 		k = pcb_pad_key(&rt->b, e->part, e->pad);
