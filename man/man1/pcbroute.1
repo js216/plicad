@@ -343,9 +343,9 @@ goes on, and the vias its ends made for it are taken back.
 The copper is kept by connection: one keeps its copper if its net's
 statements, its pads and its width are as they were and its copper is
 legal among the copper kept (a part placed since, a rule changed, the
-copper round a block may break a rule; of two connections that come too
-near each other the later is kept, and a round's own over a block's),
-so an edit makes anew only the
+copper round a block may break a rule; of two of the round's own
+connections that come too near each other the later is kept, and a
+block's copper stays, below), so an edit makes anew only the
 connections it touches; a tee keeps its copper only with the copper it
 ends on.
 A connection whose copper is so dropped, a block's or the round's own,
@@ -356,8 +356,8 @@ another round's) is a fault: it names the connection, the round, the
 block whose round laid it, what its copper came too near and whose that
 is (net GND: the connection from p.c.1 to p.top.a.u.1, laid by the
 round of block p.top.a, is lost in the round of p.top: its copper comes
-0.000 mm from a track of p.top.n2 at 9.175 10.800, under rule clearance
-0.200, this round's own copper, and the round does not make it again;
+0.120 mm from pad p.top.r.1 (R1) at 9.175 10.800, under rule clearance
+0.200, this round's own part, and the round does not make it again;
 move the block or what is in the way, or name the way in a statement).
 A signal net the round routes is routed anew, as any, and its faults
 tell what it could not join.
@@ -488,8 +488,14 @@ block is never made anew: it stays as its section has it, and a fault,
 told once for the block on its statement, names the other block, the
 connection and what it comes on, and says to move the block, and which
 of the two blocks' rounds sees the other (pcb(5), Blocks).
-The copper of a net between blocks that comes on a block's is the
-round's own, and is made anew.
+Where the round's own copper (of a net between the blocks, of a net
+that leaves a block, or made in place of a block's) and a block's copper
+come too near each other, the block's stays, as its section has it now:
+a deeper round laid it, and the round round the blocks wires round them.
+The round's own connection loses its copper and is routed anew in the
+round, as any of its connections, with no other search; what finds no
+way is its own fault, and one of a net the round does not route is the
+fault of a connection lost, above.
 So a second run from the lock a run wrote makes nothing anew.
 A copy
 .RB ( block

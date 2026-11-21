@@ -6406,19 +6406,19 @@ static void lost_faults(struct router *rt)
 // Drops each connection kept whose copper is not legal among the copper
 // kept (pcb_link_legal, as pcbcheck(1) holds it: a part placed since, a
 // rule changed, the copper of the board round a block), each in turn,
-// the blocks' first, so of two that come too near each other the later
-// stays, and the round's own over a block's; the copper
-// goes, and the connection is made anew.  A block's that comes on
-// another block's stays, a fault (block_on_block).  Returns whether it
-// dropped any.
+// the round's own first, so of two that come too near each other the
+// later stays, and a block's over the round's own: a deeper round laid
+// it, and this round wires round the blocks.  The copper goes, and the
+// connection is made anew.  A block's that comes on another block's
+// stays, a fault (block_on_block).  Returns whether it dropped any.
 static int keep_legal(struct router *rt)
 {
 	int changed = 0;
 
-	// The blocks' copper first (from ours on): a block's that comes on
-	// the round's own copper, or on its parts, goes, not the round's.
-	for (size_t i = 0; i < rt->nkept && !spent(rt); i++) {
-		size_t l = (i + rt->ours) % rt->nkept;
+	// The round's own copper first (before ours): one that comes on a
+	// block's copper goes, not the block's; a block's that comes on
+	// the round's parts goes.
+	for (size_t l = 0; l < rt->nkept && !spent(rt); l++) {
 		int n = rt->b.link[l].net;
 		struct pcb_breach br;
 
