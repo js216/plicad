@@ -284,6 +284,10 @@ struct pcb {
 	// placed and routed like its source's.
 	struct pcb_copy *copy;
 	size_t ncopy;
+	// The blocks with no part fixed laid out where they stand, two of
+	// their parts placed against parts fixed outside them (pcb_fixed_in).
+	char **rooted;
+	size_t nrooted;
 	// The boxes closed to tracks, once pcb_closed has made them.
 	struct pcb_closed *closed;
 	size_t nclosed;
@@ -407,7 +411,8 @@ void pcb_tell_copies(struct pcb *b);
 // The block statement of the deepest group below its page that holds
 // the part or group of the name, or -1.
 long pcb_block_stmt(const struct pcb *b, const char *name);
-// Whether a fix statement fixes a part of the group.
+// Whether a fix statement fixes a part of the group, or the group is
+// or holds a block laid where it stands by its roots (rooted).
 int pcb_fixed_in(const struct pcb *b, const char *group);
 // Whether the round of block g sees block o (pcb(5), Blocks): the
 // places on the board of both are known before the round, neither holds

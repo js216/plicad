@@ -112,7 +112,8 @@ enum {
 	OWN_SPARE = 8, // Room in a fault beyond its part and why.
 	WHY_LEN = 1024, // Room for why a part is not clear,
 	NAME_LEN = 1200, // and why a block is not.
-	LINE_LEN = 1100 // Room for a fault of a statement's form.
+	LINE_LEN = 1100, // Room for a fault of a statement's form.
+	ROOTED = 2 // A block laid where it stands by its roots alone.
 };
 #define LOCK_UNITS 1e4 // The steps of the lock in a mm: 0.1 um.
 #define HALF_UNIT 0.6e-4 // Places closer than this are one, in mm.
@@ -135,7 +136,8 @@ struct block {
 	// (pcb_link_anew).
 	int *anew;
 	// It holds a part fixed: laid out where it stands, its root its
-	// first part fixed.
+	// first part fixed; or, ROOTED, no part fixed but several placed
+	// against parts fixed outside it, its root the first of them.
 	int fixed;
 };
 
@@ -2318,7 +2320,11 @@ static int place_block(struct placer *pl, size_t b)
 			  pcb_ref(&pl->b.part[r]));
 		return 0;
 	}
-	if (!place(pl, r, &lr->rot, &way)) {
+	if (bl->fixed == ROOTED) {
+		// Its roots stand where its own round put them.
+		pl->b.part[r].x = lr->x;
+		pl->b.part[r].y = lr->y;
+	} else if (!place(pl, r, &lr->rot, &way)) {
 		return 0;
 	}
 	// A move by whole steps of the lock's 0.1 um, so the parts stand
@@ -2353,7 +2359,7 @@ static int place_block(struct placer *pl, size_t b)
 	} else {
 		gap_block(pl, b, r, way);
 	}
-	if (is_near(&pl->b.stmt[pl->stmt_of[r]])) {
+	if (bl->fixed != ROOTED && is_near(&pl->b.stmt[pl->stmt_of[r]])) {
 		const struct pcb_stmt *st = &pl->b.stmt[pl->stmt_of[r]];
 		int n = st->n;
 
@@ -2828,13 +2834,19 @@ static void scope_root(struct placer *pl)
 }
 
 // The root of each block: of a block with a fixed part, its first part
-// fixed; of any other, its one part placed by no part of it, and a
-// second such part is a fault.
+// fixed; of one ROOTED, its first part placed against a part fixed
+// outside it; of any other, its one part placed by no part of it, and
+// a second such part is a fault.
 static void block_roots(struct placer *pl)
 {
 	for (size_t b = 0; b < pl->nblocks; b++) {
 		pl->blocks[b].fixed =
-			pcb_fixed_in(&pl->b, pl->blocks[b].group);
+			pcb_fixed_in(&pl->b, pl->blocks[b].group) ? ROOTED : 0;
+	}
+	for (size_t k = 0; k < pl->b.npart; k++) {
+		if (pl->block_of[k] >= 0 && is_fixed(pl, k)) {
+			pl->blocks[pl->block_of[k]].fixed = 1;
+		}
 	}
 	for (size_t k = 0; k < pl->b.npart; k++) {
 		long b = pl->block_of[k];
@@ -2842,9 +2854,10 @@ static void block_roots(struct placer *pl)
 		long r = bl ? bl->root : -1;
 
 		if (!bl || pl->stmt_of[k] < 0 ||
-		    (bl->fixed ? !is_fixed(pl, k) :
-				 pl->anchor[k] >= 0 &&
-					 pl->block_of[pl->anchor[k]] == b)) {
+		    (bl->fixed && bl->fixed != ROOTED ?
+			     !is_fixed(pl, k) :
+			     pl->anchor[k] >= 0 &&
+				     pl->block_of[pl->anchor[k]] == b)) {
 			continue;
 		}
 		if (r < 0) {

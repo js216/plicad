@@ -372,4 +372,17 @@ check sh -c '! "$1/pcbplace" rel.g "$2/rel/pcb_rel.pcb" /dev/null \
 	2> "$2/out" > /dev/null &&
 	grep -q "rel.g.b (R2) is not clear where it is placed: in the way, the courtyard of rel.g.a (R1)" "$2/out"' \
 	- "$P" "$tmp"
+# Two roots of one block, each placed from its own fixed resistor's
+# pin: the block is laid out where it stands, each capacitor's pad at
+# its pin, in its own round and on the board, and it checks clean.
+name="a block of two roots at fixed parts stands where they put it"
+check sh -c 'cd test && : > "$2/roots" &&
+	for g in roots.q roots.s board; do
+	"$1/pcbplace" $g pcb_roots.pcb "$2/roots" |
+	"$1/pcbroute" $g pcb_roots.pcb > "$2/roots.new" &&
+	mv "$2/roots.new" "$2/roots" || exit 1; done &&
+	test "$(grep -c "^part roots.s.c1 C1 7.1750 7.2100 90 top" "$2/roots")" = 2 &&
+	test "$(grep -c "^part roots.s.c2 C2 19.1750 7.2100 90 top" "$2/roots")" = 2 &&
+	"$1/pcbcheck" pcb_roots.pcb < "$2/roots" | grep -v "note: the courtyards" |
+	{ ! grep -q .; }' - "$P" "$tmp"
 exit $fail

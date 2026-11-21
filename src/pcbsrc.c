@@ -4945,6 +4945,12 @@ int pcb_fixed_in(const struct pcb *b, const char *group)
 			return 1;
 		}
 	}
+	for (size_t i = 0; i < b->nrooted; i++) {
+		if (!strcmp(b->rooted[i], group) ||
+		    of_group(b->rooted[i], group)) {
+			return 1;
+		}
+	}
 	return 0;
 }
 
@@ -5235,6 +5241,51 @@ static const char *anchor_word(const struct pcb_stmt *st)
 		return st->w[3];
 	}
 	return st->n >= PLACE_OF_WORDS ? st->w[4] : NULL;
+}
+
+// The blocks laid out where they stand with no part fixed: two of
+// their parts or more placed against parts fixed outside them.
+static void read_rooted(struct pcb *b)
+{
+	size_t *n = pcb_alloc((b->nstmt + 1) * sizeof *n);
+	char *fixed = pcb_alloc(b->npart + 1);
+
+	for (size_t i = 0; i < b->nstmt; i++) {
+		long q = !strcmp(b->stmt[i].w[0], "fix") && b->stmt[i].n > 1 ?
+				 part_named(b, b->stmt[i].w[1]) :
+				 -1;
+
+		if (q >= 0) {
+			fixed[q] = 1;
+		}
+	}
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		const char *a = anchor_word(st);
+		struct pcb_end at = { 0, 0 };
+		long q = a ? part_named(b, a) : -1;
+
+		if (q < 0 && a && pcb_pin(b, a, &at)) {
+			q = (long)at.part;
+		}
+		for (size_t g = 0; q >= 0 && fixed[q] && g < b->nstmt; g++) {
+			const struct pcb_stmt *bs = &b->stmt[g];
+
+			n[g] += !strcmp(bs->w[0], "block") && bs->n == 2 &&
+				of_group(st->w[1], bs->w[1]) &&
+				!of_group(b->part[q].name, bs->w[1]);
+		}
+	}
+	for (size_t g = 0; g < b->nstmt; g++) {
+		if (n[g] >= 2) {
+			b->rooted = (char **)pcb_grow((void *)b->rooted,
+						      b->nrooted,
+						      sizeof *b->rooted);
+			b->rooted[b->nrooted++] = b->stmt[g].w[1];
+		}
+	}
+	free(fixed);
+	free(n);
 }
 
 // The root of the movable block g: its part placed against what is
@@ -5943,6 +5994,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	}
 	give_pads(b, &pd);
 	read_copies(b);
+	read_rooted(b);
 	net_widths(b);
 	read_widths(b);
 	read_ons(b);
@@ -5977,6 +6029,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 void pcb_free(struct pcb *b)
 {
 	free(b->sec_now);
+	free((void *)b->rooted);
 	for (size_t i = 0; i < b->nexcept; i++) {
 		free(b->edge_except[i]);
 	}

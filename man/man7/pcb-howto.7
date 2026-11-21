@@ -52,6 +52,8 @@ belongs in the schematic inside that group; a sibling of it (main.byp
 beside main.ctl) is a group of its own below the page, so it is a
 block, and its parts placed from pins outside it are two roots, a
 fault: move the group into the other in the schematic.
+Against parts fixed outside it a block may have several roots, each
+placed from its own part's pin: it is laid out where it stands.
 A block alike is a copy: write the first, then one line for each
 other, block GROUP as GROUP, and place its root (fix main.ch2.jack.j
 at ...); the copy needs no other statement.
