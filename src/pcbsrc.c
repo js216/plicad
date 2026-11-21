@@ -5762,6 +5762,18 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	}
 	read_source(b, f, &fs, &pd);
 	(void)fclose(f);
+	// The copper lies on the layers the source names; with no signal
+	// layer there is no layer for a track.
+	size_t sig = 0;
+
+	for (size_t i = 0; i < b->nlayer; i++) {
+		sig += b->layer[i].kind == LAYER_SIGNAL;
+	}
+	if (!sig) {
+		pcb_die("%s: no signal layer: name the copper layers, top "
+			"first (layer top signal ... layer bottom signal)",
+			file);
+	}
 	// The zones keep at least the clearance apart.
 	if (isnan(b->zonegap)) {
 		b->zonegap = fmax(ZONEGAP, b->clearance);

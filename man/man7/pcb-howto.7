@@ -66,8 +66,13 @@ then
 .nf
 pcbplace -g GROUP board.pcb board.lock > placed.lock &&
 { pcbroute -g GROUP board.pcb placed.lock > new.lock;
-  mv new.lock board.lock; }
+  [ $? -lt 128 ] && mv new.lock board.lock; }
 .fi
+The test keeps board.lock when the router dies of a signal (a crash):
+its new.lock may be cut short.
+A block's root that stands by the board's edge, with only a turn and a
+side, is placed near edge WAY [GAP] [rot R] (pcb(5)), not against a part
+of another block.
 A placer fault stops there: board.lock and the rendered views stay as
 they were, and the layout is not called current until the fault is
 fixed (THE LOCK).
