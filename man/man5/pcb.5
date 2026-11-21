@@ -970,7 +970,9 @@ where its root stands: its one part placed by no part of the group but
 against a part or pin outside it (placed from a pin, it lies with its
 pad of the pin's net toward the pin, so the port faces its neighbor).
 A second such part is a fault, naming both and what to write: place
-the second against a part of the block, or fix a part of it.
+the second against a part of the block, or fix a part of it; told once,
+in the block's own round (pcbplace -g) as in any round round it, since
+the second would stand at the origin too, on the first.
 Its nets whose pads are all its own are routed with it, and the vias
 of its pads; the nets to its ports wait for the layout round it.
 In any layout round it the block is one rigid body: its parts and its

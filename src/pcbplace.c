@@ -2522,6 +2522,53 @@ static void read_places(struct placer *pl)
 	}
 }
 
+// Tells that parts r and k of the block of group g are both placed
+// against what is outside it, once over all rounds: the block's own and
+// the rounds round it tell it alike.
+static void two_roots(struct placer *pl, const char *g, long r, long k)
+{
+	char why[2 * NAME_LEN];
+
+	(void)snprintf(why, sizeof why,
+		       "block %.200s: %.200s (%.40s) and %.200s (%.40s) are "
+		       "both placed against what is outside it, but a block is "
+		       "moved whole by its one root: place %.200s against a "
+		       "part of %.200s, or fix a part of %.200s where the "
+		       "mechanics put it",
+		       g, pl->b.part[r].name, pcb_ref(&pl->b.part[r]),
+		       pl->b.part[k].name, pcb_ref(&pl->b.part[k]),
+		       pl->b.part[k].name, g, g);
+	fault_once(pl, &pl->b.stmt[pl->stmt_of[k]], why);
+}
+
+// Of the round of a group with no fixed part (-g), its one part, or
+// root of a block in it, placed by no part of the group, which stands
+// at the group's origin: a second such part would stand there too, and
+// is a fault, as of a block in a larger round (block_roots).
+static void scope_root(struct placer *pl)
+{
+	long r = -1;
+
+	if (!pl->scope || pcb_fixed_in(&pl->b, pl->scope)) {
+		return;
+	}
+	for (size_t k = 0; k < pl->b.npart; k++) {
+		long b = pl->block_of[k];
+		long a = pl->anchor[k];
+
+		if (!in_scope(pl, k) || pl->stmt_of[k] < 0 ||
+		    (b >= 0 && pl->blocks[b].root != (long)k) ||
+		    (a >= 0 && in_scope(pl, (size_t)a))) {
+			continue;
+		}
+		if (r < 0) {
+			r = (long)k;
+			continue;
+		}
+		two_roots(pl, pl->scope, r, (long)k);
+	}
+}
+
 // The root of each block: of a block with a fixed part, its first part
 // fixed; of any other, its one part placed by no part of it, and a
 // second such part is a fault.
@@ -2545,16 +2592,7 @@ static void block_roots(struct placer *pl)
 		if (r < 0) {
 			bl->root = (long)k;
 		} else if (!bl->fixed) {
-			pcb_error(&pl->b, pl->b.stmt[pl->stmt_of[k]].line,
-				  "block %s: %s (%s) and %s (%s) are both "
-				  "placed against what is outside it, but a "
-				  "block is moved whole by its one root: place "
-				  "%s against a part of %s, or fix a part of "
-				  "%s where the mechanics put it",
-				  bl->group, pl->b.part[r].name,
-				  pcb_ref(&pl->b.part[r]), pl->b.part[k].name,
-				  pcb_ref(&pl->b.part[k]), pl->b.part[k].name,
-				  bl->group, bl->group);
+			two_roots(pl, bl->group, r, (long)k);
 		}
 	}
 	for (size_t b = 0; b < pl->nblocks; b++) {
@@ -2564,6 +2602,7 @@ static void block_roots(struct placer *pl)
 				  pl->blocks[b].group);
 		}
 	}
+	scope_root(pl);
 }
 
 // Whether fixed part k stands where its statement fixes it (a lock of
