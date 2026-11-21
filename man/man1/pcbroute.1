@@ -318,10 +318,39 @@ pad its piece found no way to, the strip from the pad out on the side
 the first net passed it.
 If the first net finds no way so, it is routed as it was.
 Its copper is kept only while all the first net's is.
+A round is to take milliseconds: each round, a block's or the
+board's, may take 2 seconds of the CPU time of the process at most,
+counted from its start, a limit no statement and no option raises (with
+no
+.BR \-g ,
+each block's round and the board's have 2 seconds each).
+The time is looked at between connections and vias, and inside the
+search every few thousand steps, so a round overruns it by little.
+A round past it stops: the copper it made is kept and written, as of
+any fault, the connections not yet tried are left unrouted, and it is a
+fault, exit status 1, telling the connections made, the nets not
+routed, and the one or two connections (or vias) that took the most
+time:
+.PP
+.RS
+.nf
+dsp_test.pcb: the round of dsp.board took over 2 s; 8 connections
+    made, 52 nets not routed: a round is to take milliseconds: lay out
+    smaller blocks, or say the way (path, pass, on) of the connections
+    that search long: dsp.board.sc.A8 dsp.board.u.25 (U1005) to
+    dsp.board.sc.9 (U1004) took 1.50 s; ...
+.fi
+.RE
+.PP
+(on one line).
+A slow round is a block too big for one round, or connections left to
+the search to find their way across it: lay the block out as smaller
+blocks, or give those connections their way with a path, pass or on
+statement.
 With
 .B \-v
-each net and via is told on stderr; a part is named by its name and
-designator, there and in the faults.
+each net and via is told on stderr, and the CPU time of each round; a
+part is named by its name and designator, there and in the faults.
 The lock, with the parts placed, comes from the file
 .IR lock ,
 or stdin.
@@ -369,4 +398,7 @@ way WAY of the pad: WHAT; try: via PIN WAY; or the copper from PAD to
 PAD on LAYER, W wide, is not laid: it comes D mm from WHAT at X Y,
 under rule RULE V (or is in the keep-out of a hole, or runs where a
 statement lets none); try: width PIN PIN W, or move the part or what
-is in the way; exit status 1.
+is in the way; or the round of GROUP took over 2 s; N connections
+made, K nets not routed: a round is to take milliseconds: lay out
+smaller blocks, or say the way (path, pass, on) of the connections that
+search long: NET PAD to PAD took T s; exit status 1.

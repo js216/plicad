@@ -109,8 +109,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define CELL 0.05 // The grid of the router.
+// The CPU time a round may take, in seconds: a round is to take
+// milliseconds, and one past this stops (pcbroute(1)).  Nothing raises
+// it.
+#define ROUND_BUDGET 2.0
 #define BEND 0.5 // The cost of a turn of 45 degrees, in cells.
 // What ending on a track costs more than ending on a pad, in cells: a
 // pad as near is taken.
@@ -251,7 +256,55 @@ struct router {
 	// A net is routed on trial (pair_room): its first fault ends it,
 	// and is not told, nor the net done.
 	int trial;
+	// The CPU time the round began at; whether it is past its budget,
+	// and then stops; the searches' steps, to look at the time; the
+	// connections made; and the two that took longest, their time and
+	// what they are.
+	double t0;
+	int over;
+	unsigned pops;
+	size_t made;
+	double slow_t[2];
+	char slow[2][STUCK_LEN / 4];
 };
+
+// The CPU time of the process, in seconds.
+static double cpu(void)
+{
+	struct timespec ts;
+
+	(void)clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
+	return (double)ts.tv_sec + ((double)ts.tv_nsec * 1e-9);
+}
+
+// Whether the round is past its budget: then it stops.
+static int spent(struct router *rt)
+{
+	if (!rt->over && cpu() - rt->t0 > ROUND_BUDGET) {
+		rt->over = 1;
+	}
+	return rt->over;
+}
+
+// Notes that the connection of net n from pad a, told by its label, to
+// what (the words after "to") took t seconds, if it is of the two
+// slowest so far.
+static void note_slow(struct router *rt, int n, const char *a,
+		      const char *what, double t)
+{
+	int k = t > rt->slow_t[0] ? 0 : 1;
+
+	if (t <= rt->slow_t[1]) {
+		return;
+	}
+	if (!k) {
+		rt->slow_t[1] = rt->slow_t[0];
+		memcpy(rt->slow[1], rt->slow[0], sizeof rt->slow[1]);
+	}
+	rt->slow_t[k] = t;
+	(void)snprintf(rt->slow[k], sizeof rt->slow[k], "%s %.200s to %.300s",
+		       rt->b.net[n].name, a, what);
+}
 
 static int of_group(const char *name, const char *group)
 {
@@ -1277,6 +1330,9 @@ static int search_to(struct router *rt, int *best)
 		int c = s / WAYS;
 		double e = estimate(rt, c);
 
+		if (!(++rt->pops & 0xfffU) && spent(rt)) {
+			return -1;
+		}
 		if (rt->gb[c] && rt->cost[s] > 0) {
 			return s;
 		}
@@ -1870,9 +1926,9 @@ static int unmade(struct router *rt, size_t first)
 // the net, left any way, to a, on a grid laid through at, the
 // connection named by a and b all the same.  Returns 0 if there is no
 // way, and stuck says where.
-static int connect(struct router *rt, const struct conn *cn,
-		   const struct pcb_end *a, const struct pcb_end *b,
-		   const double *at)
+static int connect_once(struct router *rt, const struct conn *cn,
+			const struct pcb_end *a, const struct pcb_end *b,
+			const double *at)
 {
 	struct pcb_spot sp[2];
 	struct sections sn;
@@ -1914,6 +1970,26 @@ static int connect(struct router *rt, const struct conn *cn,
 			      cn->w, sn.k);
 	}
 	return 1;
+}
+
+// Joins pad a to pad b, as connect_once, but none once the round is
+// past its budget; the time it takes is noted (note_slow).
+static int connect(struct router *rt, const struct conn *cn,
+		   const struct pcb_end *a, const struct pcb_end *b,
+		   const double *at)
+{
+	double t = cpu();
+	int ok = 0;
+	char la[PAD_LABEL_LEN];
+
+	if (spent(rt)) {
+		return 0;
+	}
+	ok = connect_once(rt, cn, a, b, at);
+	rt->made += (size_t)ok;
+	(void)snprintf(la, sizeof la, "%s", pad_label(rt, a));
+	note_slow(rt, cn->net, la, pad_label(rt, b), cpu() - t);
+	return ok;
 }
 
 // The point of each aim of am toward to, for a track of width w (of a
@@ -2009,8 +2085,8 @@ static int add_tee(struct router *rt, const struct conn *cn,
 // sections along the straight line to the nearest, each within the
 // window, the last ending on any of them in its window.  Returns 0 if
 // there is no way, and stuck says where.
-static int connect_to(struct router *rt, const struct conn *cn,
-		      const struct pcb_end *a, struct aims *am)
+static int connect_to_once(struct router *rt, const struct conn *cn,
+			   const struct pcb_end *a, struct aims *am)
 {
 	struct pcb_spot s0;
 	struct sections sn;
@@ -2059,6 +2135,28 @@ static int connect_to(struct router *rt, const struct conn *cn,
 	return 1;
 }
 
+// Joins pad a to the copper of am, as connect_to_once, but not once the
+// round is past its budget; the time it takes is noted (note_slow).
+static int connect_to(struct router *rt, const struct conn *cn,
+		      const struct pcb_end *a, struct aims *am)
+{
+	double t = cpu();
+	int ok = 0;
+	char la[PAD_LABEL_LEN];
+	char to[PAD_LABEL_LEN + 20];
+
+	if (spent(rt)) {
+		return 0;
+	}
+	ok = connect_to_once(rt, cn, a, am);
+	rt->made += (size_t)ok;
+	(void)snprintf(la, sizeof la, "%s", pad_label(rt, a));
+	(void)snprintf(to, sizeof to, "the copper of %s",
+		       pad_label(rt, am->to));
+	note_slow(rt, cn->net, la, to, cpu() - t);
+	return ok;
+}
+
 // The ends of net n to route: its pads placed, of every layer.
 static size_t top_ends(struct router *rt, int n, struct pcb_end **ends)
 {
@@ -2097,7 +2195,7 @@ static int told_way(struct router *rt, struct net_ends *ne, int ok)
 	if (ok) {
 		return 1;
 	}
-	if (rt->trial) {
+	if (rt->trial || rt->over) {
 		ne->lost++;
 		return 0;
 	}
@@ -2593,7 +2691,7 @@ static void join_left(struct router *rt, struct net_ends *ne,
 		while (ne->g[left[first]] != ne->g[left[k]]) {
 			first++;
 		}
-		if (first == k && ne->g[left[k]] != ne->g[0]) {
+		if (first == k && ne->g[left[k]] != ne->g[0] && !rt->over) {
 			ne->lost++;
 			pcb_error(&rt->b, 0, "net %s: %s",
 				  rt->b.net[ne->net].name, why[left[k]]);
@@ -3269,7 +3367,7 @@ static void on_out(const struct router *rt, const struct net_ends *ne,
 // only.
 static int goes_on(const struct router *rt, const struct net_ends *ne)
 {
-	return !rt->trial || !ne->lost;
+	return (!rt->trial || !ne->lost) && !rt->over;
 }
 
 // Routes net n, once in a pass: joins its groups of pads by
@@ -3333,7 +3431,9 @@ static int route_net(struct router *rt, int n)
 	if (!rt->trial) {
 		join_left(rt, &ne, left, nleft, why);
 	}
-	for (size_t i = 0; ne.lost && !rt->trial && i < rt->b.nclosed; i++) {
+	for (size_t i = 0; ne.lost && !rt->trial && !rt->over &&
+			   i < rt->b.nclosed;
+	     i++) {
 		const struct pcb_closed *c = &rt->b.closed[i];
 
 		if (c->net == n) {
@@ -3941,8 +4041,16 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 // pins, joined to it by a neck.
 static void vias(struct router *rt, int n, int join)
 {
-	for (size_t j = 0; j < rt->b.net[n].nend; j++) {
-		pad_via(rt, n, &rt->b.net[n].end[j], join);
+	for (size_t j = 0; j < rt->b.net[n].nend && !spent(rt); j++) {
+		const struct pcb_end *e = &rt->b.net[n].end[j];
+		char la[PAD_LABEL_LEN];
+		double t = cpu();
+
+		pad_via(rt, n, e, join);
+		(void)snprintf(la, sizeof la, "%s",
+			       rt->b.part[e->part].placed ? pad_label(rt, e) :
+							    "");
+		note_slow(rt, n, la, "its via", cpu() - t);
 	}
 }
 
@@ -4500,15 +4608,21 @@ static void net_order(const struct router *rt, int *order)
 // a plane's net the tracks of its on statements.  Nothing a fault
 // leaves undone stops the rest: every net is routed as far as it has a
 // way.
-static void route_all(struct router *rt, const int *order)
+static size_t route_all(struct router *rt, const int *order)
 {
+	size_t left = 0;
+
 	for (size_t o = 0; o < rt->b.nnet; o++) {
 		int k = order[o];
 
 		if (!net_waits(rt, (size_t)k) && net_in_scope(rt, (size_t)k)) {
-			(void)route_net(rt, k);
+			left += spent(rt) ? 1U : 0U;
+			if (!rt->over) {
+				(void)route_net(rt, k);
+			}
 		}
 	}
+	return left;
 }
 
 // Joins each decoupling capacitor that stands at its supply pin, of a
@@ -4584,16 +4698,43 @@ static void free_padnet(struct router *rt)
 	rt->padnet = NULL;
 }
 
+// Tells the fault of a round past its budget: the copper made so far
+// is kept, the rest left, left nets not tried; and the two connections
+// that took longest.
+static void over_budget(struct router *rt, size_t left)
+{
+	char slow[STUCK_LEN] = "";
+
+	if (!spent(rt)) {
+		return;
+	}
+	for (int k = 0; k < 2 && rt->slow_t[k] > 0; k++) {
+		size_t len = strlen(slow);
+
+		(void)snprintf(slow + len, sizeof slow - len, "%s%s took %.2f s",
+			       k ? "; " : "", rt->slow[k], rt->slow_t[k]);
+	}
+	pcb_error(&rt->b, 0,
+		  "the round of %s took over %.0f s; %zu connections made, "
+		  "%zu nets not routed: a round is to take milliseconds: lay "
+		  "out smaller blocks, or say the way (path, pass, on) of the "
+		  "connections that search long: %s",
+		  rt->scope ? rt->scope : "the board", ROUND_BUDGET, rt->made,
+		  left, *slow ? slow : "none was slow alone");
+}
+
 static int pass(const struct pcb_run *r)
 {
 	struct router *rt = pcb_alloc(sizeof *rt);
 	char **words = NULL;
 	size_t nfresh = 0;
 	size_t ours = 0;
+	size_t left = 0;
 	int *fresh = NULL;
 	int *order = NULL;
 	int status = 0;
 
+	rt->t0 = cpu();
 	rt->all = r->ctx;
 	rt->lib = r->lib;
 	rt->scope = r->group;
@@ -4641,16 +4782,20 @@ static int pass(const struct pcb_run *r)
 	} while (keep_legal(rt));
 	net_order(rt, order);
 	decap_tracks(rt);
-	route_all(rt, order);
+	left = route_all(rt, order);
 	plane_vias(rt, order);
 	region_faults(rt);
 	for (size_t l = rt->nkept; l < rt->b.nlink; l++) {
 		nfresh += rt->b.link[l].net >= 0;
 	}
 	tell_lock(rt, words);
+	over_budget(rt, left);
 	if (rt->all->verbose) {
 		(void)fprintf(stderr, "%s: %zu connections made anew\n",
 			      rt->b.file, nfresh);
+		(void)fprintf(stderr, "%s: the round of %s took %.3f s CPU\n",
+			      rt->b.file, rt->scope ? rt->scope : "the board",
+			      cpu() - rt->t0);
 	}
 	pcb_write_lock(&rt->b, r->out);
 	status = rt->b.failed;
