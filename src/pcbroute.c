@@ -5766,7 +5766,9 @@ static void keep_forks(struct router *rt)
 }
 
 // The copper of the second net of a pair is kept only with the first
-// net's: with all of it there and kept.
+// net's: with all of it there and kept, or with none of it while the
+// round routes none (the first net waits, or is another round's), as
+// the second was laid alone and is laid alone again.
 static void keep_pairs(struct router *rt)
 {
 	for (size_t s = 0; s < rt->b.nstmt; s++) {
@@ -5784,6 +5786,10 @@ static void keep_pairs(struct router *rt)
 			if (rt->b.link[l].net == a && a >= 0) {
 				kept = kept < 0 || !held(rt, (long)l) ? -1 : 1;
 			}
+		}
+		if (!kept && (a < 0 || net_waits(rt, (size_t)a) ||
+			      !net_in_scope(rt, (size_t)a))) {
+			continue;
 		}
 		for (size_t l = 0; kept <= 0 && l < rt->nkept; l++) {
 			if (rt->b.link[l].net == b && b >= 0) {

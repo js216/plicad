@@ -397,7 +397,9 @@ room, next to its longest stretch, grown by the pair's offset; or, of a
 pad its piece found no way to, the strip from the pad out on the side
 the first net passed it.
 If the first net finds no way so, it is routed as it was.
-Its copper is kept only while all the first net's is.
+Its copper is kept only while all the first net's is, or while the
+round routes none of the first net (it waits for its parts, or is
+another round's), as it was laid alone.
 A round is to take milliseconds: each round, a block's or the
 board's, may take 2 seconds of the CPU time of the process at most,
 counted from its start, a limit no statement and no option raises (with
