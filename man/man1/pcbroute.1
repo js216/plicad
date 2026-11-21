@@ -54,8 +54,10 @@ ps.pcb: net 6V_GND: the via of ps.six.cout.2 (C121) at 68.642 18.431
 .fi
 .PP
 (on one line).
-A via kept in the lock that stands in no region now (a statement
-changed, a part moved) is made anew.
+A block's via that stands in no region is made anew in the round
+round it; a via the round itself laid in no region is kept while its
+pads and statements are as they were, and told again: made anew from
+the same copper it would stand where it stands.
 A pad on a layer where a region of its net holds its middle is in the
 pour there, and gets no via.
 Each pad of a net of a plane layer gets a via on a neck track, at a
@@ -302,9 +304,9 @@ lock, is tested with the checker's own rules before it is kept: the
 clearance from the copper of other nets on its layer (of a via, on
 every layer), the edge rule, of a via the via gap, the mask web, rule
 drillgap and the keep-outs of the holes, of a track the boxes a pass or
-clear statement closes to its net, and of a via kept of a plane's net
-a region to stand in (a via made now that stands in none is laid all the
-same and told, above).
+clear statement closes to its net, and of a block's via of a plane's
+net a region to stand in (a via the round makes that stands in none is
+laid all the same and told, above).
 A connection made in the run that fails is not laid: it is a fault
 naming its two pads, its layer and width, what it comes too near and by
 how much and where, and the statement that usually answers it, a width

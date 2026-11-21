@@ -5111,12 +5111,14 @@ static void keep_links(struct router *rt, const int *fresh, size_t ours)
 		now = pcb_net_pads(&rt->b, (size_t)k, &np);
 		// A block's copper is kept as its lock has it, but for a via
 		// in no region of its plane, and copper not legal in this
-		// round (keep_legal); a net that waits keeps none.
+		// round (keep_legal); a net that waits keeps none.  The
+		// round's own via in no region, laid so by this round, is
+		// kept as it laid it, and told (region_faults).
 		rt->kept[l] =
 			!net_waits(rt, (size_t)k) &&
-			(l >= ours || (!fresh[k] && now &&
-				       keep_link(rt, (long)l, now, np))) &&
-			link_in_region(rt, (long)l);
+			(l >= ours ? link_in_region(rt, (long)l) :
+				     !fresh[k] && now &&
+					     keep_link(rt, (long)l, now, np));
 		rt->own[l] = rt->kept[l];
 		for (size_t j = 0; now && j < np; j++) {
 			free(now[j]);
