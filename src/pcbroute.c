@@ -169,6 +169,7 @@ enum {
 // cells passes a corner nearer than either by up to half a diagonal
 // step, and the lock rounds each point to 0.1 um.
 #define SNAP 2e-4
+#define NEAR_SQ 1e-9 // Squares this near, relatively, may differ by hypot.
 #define PI 3.14159265358979323846
 #define HALF_DIAG 0.70710678 // Half the diagonal of a cell, in cells.
 #define DIAG 1.41421356 // The diagonal of a cell, in cells.
@@ -221,6 +222,9 @@ struct router {
 	struct pcb_lib *lib;
 	const char *scope;
 	int **padnet;
+	// Of each pad of a part placed, where it stands (pcb_spot), as the
+	// parts stand the whole round.
+	struct pcb_spot **spot;
 	// Of each pad, the on or path statement whose track joins it
 	// (pcb_on_from), or NULL.
 	const struct pcb_stmt ***onfrom;
@@ -500,6 +504,22 @@ struct mark {
 	double d;
 };
 
+// Whether hypot(dx, dy) < d, by the squares where they are not too
+// near to tell, else by hypot itself: the same answer, sooner.
+static int within(double dx, double dy, double d)
+{
+	double q = (dx * dx) + (dy * dy);
+	double dd = d * d;
+
+	if (q < dd * (1 - NEAR_SQ)) {
+		return 1;
+	}
+	if (q > dd * (1 + NEAR_SQ)) {
+		return 0;
+	}
+	return hypot(dx, dy) < d;
+}
+
 // Marks bad the cells of mk.
 static void mark_box(struct router *rt, const struct mark *mk)
 {
@@ -521,23 +541,27 @@ static void mark_box(struct router *rt, const struct mark *mk)
 			double dy = NAN;
 
 			if (mk->round) {
-				if (hypot(x - mx, y - my) < r + d) {
+				if (within(x - mx, y - my, r + d)) {
 					rt->bad[(j * WIN) + i] = 1;
 				}
 				continue;
 			}
 			dx = fmax(fmax(b[0] - x, x - b[2]), 0);
 			dy = fmax(fmax(b[1] - y, y - b[3]), 0);
-			if (hypot(dx, dy) < d) {
+			if (within(dx, dy, d)) {
 				rt->bad[(j * WIN) + i] = 1;
 			}
 		}
 	}
 }
 
-// Marks bad the cells within d of the segment s.
+// Marks bad the cells within d of the segment s (pcb_seg_dist).
 static void mark_seg(struct router *rt, struct pcb_seg s, double d)
 {
+	double dx = s.b.x - s.a.x;
+	double dy = s.b.y - s.a.y;
+	double l = (dx * dx) + (dy * dy);
+
 	int i0 = down_int((fmin(s.a.x, s.b.x) - d - rt->ox) / rt->cell) - rt->x0;
 	int i1 = up_int((fmax(s.a.x, s.b.x) + d - rt->ox) / rt->cell) - rt->x0;
 	int j0 = down_int((fmin(s.a.y, s.b.y) - d - rt->oy) / rt->cell) - rt->y0;
@@ -545,9 +569,14 @@ static void mark_seg(struct router *rt, struct pcb_seg s, double d)
 
 	for (int j = j0 < 0 ? 0 : j0; j <= j1 && j < WIN; j++) {
 		for (int i = i0 < 0 ? 0 : i0; i <= i1 && i < WIN; i++) {
-			struct pcb_pt p = { cx(rt, i), cy(rt, j) };
+			double x = cx(rt, i);
+			double y = cy(rt, j);
+			double t = l > 0 ? ((x - s.a.x) * dx + (y - s.a.y) * dy) / l :
+					   0;
 
-			if (pcb_seg_dist(p, s) < d) {
+			t = t < 0 ? 0 : t > 1 ? 1 : t;
+			if (within(x - (s.a.x + t * dx), y - (s.a.y + t * dy),
+				   d)) {
 				rt->bad[(j * WIN) + i] = 1;
 			}
 		}
@@ -578,10 +607,9 @@ static void window_pads(struct router *rt, const struct conn *cn,
 		const struct pcb_part *p = &rt->b.part[q];
 
 		for (size_t k = 0; p->placed && p->fp && k < p->fp->npad; k++) {
-			struct pcb_spot sp;
+			const struct pcb_spot sp = rt->spot[q][k];
 			struct mark mk;
 
-			pcb_spot(&rt->b, p, k, &sp);
 			if ((rt->padnet[q][k] == cn->net && cn->net >= 0) ||
 			    (sp.layer >= 0 && sp.layer != cn->layer) ||
 			    fabs(sp.x - wo->mid.x) > wo->r + (sp.w / 2) ||
@@ -716,8 +744,18 @@ static void window_edge(struct router *rt, double w)
 			double x = cx(rt, i);
 			double y = cy(rt, j);
 			const double at[4] = { x, y, x, y };
-			double d = pcb_edge_dist(&rt->b, 0, at, w / 2, NULL);
+			const double *o = rt->b.board;
+			double d = fmin(fmin(x - o[0], o[2] - x),
+					fmin(y - o[1], o[3] - y)) -
+				   (w / 2);
 
+			// Too near the outline is too near the edge, whatever
+			// the cutouts (pcb_edge_dist, the least of them).
+			if (d < rt->b.edge) {
+				rt->bad[(j * WIN) + i] |= 2U;
+				continue;
+			}
+			d = pcb_edge_dist(&rt->b, 0, at, w / 2, NULL);
 			if (d < rt->b.edge) {
 				rt->bad[(j * WIN) + i] |= 2U;
 			} else {
@@ -5887,9 +5925,12 @@ static void free_padnet(struct router *rt)
 {
 	for (size_t q = 0; q < rt->b.npart; q++) {
 		free(rt->padnet[q]);
+		free(rt->spot[q]);
 	}
 	free((void *)rt->padnet);
+	free((void *)rt->spot);
 	rt->padnet = NULL;
+	rt->spot = NULL;
 }
 
 // Tells the fault of a round past its budget: the copper made so far
@@ -5985,6 +6026,8 @@ static int pass(const struct pcb_run *r)
 	no_place(rt);
 	rt->onfrom = pcb_on_table(&rt->b);
 	rt->padnet = (int **)pcb_alloc((rt->b.npart + 1) * sizeof *rt->padnet);
+	rt->spot = (struct pcb_spot **)pcb_alloc((rt->b.npart + 1) *
+						 sizeof *rt->spot);
 	ours = block_copper(rt);
 	rt->ours = ours;
 	twins(rt, ours);
@@ -5992,8 +6035,13 @@ static int pass(const struct pcb_run *r)
 		size_t np = rt->b.part[q].fp ? rt->b.part[q].fp->npad : 0;
 
 		rt->padnet[q] = pcb_alloc((np + 1) * sizeof **rt->padnet);
+		rt->spot[q] = pcb_alloc((np + 1) * sizeof **rt->spot);
 		for (size_t k = 0; k < np; k++) {
 			rt->padnet[q][k] = pcb_net_of(&rt->b, q, k);
+			if (rt->b.part[q].placed) {
+				pcb_spot(&rt->b, &rt->b.part[q], k,
+					 &rt->spot[q][k]);
+			}
 		}
 	}
 	pcb_closed(&rt->b);
