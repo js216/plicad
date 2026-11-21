@@ -4746,6 +4746,58 @@ static void pour_shape(const struct pcb *b, const struct pcb_region *r,
 	}
 }
 
+void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
+		    struct pcb_end e, char *on)
+{
+	struct pcb_spot s;
+	struct pg_set core = { NULL, 0, 0 };
+	struct pg_ring *rs = NULL;
+	double d = 0;
+	double c[4];
+
+	if (!b->part[e.part].placed) {
+		return;
+	}
+	pcb_spot(b, &b->part[e.part], e.pad, &s);
+	if (s.layer >= 0 && s.layer != layer) {
+		return;
+	}
+	d = fmin(b->clearance, fmin(s.w, s.h) / 4);
+	c[0] = s.x - (s.w / 2) + d;
+	c[1] = s.y - (s.h / 2) + d;
+	c[2] = s.x + (s.w / 2) - d;
+	c[3] = s.y + (s.h / 2) - d;
+	if (s.shape == PAD_CIRCLE) {
+		pg_disk(&core, s.x, s.y, (s.w / 2) - d);
+	} else {
+		pg_box(&core, c, 0);
+	}
+	// A copy of the rings, a piece of them a set of its own: its
+	// outline, then its holes.
+	rs = pcb_alloc((cut->n + 1) * sizeof *rs);
+	memcpy(rs, cut->r, cut->n * sizeof *rs);
+	for (size_t i = 0; i < cut->n; i++) {
+		struct pg_set piece = { &rs[i], 1, 1 };
+		struct pg_set both = { NULL, 0, 0 };
+		const int64_t *o = cut->r[i].box;
+
+		while (i + piece.n < cut->n && cut->r[i + piece.n].hole) {
+			piece.n++;
+		}
+		if (!on[cut->r[i].piece] && (double)o[0] * PG_UNIT < c[2] &&
+		    (double)o[2] * PG_UNIT > c[0] &&
+		    (double)o[1] * PG_UNIT < c[3] &&
+		    (double)o[3] * PG_UNIT > c[1]) {
+			both = pg_op(&core, &piece, PG_COMMON);
+			on[cut->r[i].piece] = both.n > 0;
+			pg_free(&both);
+		}
+		i += piece.n - 1;
+	}
+	free(rs);
+	pg_free(&core);
+}
+
 // The copper of region r as laid, done[i] that of each region i before
 // it (no rings for none).
 static struct pcb_area pour(const struct pcb *b, const struct pcb_region *r,
@@ -4787,24 +4839,12 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_region *r,
 	a.kept = pcb_alloc(a.cut.npiece + 1);
 	memset(a.kept, !r->area, a.cut.npiece + 1);
 	// A piece of an area is kept by a pad or hole of its net that it
-	// holds, or a via of a connection of the round, which joins it to
-	// a pad.
+	// holds (pcb_pad_pieces), or a via of a connection of the round,
+	// which joins it to a pad.
 	for (size_t j = 0; r->area && r->net >= 0 && j < b->net[r->net].nend;
 	     j++) {
-		const struct pcb_end *t = &b->net[r->net].end[j];
-		struct pcb_spot s;
-		long p = -1;
-
-		if (!b->part[t->part].placed) {
-			continue;
-		}
-		pcb_spot(b, &b->part[t->part], t->pad, &s);
-		p = s.layer < 0 || s.layer == r->layer ?
-			    pg_piece_at(&a.cut, s.x, s.y) :
-			    -1;
-		if (p >= 0) {
-			a.kept[p] = 1;
-		}
+		pcb_pad_pieces(b, &a.cut, r->layer, b->net[r->net].end[j],
+			       a.kept);
 	}
 	for (size_t i = 0; r->area && i < b->nvia; i++) {
 		long p = b->via[i].net == r->net && b->via[i].link >= 0 ?

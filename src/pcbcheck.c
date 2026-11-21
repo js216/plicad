@@ -997,12 +997,14 @@ static void join_planes(struct check *ck, size_t i, size_t base)
 }
 
 // Joins the copper of the net of area r, laid as a, that stands on one
-// piece of it (its nodes from base): a pad by its middle, a via or hole
-// by its center, a track by either end; and notes each piece dropped
-// (pcb_areas), at a corner of it.
+// piece of it (its nodes from base): a pad or a hole to each piece that
+// holds it (pcb_pad_pieces), a via by its center, a track by either
+// end; and notes each piece dropped (pcb_areas), at a corner of it.
 static void join_area(struct check *ck, const struct pcb_region *r,
 		      const struct pcb_area *a, size_t base)
 {
+	char *on = pcb_alloc(a->cut.npiece + 1);
+
 	for (size_t i = 0; i < ck->nitems; i++) {
 		const struct pcb_piece *it = &ck->items[i];
 		long p = -1;
@@ -1012,7 +1014,19 @@ static void join_area(struct check *ck, const struct pcb_region *r,
 		    (it->layer >= 0 && it->layer != r->layer)) {
 			continue;
 		}
-		if (!it->rect && it->layer >= 0) {
+		if (it->part >= 0) {
+			const struct pcb_end e = { (size_t)it->part,
+						   (size_t)it->pad };
+
+			memset(on, 0, a->cut.npiece + 1);
+			pcb_pad_pieces(&ck->b, &a->cut, r->layer, e, on);
+			for (size_t k = 0; k < a->cut.npiece; k++) {
+				if (on[k]) {
+					ck->up[find(ck, i)] =
+						find(ck, base + k);
+				}
+			}
+		} else if (!it->rect && it->layer >= 0) {
 			p = pg_piece_at(&a->cut, it->ax, it->ay);
 			q = pg_piece_at(&a->cut, it->bx, it->by);
 		} else {
@@ -1038,6 +1052,7 @@ static void join_area(struct check *ck, const struct pcb_region *r,
 			       (double)g->p[0].y * PG_UNIT);
 		}
 	}
+	free(on);
 }
 
 // Joins the copper each area joins, its nodes after those of ck->up

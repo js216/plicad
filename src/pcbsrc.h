@@ -503,6 +503,15 @@ int pcb_region_holds(const struct pcb *b, const struct pcb_region *g,
 // that holds the disk at (x, y) of radius r, or NULL; an area is none.
 const struct pcb_region *pcb_region_at(const struct pcb *b, int n, int l,
 				       double x, double y, double r);
+// Marks in on, by piece, each piece of the clean set cut on layer that
+// holds pad e of a placed part, on that layer or a hole: their copper
+// overlaps by more than a sliver, the piece reaching into the pad's
+// core, its shape less rule clearance all round (but no more than a
+// quarter of its width or height); a pad whose middle is on the edge
+// of a piece, or a little off it, is held.  The pour keeps an area's
+// pieces so and pcbcheck joins a pad to them so.
+void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
+		    struct pcb_end e, char *on);
 // The copper of each region of b as laid, by its index: of each area,
 // laid in the order of the source, and with planes of each region of a
 // plane over things; of any other region none (no rings).  Freed by

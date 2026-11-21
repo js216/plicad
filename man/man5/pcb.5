@@ -874,6 +874,14 @@ net, nor a via of a connection of the round, is dropped, which
 notes: such a via, a plane's or one of a layer change (turned by a via
 statement or not), is joined to its pad by its neck, so a piece that
 holds it is kept as one that holds the pad.
+A piece holds a pad or hole when their copper overlaps by more than a
+sliver: the piece reaches into the pad's core, its shape less rule
+clearance all round (no more than a quarter of its width or height),
+the least copper the rules trust to join two things; so a strip whose
+edge runs through a pad's middle, or ends a little short of it, holds
+the pad, and
+.IR pcbcheck (1)
+joins the two.
 So a rail runs on the bottom from a pad on the top to a socket's hole:
 the area on the bottom from the pad's via to the hole, and on bottom
 PIN PIN from the pad to the hole, whose via the area holds; the via's
