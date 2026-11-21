@@ -372,10 +372,65 @@ static int copper_legal(const struct pcb *b, const struct pcb_piece *p,
 	return 1;
 }
 
-// Piece p, a via, against the keep-outs of the holes, whatever its net.
+int pcb_track_keepout(const struct pcb *b, const struct pcb_piece *p,
+		      char *why, size_t n, double at[2])
+{
+	struct pcb_seg s = { { p->ax, p->ay }, { p->bx, p->by } };
+
+	if (p->via || p->rect || (p->layer != 0 && p->layer + 1 != (int)b->nlayer)) {
+		return 0;
+	}
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *o = &b->part[q];
+
+		for (size_t k = 0; o->placed && o->fp && k < o->fp->npad; k++) {
+			struct pcb_disk d;
+			struct pcb_pt c;
+
+			if (!pcb_keepout(b, o, k, &d) ||
+			    pcb_net_of(b, q, k) == p->net) {
+				continue;
+			}
+			c.x = d.x;
+			c.y = d.y;
+			if (pcb_seg_dist(c, s) < d.r + p->r - PCB_SLACK) {
+				struct pcb_piece h = pad_shape(b, q, k);
+				struct pcb_breach br;
+
+				breach(&br, "keepout", 0, 0, p, &h);
+				memcpy(at, br.at, sizeof br.at);
+				(void)snprintf(why, n, "%s.%s (%s)", o->name,
+					       o->fp->pad[k].name, pcb_ref(o));
+				return (int)q + 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Piece p, a via, against the keep-outs of the holes, whatever its net;
+// a track on an outer layer, against those of the holes of other nets.
 static int keepouts_legal(const struct pcb *b, const struct pcb_piece *p,
 			  struct pcb_breach *br)
 {
+	char hole[sizeof br->what];
+	double at[2];
+	int h = pcb_track_keepout(b, p, hole, sizeof hole, at);
+
+	if (h) {
+		if (br) {
+			(void)snprintf(br->who, sizeof br->who, "%s (%s)",
+				       b->part[h - 1].name,
+				       pcb_ref(&b->part[h - 1]));
+			(void)snprintf(br->what, sizeof br->what,
+				       "the keep-out of hole %.1100s", hole);
+		}
+		breach(br, "keepout", 0, 0, p, NULL);
+		if (br) {
+			memcpy(br->at, at, sizeof br->at);
+		}
+		return 0;
+	}
 	for (size_t q = 0; p->via && q < b->npart; q++) {
 		const struct pcb_part *o = &b->part[q];
 		char why[sizeof br->what];

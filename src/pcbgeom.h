@@ -66,7 +66,8 @@ struct pcb_breach {
 // outline); of a via, the via gap from the pads of its net soldered,
 // the mask web from every opening soldered, rule drillgap from every
 // other drill and the keep-outs of the holes; of a track, the boxes
-// closed to its net.  The first rule broken goes to br, if not NULL.
+// closed to its net and, on an outer layer, the keep-outs of the holes
+// of other nets.  The first rule broken goes to br, if not NULL.
 int pcb_piece_legal(const struct pcb *b, const struct pcb_piece *p, int edge,
 		    struct pcb_breach *br);
 // The same of all the copper of connection l.
@@ -75,6 +76,13 @@ int pcb_link_legal(const struct pcb *b, long l, int edge,
 // The words of breach br: "comes D mm from WHAT at X Y, under RULE V",
 // or of a rule of no distance what it is in, into buf of n.
 void pcb_breach_text(const struct pcb_breach *br, char *buf, size_t n);
+// Whether piece p, a segment of a track on an outer layer (the top or
+// the bottom, where a screw's head and washer sit), comes into the
+// keep-out of a hole of another net (pcbfp(5)): the hole, as PART.PAD
+// (REF), into why of n, and the point of p nearest it into at; returns
+// its part plus 1, or 0.
+int pcb_track_keepout(const struct pcb *b, const struct pcb_piece *p,
+		      char *why, size_t n, double at[2]);
 // Whether connection l (-1 none) is a neck: the track from a pad to its
 // via (of a plane, or of a layer change) or to its plane, the one copper
 // that may be narrower than the connections of its pad, as wide as

@@ -549,6 +549,39 @@ static void window_pads(struct router *rt, const struct conn *cn,
 	}
 }
 
+// Marks, on an outer layer (the top or the bottom), the keep-out of each
+// hole not of the net of cn in the window wo: no track of another net
+// runs under a screw's head or washer (pcbfp(5)).
+static void window_keepouts(struct router *rt, const struct conn *cn,
+			    const struct win_of *wo)
+{
+	if (cn->layer != 0 && cn->layer + 1 != (int)rt->b.nlayer) {
+		return;
+	}
+	for (size_t q = 0; q < rt->b.npart; q++) {
+		const struct pcb_part *p = &rt->b.part[q];
+
+		for (size_t k = 0; p->placed && p->fp && k < p->fp->npad; k++) {
+			struct pcb_disk d;
+			struct mark mk;
+
+			if (!pcb_keepout(&rt->b, p, k, &d) ||
+			    rt->padnet[q][k] == cn->net ||
+			    fabs(d.x - wo->mid.x) > wo->r + d.r ||
+			    fabs(d.y - wo->mid.y) > wo->r + d.r) {
+				continue;
+			}
+			mk.box[0] = d.x - d.r;
+			mk.box[1] = d.y - d.r;
+			mk.box[2] = d.x + d.r;
+			mk.box[3] = d.y + d.r;
+			mk.round = 1;
+			mk.d = hypot(cn->w / 2, wo->h) + SNAP;
+			mark_box(rt, &mk);
+		}
+	}
+}
+
 // Marks the tracks of the layer of cn and the vias, of every layer, not
 // of its net in the window wo.
 static void window_copper(struct router *rt, const struct conn *cn,
@@ -663,6 +696,7 @@ static void window(struct router *rt, const struct conn *cn, struct pcb_pt mid,
 	rt->y0 = (int)lround((mid.y - rt->oy) / rt->cell) - (WIN / 2);
 	memset(rt->bad, 0, sizeof rt->bad);
 	window_pads(rt, cn, &wo);
+	window_keepouts(rt, cn, &wo);
 	window_copper(rt, cn, &wo);
 	window_closed(rt, cn, &wo);
 	window_edge(rt, cn->w);

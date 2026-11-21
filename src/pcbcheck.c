@@ -1629,6 +1629,32 @@ static void link_width(struct check *ck, const struct pcb_track *t, char *done)
 	fault(ck, msg, t->xy[0], t->xy[1]);
 }
 
+// Faults each track on an outer layer that comes into the keep-out of
+// a hole of another net (pcbfp(5)), once a track, naming the hole.
+static void check_keepouts(struct check *ck)
+{
+	for (size_t i = 0; i < ck->b.ntrack; i++) {
+		const struct pcb_track *t = &ck->b.track_[i];
+
+		for (size_t j = 1; j < t->n; j++) {
+			struct pcb_piece p = pcb_seg_piece(&ck->b, t, j);
+			char hole[NAME_LEN];
+			char msg[MSG_LEN];
+			double at[2];
+
+			if (pcb_track_keepout(&ck->b, &p, hole, sizeof hole,
+					      at)) {
+				(void)snprintf(msg, sizeof msg,
+					       "a track of %s runs in the "
+					       "keep-out of hole %s",
+					       ck->b.net[t->net].name, hole);
+				fault(ck, msg, at[0], at[1]);
+				break;
+			}
+		}
+	}
+}
+
 // Faults each track on the top that runs in a box a statement closes to
 // its net (pcb_closed: the strip of a pass statement, the courtyard of
 // a part of a clear statement), once, at its point nearest the box,
@@ -2589,6 +2615,7 @@ int main(int argc, char **argv)
 	check_copper(&ctx);
 	check_viagap(&ctx);
 	check_drillgap(&ctx);
+	check_keepouts(&ctx);
 	check_maskweb(&ctx);
 	check_thermal(&ctx);
 	check_ends(&ctx);

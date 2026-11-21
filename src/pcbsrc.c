@@ -3502,10 +3502,22 @@ static void pour_cuts(const struct pcb *b, const struct pcb_region *r,
 
 		for (size_t k = 0; p->placed && p->fp && k < p->fp->npad; k++) {
 			struct pcb_spot sp;
+			struct pcb_disk d;
 			int n = pcb_net_of(b, q, k);
 			double t[4];
 
 			pcb_spot(b, p, k, &sp);
+			// No area of another net under a screw's head or washer,
+			// on the outer layers.
+			if (r->area && n != r->net &&
+			    (r->layer == 0 || r->layer + 1 == (int)b->nlayer) &&
+			    pcb_keepout(b, p, k, &d)) {
+				const double at[4] = { d.x, d.y, d.x, d.y };
+
+				if (boxes_meet(at, d.r, c)) {
+					pg_disk(s, d.x, d.y, d.r);
+				}
+			}
 			t[0] = sp.x - (sp.w / 2);
 			t[1] = sp.y - (sp.h / 2);
 			t[2] = sp.x + (sp.w / 2);

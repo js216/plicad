@@ -30,8 +30,13 @@ A hole a screw goes through says
 .B keep
 K, the diameter of its head or washer: a circle of diameter K round
 the hole keeps the courtyards of the parts of both sides off, and the
-vias, whatever their nets; a hole without keep keeps nothing but its
-copper clear.
+vias, whatever their nets; and on the outer layers, the top and the
+bottom, where the head and the washer sit, it keeps off the tracks and
+the areas of every net but the hole's own: the router takes it as an
+obstacle for them, an area is cut round it, and
+.IR pcbcheck (1)
+faults a track found there, naming the hole.
+A hole without keep keeps nothing but its copper clear.
 The pads of one name are one pin and join inside the part.
 The courtyard keeps the parts of its side off: no two courtyards on
 one side may overlap.

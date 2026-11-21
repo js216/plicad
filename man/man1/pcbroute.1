@@ -202,6 +202,10 @@ pass NET WAY of THING, from the box of THING out to the edge, away from
 WAY) is taken by no track of the net, as if it were copper of another
 net with no clearance to keep; a connection of the lock with a track in
 it is made anew.
+So is the keep-out of a hole a screw goes through
+.RI ( pcbfp (5):
+keep K), on the top and the bottom, to every net but the hole's own: no
+track of another net runs under the screw's head or washer.
 A connection with no way is a fault, and each pass statement of its
 net is named after the net's faults; the net named is the one whose
 connection got stuck, the first net of a pair too when it is routed for
