@@ -452,6 +452,10 @@ int pcb_on_layer(const struct pcb *b, int n, struct pcb_end a,
 // The statement on LAYER PIN PIN whose first pin is the pin of pad k of
 // part q, or NULL: the pad is joined by the track of that statement.
 const struct pcb_stmt *pcb_on_from(const struct pcb *b, size_t q, size_t k);
+// The same of every pad at once, t[q][k], made in one pass over the
+// statements; freed by pcb_free_on_table.
+const struct pcb_stmt ***pcb_on_table(const struct pcb *b);
+void pcb_free_on_table(const struct pcb *b, const struct pcb_stmt ***t);
 // The keep-out of pad k of part q, a hole a screw goes through: its
 // center and radius on the board; returns 0 if it has none.
 int pcb_keepout(const struct pcb *b, const struct pcb_part *q, size_t k,

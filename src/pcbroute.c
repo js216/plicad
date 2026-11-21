@@ -220,6 +220,9 @@ struct router {
 	struct pcb_lib *lib;
 	const char *scope;
 	int **padnet;
+	// Of each pad, the on or path statement whose track joins it
+	// (pcb_on_from), or NULL.
+	const struct pcb_stmt ***onfrom;
 	// The window: cell (i, j) is at ((x0 + i) cell + ox, (y0 + j) cell +
 	// oy), the grid laid through the center of the pad a connection
 	// leaves, the window about the middle of the section routed; every
@@ -4052,7 +4055,7 @@ static int to_viafree(const struct router *rt, size_t l)
 			 -1 :
 			 part_of_key(rt, k->net, k->b, &pad);
 
-	return q >= 0 && pcb_on_from(&rt->b, (size_t)q, pad) != NULL;
+	return q >= 0 && rt->onfrom[q][pad] != NULL;
 }
 
 // Whether a connection of net n from pad key to its via, its plane or
@@ -4358,8 +4361,7 @@ static void region_faults(struct router *rt)
 				       part_of_key(rt, v->net,
 						   rt->b.link[v->link].a, &k);
 
-		if (q < 0 || rt->b.net[v->net].plane < 0 ||
-		    pcb_on_from(&rt->b, (size_t)q, k) ||
+		if (q < 0 || rt->b.net[v->net].plane < 0 || rt->onfrom[q][k] ||
 		    pcb_region_at(&rt->b, v->net, -1, v->x, v->y,
 				  (v->dia / 2) - SNAP)) {
 			continue;
@@ -4382,7 +4384,7 @@ static void region_faults(struct router *rt)
 
 			pcb_spot(&rt->b, p, k, &sp);
 			if (n < 0 || rt->b.net[n].plane < 0 || sp.layer >= 0 ||
-			    pcb_on_from(&rt->b, q, k) ||
+			    rt->onfrom[q][k] ||
 			    pcb_region_at(&rt->b, n, -1, sp.x, sp.y,
 					  (sp.w / 2) - SNAP)) {
 				continue;
@@ -4515,7 +4517,7 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 		return 1;
 	}
 	pcb_spot(&rt->b, vp.q, e->pad, &vp.s);
-	if (vp.s.layer < 0 || pcb_on_from(&rt->b, e->part, e->pad)) {
+	if (vp.s.layer < 0 || rt->onfrom[e->part][e->pad]) {
 		// A hole is on the plane already; the first pin of an on
 		// statement is joined by its track.
 		return 1;
@@ -4643,7 +4645,7 @@ static int link_in_region(const struct router *rt, long l)
 				 -1;
 
 		if (q >= 0 && rt->b.net[v->net].plane >= 0 &&
-		    !pcb_on_from(&rt->b, (size_t)q, k) &&
+		    !rt->onfrom[q][k] &&
 		    !pcb_region_at(&rt->b, v->net, -1, v->x, v->y,
 				   (v->dia / 2) - SNAP)) {
 			return 0;
@@ -5741,6 +5743,7 @@ static int pass(const struct pcb_run *r)
 		return 1;
 	}
 	no_place(rt);
+	rt->onfrom = pcb_on_table(&rt->b);
 	rt->padnet = (int **)pcb_alloc((rt->b.npart + 1) * sizeof *rt->padnet);
 	ours = block_copper(rt);
 	rt->ours = ours;
@@ -5822,6 +5825,7 @@ static int pass(const struct pcb_run *r)
 	free(rt->told);
 	free(rt->done);
 	free(rt->slost);
+	pcb_free_on_table(&rt->b, rt->onfrom);
 	pcb_index_free(&rt->b);
 	pcb_free(&rt->b);
 	free(rt);

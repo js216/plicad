@@ -3716,6 +3716,93 @@ const struct pcb_stmt *pcb_on_from(const struct pcb *b, size_t q, size_t k)
 	return NULL;
 }
 
+// Gives the pads of part p.part of the pin of p statement st in t, but
+// those that have one.
+static void on_mark(const struct pcb *b, const struct pcb_stmt ***t,
+		    struct pcb_end p, const struct pcb_stmt *st)
+{
+	const struct fp *f = b->part[p.part].fp;
+
+	for (size_t k = 0; k < f->npad; k++) {
+		if (!t[p.part][k] &&
+		    !strcmp(f->pad[k].name, f->pad[p.pad].name)) {
+			t[p.part][k] = st;
+		}
+	}
+}
+
+const struct pcb_stmt ***pcb_on_table(const struct pcb *b)
+{
+	const struct pcb_stmt ***t = pcb_alloc((b->npart + 1) * sizeof *t);
+	struct pcb_end *via = pcb_alloc((b->nstmt + 1) * sizeof *via);
+	struct pcb_end *pin = NULL;
+	int *ok = NULL;
+	size_t nvia = 0;
+	int most = 0;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		size_t np = b->part[q].fp ? b->part[q].fp->npad : 0;
+
+		t[q] = pcb_alloc((np + 1) * sizeof **t);
+		memset((void *)t[q], 0, (np + 1) * sizeof **t);
+	}
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *v = &b->stmt[i];
+
+		most = v->n > most ? v->n : most;
+		if (!strcmp(v->w[0], "via") && v->n == 3 &&
+		    pcb_pin(b, v->w[1], &via[nvia])) {
+			nvia++;
+		}
+	}
+	pin = pcb_alloc(((size_t)most + 1) * sizeof *pin);
+	ok = pcb_alloc(((size_t)most + 1) * sizeof *ok);
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		int on = !strcmp(st->w[0], "on") && st->n == ON_WORDS;
+		long n = st->n >= 2 ? net_named(b, st->w[1]) : -1;
+		int path = !strcmp(st->w[0], "path") && st->n >= 4 && n >= 0 &&
+			   b->net[n].plane >= 0;
+		int named = 0;
+		int other = 0;
+
+		if (!on && !path) {
+			continue;
+		}
+		for (int j = 2; j < st->n; j++) {
+			ok[j] = pcb_pin(b, st->w[j], &pin[j]);
+			other = other || (ok[j] && !capacitor(b, pin[j].part));
+			for (size_t u = 0; ok[j] && !named && u < nvia; u++) {
+				named = same_pin(b, via[u], pin[j]) ? j : 0;
+			}
+		}
+		for (int j = 2; j < st->n; j++) {
+			if (named ? j != named && ok[j] :
+				    other && ok[j] &&
+					    capacitor(b, pin[j].part)) {
+				on_mark(b, t, pin[j], st);
+			}
+		}
+		if (!named && on && ok[2] &&
+		    !(ok[3] && capacitor(b, pin[3].part) &&
+		      !capacitor(b, pin[2].part))) {
+			on_mark(b, t, pin[2], st);
+		}
+	}
+	free(via);
+	free(pin);
+	free(ok);
+	return t;
+}
+
+void pcb_free_on_table(const struct pcb *b, const struct pcb_stmt ***t)
+{
+	for (size_t q = 0; t && q < b->npart; q++) {
+		free((void *)t[q]);
+	}
+	free((void *)t);
+}
+
 // Checks the on statements: on LAYER NET, of a signal layer and a net
 // with no plane; on LAYER PIN PIN, of a signal layer and two pins of
 // one net.  A copy's statement is told of its source's alone.
