@@ -1294,10 +1294,35 @@ static void edge_gap(struct check *ck, const struct pcb_piece *a)
 	}
 }
 
-// Each net one piece; a net that waits whole for parts not placed (of no
-// plane) may be in pieces.
+// Whether item i counts for the pieces of net k: a pad, track or via of
+// it.
+static int of_net(const struct check *ck, size_t i, size_t k)
+{
+	const struct pcb_piece *it = &ck->items[i];
+
+	return it->net == (int)k && it->rect + (it->r > 0) != 0;
+}
+
+// Each net one piece, else the first copper apart from its largest
+// piece (of the most items, the first on a tie) told; a net that waits
+// whole for parts not placed (of no plane) may be in pieces.
 static void check_pieces(struct check *ck)
 {
+	size_t *size = NULL;
+	size_t nroot = 0;
+
+	for (size_t i = 0; i < ck->nitems; i++) {
+		size_t r = find(ck, i);
+
+		nroot = r >= nroot ? r + 1 : nroot;
+	}
+	size = pcb_alloc((nroot + 1) * sizeof *size);
+	for (size_t i = 0; i < ck->nitems; i++) {
+		if (ck->items[i].net >= 0 &&
+		    of_net(ck, i, (size_t)ck->items[i].net)) {
+			size[find(ck, i)]++;
+		}
+	}
 	for (size_t k = 0; k < ck->b.nnet; k++) {
 		size_t root = (size_t)-1;
 
@@ -1305,14 +1330,16 @@ static void check_pieces(struct check *ck)
 			continue;
 		}
 		for (size_t i = 0; i < ck->nitems; i++) {
+			if (of_net(ck, i, k) &&
+			    (root == (size_t)-1 ||
+			     size[find(ck, i)] > size[root])) {
+				root = find(ck, i);
+			}
+		}
+		for (size_t i = 0; root != (size_t)-1 && i < ck->nitems; i++) {
 			const struct pcb_piece *it = &ck->items[i];
 
-			if (it->net != (int)k || it->rect + (it->r > 0) == 0) {
-				continue;
-			}
-			if (root == (size_t)-1) {
-				root = find(ck, i);
-			} else if (find(ck, i) != root) {
+			if (of_net(ck, i, k) && find(ck, i) != root) {
 				char msg[MSG_LEN];
 
 				(void)snprintf(msg, sizeof msg,
@@ -1324,6 +1351,7 @@ static void check_pieces(struct check *ck)
 			}
 		}
 	}
+	free(size);
 }
 
 // No piece of two nets: the first short told.
