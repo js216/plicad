@@ -297,6 +297,14 @@ struct pcb {
 	const char *group;
 	char **sec_name, **sec_text;
 	size_t nsec;
+	// Of each section read, whether it is current: each block its round
+	// places whole stands in it as that block's section has it now (0
+	// not told yet, 1 current, 2 not); nsec_now of them.
+	int *sec_now;
+	size_t nsec_now;
+	// The parts are placed in this run (pcbplace): a block whose place
+	// leans on the parts of the group laid out is not seen in its round.
+	int placing;
 };
 
 // A pad as it stands on the board: its center, its size along x and y,
@@ -309,14 +317,16 @@ struct pcb_spot {
 
 // The footprint library of a run: the directories of the footprints of
 // each library (-L LIB, LIB/footprints), and the footprints read so far,
-// by name, which every board read shares; and whether a read has told
-// the faults of the source, which each pass reads anew.
+// by name, which every board read shares; whether a read has told the
+// faults of the source, which each pass reads anew; and whether the
+// program places the parts (pcb, placing).
 struct pcb_lib {
 	char **dir;
 	size_t ndir;
 	struct fp **fp;
 	size_t nfp;
 	int told;
+	int placing;
 };
 // Adds the footprints of the library at path to l.
 void pcb_add_lib(struct pcb_lib *l, const char *path);
@@ -381,7 +391,8 @@ long pcb_block_stmt(const struct pcb *b, const char *name);
 int pcb_fixed_in(const struct pcb *b, const char *group);
 // Whether the round of block g sees block o (pcb(5), Blocks): the
 // places on the board of both are known before the round, neither holds
-// the other, and no block holding o that the round sees holds it.
+// the other, no block holding o that the round sees holds it, and, of a
+// board read placing (placing), o's place leans on no part of g.
 int pcb_sees(const struct pcb *b, const char *g, const char *o);
 // The statement that places part k: a place or fix statement naming it
 // (the last), else one placing a group of it whole (the first), or NULL.

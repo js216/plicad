@@ -4228,7 +4228,7 @@ int main(int argc, char **argv)
 	static const char usage[] =
 		"usage: pcbcheck [-l] [-r] [-L LIB]... board.pcb < board.lock";
 	struct check ctx;
-	struct pcb_lib lib = { NULL, 0, NULL, 0, 0 };
+	struct pcb_lib lib = { NULL, 0, NULL, 0, 0, 0 };
 	int i = 1;
 	int lengths = 0;
 	int room = 0;

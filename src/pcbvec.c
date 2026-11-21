@@ -401,7 +401,7 @@ int main(int argc, char **argv)
 		"< board.lock";
 	struct pcb b;
 	struct vec_out v = { &b, NULL, NULL, 1, 0, NULL, NULL, 0, 0, NULL };
-	struct pcb_lib lib = { NULL, 0, NULL, 0, 0 };
+	struct pcb_lib lib = { NULL, 0, NULL, 0, 0, 0 };
 	const char *group = NULL;
 	int i = 1;
 

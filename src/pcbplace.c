@@ -2655,6 +2655,23 @@ static size_t keep_parts(struct placer *pl, int *kept, int *done)
 				changed = 1;
 			}
 		}
+		for (size_t k = 0; k < pl->b.npart; k++) {
+			if (!kept[k] && !pl->b.part[k].outside) {
+				pl->b.part[k].placed = 0;
+			}
+		}
+		// A part the lock has where it is not clear now, of a part
+		// placed since or of a block seen anew, is placed anew: the
+		// lock never keeps a place that faults.
+		for (size_t k = 0; !changed && k < pl->b.npart; k++) {
+			char why[WHY_LEN];
+
+			if (kept[k] && !is_fixed(pl, k) &&
+			    !clear_on(pl, k, why, sizeof why)) {
+				kept[k] = 0;
+				changed = 1;
+			}
+		}
 	}
 	for (size_t k = 0; k < pl->b.npart; k++) {
 		if (!kept[k] && !pl->b.part[k].outside) {
@@ -2719,9 +2736,9 @@ static void place_all(struct placer *pl, int *done)
 	}
 }
 
-// Tells each part not placed, and each that stays as it was, kept or
-// fixed, and is not clear: it is not moved.
-static void tell_unplaced(struct placer *pl, const int *kept)
+// Tells each part not placed, and each fixed that is not clear: it is
+// not moved.
+static void tell_unplaced(struct placer *pl)
 {
 	for (size_t k = 0; k < pl->b.npart; k++) {
 		const struct pcb_part *p = &pl->b.part[k];
@@ -2735,12 +2752,11 @@ static void tell_unplaced(struct placer *pl, const int *kept)
 		}
 		if (p->placed && in_scope(pl, k) && pl->block_of[k] < 0 &&
 		    pl->stmt_of[k] >= 0 &&
-		    (kept[k] ||
-		     !strcmp(pl->b.stmt[pl->stmt_of[k]].w[0], "fix")) &&
+		    !strcmp(pl->b.stmt[pl->stmt_of[k]].w[0], "fix") &&
 		    !clear_why(pl, k, why, sizeof why)) {
 			pcb_error(&pl->b, pl->b.stmt[pl->stmt_of[k]].line,
-				  "%s (%s), %s, is not clear: %s", p->name,
-				  pcb_ref(p), kept[k] ? "kept" : "fixed", why);
+				  "%s (%s), fixed, is not clear: %s", p->name,
+				  pcb_ref(p), why);
 		}
 	}
 }
@@ -2793,7 +2809,7 @@ static int pass(const struct pcb_run *r)
 	block_roots(pl);
 	nfixed = keep_parts(pl, kept, done);
 	place_all(pl, done);
-	tell_unplaced(pl, kept);
+	tell_unplaced(pl);
 	if (pl->all->verbose) {
 		(void)fprintf(
 			stderr,
@@ -2811,7 +2827,7 @@ static int pass(const struct pcb_run *r)
 
 int main(int argc, char **argv)
 {
-	struct pcb_lib lib = { NULL, 0, NULL, 0, 0 };
+	struct pcb_lib lib = { NULL, 0, NULL, 0, 0, 1 };
 	struct across all = { 0, NULL, 0 };
 	struct pcb_run r = { NULL, &lib, NULL, NULL, stdout, &all };
 	int i = 1;

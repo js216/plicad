@@ -31,9 +31,12 @@ reads the board source,
 .IR pcb (5),
 its netlist and footprints and the lock on stdin, and writes the lock
 with every part placed.
-A part keeps its place if the statement that placed it is unchanged and
-the parts it is placed against kept theirs; every other part is placed
-anew among the others as they stand, which nothing moves.
+A part keeps its place if the statement that placed it is unchanged,
+the parts it is placed against kept theirs and it stands clear there
+of what the round places and sees now; every other part is placed anew
+among the others as they stand, which nothing moves.
+So a place in the lock that a fault names (a neighbor moved onto it)
+is made anew by the next run: no lock is kept that a run cannot mend.
 Placement is best effort
 .RI ( pcb (5)):
 the same source and lock need not give the same places, and later
@@ -105,9 +108,9 @@ A part kept in the lock past the outline or in a cutout, but for one
 rule edge excepts, is placed anew; so no place off the board is
 written but a fixed part's, where the mechanics put it, which pcbcheck
 faults.
-What is not moved, a part fixed or kept from the lock or a block fixed
-by its root, and comes on another part or a keep-out, is a fault: its
-line and both parts.
+What is not moved, a part fixed or a block fixed by its root, and
+comes on another part or a keep-out, is a fault: its line and both
+parts.
 A place statement of no form of
 .IR pcb (5),
 or a fix or place statement whose rot is not 0, 90, 180 or 270,

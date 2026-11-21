@@ -6956,7 +6956,7 @@ static int pass(const struct pcb_run *r)
 
 int main(int argc, char **argv)
 {
-	struct pcb_lib lib = { NULL, 0, NULL, 0, 0 };
+	struct pcb_lib lib = { NULL, 0, NULL, 0, 0, 0 };
 	struct across all = { 0 };
 	struct pcb_run r = { NULL, &lib, NULL, NULL, stdout, &all };
 	int i = 1;

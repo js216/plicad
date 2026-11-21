@@ -1055,7 +1055,20 @@ or of a block whose place is known, as that block's section has it);
 or if the section of the round round it (the board's, or its block's,
 whose place is known) holds its root placed by the root's statement as
 it is now, from a run before (the block stands with its root at the
-origin of its section, moved, unturned, to that place).
+origin of its section, moved, unturned, to that place), and that
+section is current: every block that round places whole stands in it
+as the block's own section has it now.
+A block laid out anew since the round round ran (its parts moved in its
+section) so leaves the places of all the blocks of that round unknown,
+until the round round has run again: no round sees a neighbor where it
+stood before its neighbors moved.
+In the placer's rounds (pcbplace(1)) a block whose place leans on the
+parts the round places is not seen there: one whose root, or the root
+of a block holding it, is placed against a part, pin or group of the
+round's group, or against a part whose place so leans (a part of a
+block that leans, or of no block, placed against one); its place in the
+lock is from those parts' places before.
+The router's round, which places nothing, sees it where it stands.
 A block's round whose own place is so known sees every other block
 whose place is known, that holds it or is in it no more and is no copy
 nor in one (a copy is made anew from its source after it), the largest
