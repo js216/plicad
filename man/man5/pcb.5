@@ -688,7 +688,16 @@ inside the part, and, of the router, that PIN2 ends with no via to the
 plane, by any pad of its pin; pcbcheck(1) faults a PIN its copper does not
 join to PIN2's, as any pad not joined to the rest.
 A via statement of other words, or a DIST that is no such length, is a
-fault.
+fault; so is one of a pin with no via to turn, its net with no plane and
+no on statement laying it on another layer (on LAYER NET of its net or
+on LAYER PIN PIN of the pin):
+.PP
+.nf
+ps.neg.u: ps.pcb:332: via ps.neg.u.3 left: ps.neg.u.3 has no via to turn: a
+    via statement turns a pad's via to its net's plane, and net -15V has
+    none; a via to another layer is made by on LAYER PIN PIN
+.fi
+.PP
 A pad has one such via for all its connections; a hole needs none.
 A connection to the copper of its net laid already ends on that
 copper where it lies on the connection's layer, a pad, a hole or a

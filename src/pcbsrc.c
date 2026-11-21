@@ -4501,6 +4501,29 @@ static void read_via_by(struct pcb *b, const struct pcb_stmt *st)
 	}
 }
 
+// Whether pin p, of net n, has a via for a via statement to turn: its
+// net has a plane, or an on statement may lay its connection on a layer
+// its pad is not on (on LAYER NET of n, or on LAYER PIN PIN of p).
+static int via_to_turn(const struct pcb *b, struct pcb_end p, int n)
+{
+	for (size_t i = 0; n >= 0 && b->net[n].plane < 0 && i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		struct pcb_end o = { 0, 0 };
+
+		if (strcmp(st->w[0], "on") != 0) {
+			continue;
+		}
+		if ((st->n == ON_WORDS - 1 &&
+		     !strcmp(st->w[2], b->net[n].name)) ||
+		    (st->n == ON_WORDS &&
+		     ((pcb_pin(b, st->w[2], &o) && same_pin(b, o, p)) ||
+		      (pcb_pin(b, st->w[3], &o) && same_pin(b, o, p))))) {
+			return 1;
+		}
+	}
+	return n < 0 || b->net[n].plane >= 0;
+}
+
 static void read_vias(struct pcb *b)
 {
 	for (size_t i = 0; i < b->nown; i++) {
@@ -4537,6 +4560,18 @@ static void read_vias(struct pcb *b)
 				  "down, and the distance of the via from the "
 				  "pad's center, in mm (above 0, below %g)",
 				  (double)VIA_DIST_MAX);
+		} else if (pcb_pin(b, st->w[1], &p) &&
+			   !via_to_turn(b, p, pcb_net_of(b, p.part, p.pad))) {
+			char *all = pcb_words(st->w, st->n);
+
+			pcb_error(b, st->line,
+				  "%s: %s has no via to turn: a via statement "
+				  "turns a pad's via to its net's plane, and "
+				  "net %s has none; a via to another layer is "
+				  "made by on LAYER PIN PIN",
+				  all, st->w[1],
+				  b->net[pcb_net_of(b, p.part, p.pad)].name);
+			free(all);
 		}
 	}
 }
