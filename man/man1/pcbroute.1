@@ -70,6 +70,11 @@ pads and statements are as they were, and told again: made anew from
 the same copper it would stand where it stands.
 A pad on a layer where a region of its net holds its middle is in the
 pour there, and gets no via.
+Last, each segment of a connection's track of the round (not a neck,
+and not a block's) that lies whole on a piece of an area of its net on
+its layer, as laid, is taken off: the area joins what it joined, and
+the rest of the track ends in the area (pcb(5)); a block's round does
+so only for an area of its own things.
 Copper of no connection in the round's section (of a lock made by
 hand, or by an older program) goes, of every net, a plane's too: the
 round makes its copper anew, so no neck or via of its own pad from

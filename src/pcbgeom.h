@@ -88,6 +88,19 @@ int pcb_track_keepout(const struct pcb *b, const struct pcb_piece *p,
 // that may be narrower than the connections of its pad, as wide as
 // pcb_neck_width says and held to that alone.
 int pcb_is_neck(const struct pcb *b, long l);
+// Whether area l of b is laid in the round read: of the board's, any;
+// of a block's, one of things all of the block (another is the board's,
+// where what crosses it may cut it).
+int pcb_zone_here(const struct pcb *b, size_t l);
+// The area of its own net, of the copper a laid (pcb_areas), here
+// (pcb_zone_here), that a
+// segment of track t lies on whole, its width and all, in one piece the
+// area keeps; its index into *j; or NULL.  The area joins what the
+// segment joins, so the segment doubles it.  A neck, a pad's to its via
+// or plane, is none.
+const struct pcb_region *pcb_track_zoned(const struct pcb *b,
+					 const struct pcb_area *a,
+					 const struct pcb_track *t, size_t *j);
 
 // The index of a board's copper by place, b->index: a grid of cells
 // over the board, each listing the pads, the segments of tracks and the

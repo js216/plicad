@@ -11,6 +11,7 @@ enum { BOX = 4, BOX_XY = 2 * BOX };
 // Beyond what any rule reaches past the copper, in mm: a mask opening
 // past its pad, a drill's wall inside its ring.
 #define REACH 1.0
+#define ZONE_STEP 0.05 // The least step along a track that tests it in a zone.
 
 // The piece of pad k of placed part q, but for its net (-1).
 static struct pcb_piece pad_shape(const struct pcb *b, size_t q, size_t k)
@@ -964,6 +965,62 @@ int pcb_piece_legal(const struct pcb *b, const struct pcb_piece *p, int edge,
 	return 1;
 }
 
+// Whether the segment s, w wide, lies whole in piece p of the set c: a
+// disk of its width at every step of half its width along it.
+static int seg_in_piece(const struct pg_set *c, long p, const double *s,
+			double w)
+{
+	double len = hypot(s[2] - s[0], s[3] - s[1]);
+	int n = 1 + (int)(len / fmax(w / 2, ZONE_STEP));
+
+	for (int k = 0; k <= n; k++) {
+		double x = s[0] + ((s[2] - s[0]) * k / n);
+		double y = s[1] + ((s[3] - s[1]) * k / n);
+
+		if (pg_piece_at(c, x, y) != p || !pg_holds(c, x, y, w / 2)) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+int pcb_zone_here(const struct pcb *b, size_t l)
+{
+	const struct pcb_region *r = &b->region[l];
+	size_t n = b->group ? strlen(b->group) : 0;
+
+	for (size_t k = 0; b->group && k < r->nthing; k++) {
+		if (strncmp(r->thing[k], b->group, n) != 0 ||
+		    r->thing[k][n] != '.') {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+const struct pcb_region *pcb_track_zoned(const struct pcb *b,
+					 const struct pcb_area *a,
+					 const struct pcb_track *t, size_t *j)
+{
+	for (*j = 1; !pcb_is_neck(b, t->link) && *j < t->n; (*j)++) {
+		const double *s = t->xy + (2 * *j) - 2;
+
+		for (size_t l = 0; l < b->nregion; l++) {
+			long p = b->region[l].net == t->net &&
+					 b->region[l].layer == t->layer &&
+					 a[l].kept && pcb_zone_here(b, l) ?
+				 pg_piece_at(&a[l].cut, s[0], s[1]) :
+				 -1;
+
+			if (p >= 0 && a[l].kept[p] &&
+			    seg_in_piece(&a[l].cut, p, s, t->w)) {
+				return &b->region[l];
+			}
+		}
+	}
+	return NULL;
+}
+
 int pcb_link_legal(const struct pcb *b, long l, int edge, struct pcb_breach *br)
 {
 	for (size_t i = 0; i < b->ntrack; i++) {
@@ -995,6 +1052,7 @@ void pcb_breach_text(const struct pcb_breach *br, char *buf, size_t n)
 	} else if (!strcmp(br->rule, "strip")) {
 		(void)snprintf(buf, n, "runs where %s lets none at %.3f %.3f",
 			       br->what, br->at[0], br->at[1]);
+
 	} else {
 		(void)snprintf(buf, n,
 			       "comes %.3f mm from %s at %.3f %.3f, under "

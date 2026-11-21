@@ -281,6 +281,23 @@ For each unplaced statement it prints a note, and one for each net that
 waits for its parts: a net of a plane is checked among its placed pads
 alone, any other is not routed yet and may be in pieces; notes are not
 faults.
+A track of a connection (not a neck) that lies whole, its width and
+all, on one piece of an area of its own net on its layer, as the area
+is laid, is a fault: the area joins it already, so the copper is
+doubled; it names the net, the layer, the area's statement and line,
+and the place of the segment:
+.PP
+.RS
+.nf
+outputs.pcb: net -9V: a track on top lies on the zone of its own
+    net, line 373 (area -9V on top over power.neg9.reg.out ...),
+    which joins it already: copper doubled at 178.638 -70.728
+.fi
+.RE
+.PP
+A track may end in a piece of an area of its net on its layer.
+A block judged alone counts only an area of its own things; another is
+the board's, laid in the board's round.
 It prints a note, too, for each two tracks of one net on one layer that
 run side by side, the one doubling the other: a segment of each, the two
 parallel and their copper closer than the narrower one's width apart,

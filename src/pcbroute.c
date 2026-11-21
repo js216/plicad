@@ -1838,6 +1838,52 @@ static void tell_illegal(struct router *rt, const struct conn *cn,
 // of keys ka and kb, and the connection, if its copper is legal
 // (pcb_link_legal, as pcbcheck(1) holds it); returns it, or -1, and the
 // fault in stuck, if it is not.
+// Takes off each segment of a connection's track, of this round, that
+// lies on a zone of its net as laid (pcb_track_zoned): the zone joins
+// the copper on either side of it, which ends in the zone, so the
+// segment would double it; the rest of the track stays, in pieces.
+static void unzone(struct router *rt)
+{
+	struct pcb_area *a = pcb_areas(&rt->b, 0);
+	size_t k = 0;
+
+
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		struct pcb_track *t = &rt->b.track_[i];
+		struct pcb_track rest = *t;
+		size_t j = 0;
+
+		// A block's copper is as its section has it.
+		if (t->link < 0 ||
+		    ((size_t)t->link >= rt->ours &&
+		     (size_t)t->link < rt->nkept) ||
+		    !pcb_track_zoned(&rt->b, a, t, &j)) {
+			continue;
+		}
+		// Segment j goes: the points after it make a track of their
+		// own, looked at in its turn.
+		rest.n = t->n - j;
+		rest.xy = pcb_alloc(2 * rest.n * sizeof *rest.xy);
+		memcpy(rest.xy, t->xy + (2 * j), 2 * rest.n * sizeof *rest.xy);
+		t->n = j;
+		rt->b.track_ = pcb_grow(rt->b.track_, rt->b.ntrack,
+					sizeof *rt->b.track_);
+		rt->b.track_[rt->b.ntrack++] = rest;
+		i--;
+	}
+	// The pieces of fewer than two points go.
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		if (rt->b.track_[i].n < 2) {
+			free(rt->b.track_[i].xy);
+		} else {
+			rt->b.track_[k++] = rt->b.track_[i];
+		}
+	}
+	rt->b.ntrack = k;
+	pcb_index_stale(&rt->b);
+	pcb_free_areas(&rt->b, a);
+}
+
 static int add_link_track(struct router *rt, const struct conn *cn,
 			  const char *ka, const char *kb, struct path all)
 {
@@ -6931,6 +6977,7 @@ static int pass(const struct pcb_run *r)
 		by_faults(rt);
 	}
 	region_faults(rt);
+	unzone(rt);
 	for (size_t l = rt->nkept; l < rt->b.nlink; l++) {
 		nfresh += rt->b.link[l].net >= 0;
 	}

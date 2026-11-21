@@ -144,6 +144,7 @@ struct check {
 	// The block checked alone, or NULL for the whole board.
 	const char *group;
 	int bare; // Of the board, whose section the lock has not yet.
+	struct pcb_area *areas; // The areas as laid.
 };
 
 static void add(struct check *ck, struct pcb_piece it)
@@ -2102,14 +2103,36 @@ static int on_tee(const struct pcb *b, const struct track_end *te)
 	return 0;
 }
 
+// Whether the end te of a track is in a piece of a zone of its net on
+// its layer, as laid: a track cut where it would double its zone
+// (pcb_track_zoned) ends there.
+static int in_zone(const struct check *ck, const struct track_end *te)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t l = 0; ck->areas && l < b->nregion; l++) {
+		long p = b->region[l].net == te->net &&
+				 b->region[l].layer == te->layer &&
+				 ck->areas[l].kept && pcb_zone_here(b, l) ?
+			 pg_piece_at(&ck->areas[l].cut, te->p.x, te->p.y) :
+			 -1;
+
+		if (p >= 0 && ck->areas[l].kept[p]) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Whether the end te of a track ends where a route may: in its own plane
-// on the plane's layer (a neck), at a via of its net, on a pad
+// on the plane's layer (a neck) or a zone of its net there, at a via of its net, on a pad
 // (on_pad), on a fork (on_fork), or at a tee (on_tee).
 static int end_ok(const struct check *ck, const struct track_end *te)
 {
 	const struct pcb *b = &ck->b;
 
-	if (pcb_region_at(b, te->net, te->layer, te->p.x, te->p.y, 0)) {
+	if (pcb_region_at(b, te->net, te->layer, te->p.x, te->p.y, 0) ||
+	    in_zone(ck, te)) {
 		return 1;
 	}
 	for (size_t v = 0; v < b->nvia; v++) {
@@ -2566,6 +2589,34 @@ static int placed_elsewhere(const struct pcb *b, const struct pcb_part *p)
 		}
 	}
 	return 0;
+}
+
+// No track of a connection lies on a zone of its own net on its layer:
+// the zone joins its copper already, so the track doubles it
+// (pcb_track_zoned).
+static void check_zoned(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+		size_t j = 0;
+		const struct pcb_region *z =
+			own_track(ck, t) ? pcb_track_zoned(b, ck->areas, t, &j) :
+					   NULL;
+		char msg[MSG_LEN];
+
+		if (!z) {
+			continue;
+		}
+		(void)snprintf(msg, sizeof msg,
+			       "net %s: a track on %s lies on the zone of its "
+			       "own net, line %d (%s), which joins it "
+			       "already: copper doubled",
+			       b->net[t->net].name, b->layer[t->layer].name,
+			       z->line, z->by);
+		fault(ck, msg, t->xy[(2 * j) - 2], t->xy[(2 * j) - 1]);
+	}
 }
 
 // Every part placed by a current statement.
@@ -4665,6 +4716,7 @@ static int check_round(const char *file, struct pcb_lib *lib, FILE *lock,
 	if (!ctx.bare) {
 		// A block alone does not tell the board's planes.
 		pcb_regions(&ctx.b, !group);
+		ctx.areas = pcb_areas(&ctx.b, 0);
 		gather(&ctx);
 		check_copper(&ctx);
 		check_links(&ctx);
@@ -4678,6 +4730,7 @@ static int check_round(const char *file, struct pcb_lib *lib, FILE *lock,
 		check_closed(&ctx);
 		check_on(&ctx);
 		check_tracks(&ctx);
+		check_zoned(&ctx);
 		check_silk(&ctx);
 		check_parts(&ctx);
 		check_outline(&ctx);
@@ -4715,6 +4768,7 @@ static int check_round(const char *file, struct pcb_lib *lib, FILE *lock,
 						  1, 0, 0);
 		}
 	}
+	pcb_free_areas(&ctx.b, ctx.areas);
 	free_check(&ctx);
 	ctx.faults |= ctx.b.failed;
 	pcb_free(&ctx.b);
