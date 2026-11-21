@@ -752,7 +752,20 @@ faults each that does not, with where it is fixed and where the block
 puts it.
 The two groups must be of the same parts (the same names past the
 group, of the same footprints) on nets that match one to one, pad for
-pad (a net of both, as a supply, matches itself).
+pad (a net of both, as a supply, matches itself); but a net that leaves
+both blocks (it has pads outside the source, and its twin outside the
+copy) is matched pad for pad alone: the copy's pad may be on another net
+than the source's, and two pads of one net of the source on two nets of
+the copy, as the enable resistor of a converter goes to +5V in one copy
+and to +3.3V in another.
+Each connection of the copper copied is then on the net of its pad in
+the copy.
+A statement of the source naming such a net by name (width NET, on
+LAYER NET, area NET, path NET, pass NET) is renamed to the copy's net of
+the twin of the first of its pads in the source, the order of the
+netlist; one naming pins (width PIN PIN, path, fork, on LAYER PIN PIN)
+names their twins, and so their nets.
+A net wholly inside the blocks must match one to one.
 A fault, each told once, names the statement: the two not of the same
 parts or nets (the first part or pad that differs); a SOURCE that is
 no block, or is or holds a copy (a copy is of a block that is none);

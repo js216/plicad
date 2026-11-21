@@ -2325,6 +2325,16 @@ static void groups_fault(struct alike *al)
 
 // Maps the nets of the pads of part tw[0] of the source to those of its
 // twin tw[1] of the copy, or tells to why where they differ.
+static int leaves(const struct pcb *b, int n, const char *group)
+{
+	for (size_t j = 0; n >= 0 && j < b->net[n].nend; j++) {
+		if (!of_group(b->part[b->net[n].end[j].part].name, group)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 static void twin_nets(struct alike *al, const size_t tw[2])
 {
 	const struct pcb *b = al->b;
@@ -2334,10 +2344,15 @@ static void twin_nets(struct alike *al, const size_t tw[2])
 	for (size_t p = 0; !*al->why && f && p < f->npad; p++) {
 		int ns = pcb_net_of(b, tw[0], p);
 		int nc = pcb_net_of(b, tw[1], p);
+		// A net that leaves both blocks is matched pad for pad: the
+		// copy's may be another net than the source's, the first pad's
+		// naming it in the statements.
+		int out = leaves(b, ns, al->cp->src) && leaves(b, nc, al->cp->group);
 
 		if ((ns < 0) != (nc < 0) ||
-		    (ns >= 0 && ((net[ns] >= 0 && net[ns] != nc) ||
-				 (al->back[nc] >= 0 && al->back[nc] != ns)))) {
+		    (ns >= 0 && !out &&
+		     ((net[ns] >= 0 && net[ns] != nc) ||
+		      (al->back[nc] >= 0 && al->back[nc] != ns)))) {
 			char *ks = pcb_pad_key(b, tw[0], p);
 			char *kc = pcb_pad_key(b, tw[1], p);
 
@@ -2348,9 +2363,9 @@ static void twin_nets(struct alike *al, const size_t tw[2])
 				       net_word(b, tw[1], p));
 			free(ks);
 			free(kc);
-		} else if (ns >= 0) {
+		} else if (ns >= 0 && net[ns] < 0) {
 			net[ns] = nc;
-			al->back[nc] = ns;
+			al->back[nc] = al->back[nc] < 0 ? ns : al->back[nc];
 		}
 	}
 }
@@ -2796,9 +2811,42 @@ static char *copy_ref(const struct pcb *b, const struct pcb_copy *cp,
 	return ref;
 }
 
+// The net in the copy of a record, the copper of a pad (link, pad) of
+// key the second word, or a track or via of the link before: the net of
+// the pad's twin, so a net matched pad for pad (twin_nets) is each
+// pad's own; -1 for the net map.
+static long twin_net(const struct pcb *b, struct pcb_copy *cp,
+		     const char *kind, const char *key)
+{
+	char *pin = NULL;
+	char *slash = NULL;
+	struct pcb_end at = { 0, 0 };
+	long n = -1;
+
+	if (!strcmp(kind, "track") || !strcmp(kind, "via")) {
+		return cp->link_net;
+	}
+	if (strcmp(kind, "link") != 0 && strcmp(kind, "pad") != 0) {
+		return -1;
+	}
+	pin = moved(cp, key);
+	slash = strchr(pin, '/');
+	if (slash) {
+		*slash = 0;
+	}
+	if (pcb_pin(b, pin, &at)) {
+		n = pcb_net_of(b, at.part, at.pad);
+	}
+	free(pin);
+	if (!strcmp(kind, "link")) {
+		cp->link_net = n;
+	}
+	return n;
+}
+
 // A line of a section of the source's lock, in the copy: its parts and
 // nets renamed; a part by its statement now and a net by its words now.
-static void copy_line(const struct pcb *b, const struct pcb_copy *cp,
+static void copy_line(const struct pcb *b, struct pcb_copy *cp,
 		      const struct pcb_stmt *r, FILE *f)
 {
 	char **w = r->w;
@@ -2810,6 +2858,7 @@ static void copy_line(const struct pcb *b, const struct pcb_copy *cp,
 		return;
 	}
 	if (!strcmp(w[0], "net") && n >= 3) {
+		cp->link_net = -1;
 		copy_net(b, cp, w, f);
 		return;
 	}
@@ -2820,10 +2869,13 @@ static void copy_line(const struct pcb *b, const struct pcb_copy *cp,
 	}
 	for (int i = 0; i < n; i++) {
 		char *t = NULL;
+		long twin = i == 1 && n > 2 ? twin_net(b, cp, w[0], w[2]) : -1;
 
 		// A pad's designator: its part's in the copy.
 		if (!strcmp(w[0], "pad") && i == 3 && n == PAD_WORDS + 3) {
 			t = copy_ref(b, cp, w[2]);
+		} else if (twin >= 0) {
+			t = pcb_strdup(b->net[twin].name);
 		} else if (i && i <= last) {
 			t = in_copy(b, cp, w[i]);
 		} else {
@@ -2836,7 +2888,7 @@ static void copy_line(const struct pcb *b, const struct pcb_copy *cp,
 }
 
 // The text of a section of the source's lock, in the copy.
-static char *copy_text(const struct pcb *b, const struct pcb_copy *cp,
+static char *copy_text(const struct pcb *b, struct pcb_copy *cp,
 		       const char *text)
 {
 	char *out = NULL;
@@ -2888,12 +2940,14 @@ static const struct pcb_copy *copy_of(const struct pcb *b, const char *group)
 static int copy_lock(const struct pcb_run *r)
 {
 	struct pcb b;
-	const struct pcb_copy *cp = NULL;
+	struct pcb_copy *cp = NULL;
 	const char *group = r->group;
 	size_t n = 0;
 
 	pcb_read(&b, r->file, r->lib, r->in, NULL);
-	cp = copy_of(&b, group);
+	for (size_t i = 0; i < b.ncopy; i++) {
+		cp = !strcmp(b.copy[i].group, group) ? &b.copy[i] : cp;
+	}
 	for (size_t i = 0; i < b.nsec; i++) {
 		if (!strcmp(b.sec_name[i], group) ||
 		    of_group(b.sec_name[i], group)) {

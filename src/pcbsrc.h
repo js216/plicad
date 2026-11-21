@@ -189,6 +189,7 @@ struct pcb_copy {
 	char *group, *src;
 	int line, ok;
 	long *net;
+	long link_net; // Of the copy of a section: the net of the link last.
 	size_t *dup, ndup;
 	int *dup_line;
 };
