@@ -38,6 +38,7 @@ rule edge D [except PART...]
 rule railtrack L                     the longest track of a rail
 rule decap L                         the most copper from a decoupling
                                      capacitor to its pin
+rule probe D                         the open room round a test point
 footprint MPN FP                     the footprint of a part number
                                      (or of a type, for a part without)
 block GROUP                          a group of the schematic, laid
@@ -185,6 +186,8 @@ decap ps.pri.cspike.1 ps.xfmr.t.2 14.2
 .PP
 .IR pcbcheck (1)
 faults a decap statement that names no two pins and a length.
+Rule probe, the least room from the pad of a test point on the top to
+the courtyard of any other part there that is not flat (1.5).
 .PP
 A plane statement gives a net copper on a layer: layer NAME plane NET
 gives it the whole layer, and no other plane shares that layer.

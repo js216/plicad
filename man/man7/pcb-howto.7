@@ -200,6 +200,10 @@ A test point is for a probe: on the top, in open room, not under or
 against another part, never under a plug-in module.
 The note of its group in the schematic says so, so the layout of the
 group keeps it.
+Pcbcheck faults a test point on the bottom, one under another part's
+courtyard, and one whose pad is nearer than rule probe (1.5 mm) to the
+courtyard of a part that is not flat (another test point and a
+fiducial are flat); the fault names both parts.
 .SH BOARD AREA
 The board is not wasted: the blocks stand close together, each part
 next to what it serves.

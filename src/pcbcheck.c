@@ -38,6 +38,8 @@
 //   plane, a region or an area: no connection of it has more track than
 //   rule railtrack, and one with no plane, region or area has few pads
 //   close together;
+//   a test point is on the top, under no other part's courtyard and
+//   rule probe from every one that is not flat;
 //   no two courtyards on one side overlap, and no courtyard on either
 //   side, nor any via, comes into the keep-out of a hole (pcbfp(5)),
 //   whatever the nets;
@@ -86,7 +88,8 @@
 #define LOOSE_FEWEST 3
 #define PAIR_STEP 0.1 // The step along the second net of a pair, in mm.
 #define PAIR_SHARE 10 // A pair may run apart for one part in this many.
-#define TESTPOINT "testpoint" // The symbol of a test point.
+#define TESTPOINT "testpoint" // The symbol of a test point,
+#define TP_REF "TP" // and the designators of test points begin so.
 #define POWER "power" // The class of the rails, supplies and grounds.
 // A rail of more pads than this wants a plane, a region or an area.
 #define RAIL_PADS 6
@@ -3256,10 +3259,28 @@ static void paired(const struct check *ck)
 	}
 }
 
-// Whether part p is a test point: its symbol testpoint.
+// Whether part p is a test point: of the symbol testpoint, or a part
+// of one pad whose designator begins with TP (a symbol tpleft).
 static int is_testpoint(const struct pcb_part *p)
 {
-	return p->type && !strcmp(p->type, TESTPOINT);
+	return (p->type && !strcmp(p->type, TESTPOINT)) ||
+	       (p->fp && p->fp->npad == 1 && p->ref &&
+		!strncmp(p->ref, TP_REF, strlen(TP_REF)));
+}
+
+// Whether part p is flat, no obstacle to a probe: a test point, or a
+// part of contact pads alone (no paste, no hole: a fiducial).
+static int is_flat(const struct pcb_part *p)
+{
+	if (is_testpoint(p)) {
+		return 1;
+	}
+	for (size_t k = 0; k < p->fp->npad; k++) {
+		if (!p->fp->pad[k].nopaste || p->fp->pad[k].hole) {
+			return 0;
+		}
+	}
+	return 1;
 }
 
 // Whether net n is a rail: of class power, a supply or a ground.
@@ -3528,6 +3549,91 @@ static void check_rails(struct check *ck)
 	}
 }
 
+// The gap between boxes a and c, 0 where they meet.
+static double box_gap(const double a[4], const double c[4])
+{
+	double dx = fmax(0, fmax(c[0] - a[2], a[0] - c[2]));
+	double dy = fmax(0, fmax(c[1] - a[3], a[1] - c[3]));
+
+	return hypot(dx, dy);
+}
+
+// Faults test point q against part o of the top: its pad under o's
+// courtyard, or nearer it than rule probe.
+static void probe_room(struct check *ck, size_t q, size_t o)
+{
+	const struct pcb *b = &ck->b;
+	const struct pcb_part *p = &b->part[q];
+	const struct pcb_part *op = &b->part[o];
+	double c[4];
+	char msg[LONG_MSG_LEN];
+
+	pcb_court(op, c);
+	for (size_t k = 0; k < p->fp->npad; k++) {
+		struct pcb_spot s;
+		double box[4];
+		double gap = 0;
+
+		pcb_spot(b, p, k, &s);
+		box[0] = s.x - (s.w / 2);
+		box[1] = s.y - (s.h / 2);
+		box[2] = s.x + (s.w / 2);
+		box[3] = s.y + (s.h / 2);
+		gap = box_gap(box, c);
+		if (s.x > c[0] && s.x < c[2] && s.y > c[1] && s.y < c[3]) {
+			(void)snprintf(msg, sizeof msg,
+				       "test point %s lies under the courtyard "
+				       "of %s: no probe reaches it",
+				       label(ck, p), label(ck, op));
+		} else if (gap < b->probe - SLACK) {
+			(void)snprintf(msg, sizeof msg,
+				       "the courtyard of %s comes %.2f mm from "
+				       "the pad of test point %s, under rule "
+				       "probe %.2f: a probe needs open room "
+				       "round it",
+				       label(ck, op), gap, label(ck, p),
+				       b->probe);
+		} else {
+			continue;
+		}
+		fault(ck, msg, s.x, s.y);
+		return;
+	}
+}
+
+// Test points to probe: each on the top, its pad in open room, rule
+// probe from the courtyard of every other part of the top that is not
+// flat (is_flat), and under none (a plug-in module).
+static void check_probes(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+		char msg[LONG_MSG_LEN];
+
+		if (!p->placed || !p->fp || !is_testpoint(p)) {
+			continue;
+		}
+		if (p->bottom) {
+			(void)snprintf(msg, sizeof msg,
+				       "test point %s is on the bottom: a probe "
+				       "reaches it from the top",
+				       label(ck, p));
+			fault(ck, msg, p->x, p->y);
+			continue;
+		}
+		for (size_t o = 0; o < b->npart; o++) {
+			const struct pcb_part *op = &b->part[o];
+
+			if (o != q && op->placed && op->fp && !op->bottom &&
+			    !is_flat(op)) {
+				probe_room(ck, q, o);
+			}
+		}
+	}
+}
+
 // Prints the length of the tracks of each net and its vias.
 static void print_lengths(const struct pcb *b)
 {
@@ -3611,6 +3717,7 @@ int main(int argc, char **argv)
 	check_nets(&ctx);
 	check_rails(&ctx);
 	decaps(&ctx);
+	check_probes(&ctx);
 	notes(&ctx);
 	doubled(&ctx);
 	paired(&ctx);

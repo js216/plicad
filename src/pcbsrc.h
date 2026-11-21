@@ -230,6 +230,8 @@ struct pcb {
 	double railtrack;
 	// The most copper from a decoupling capacitor's pad to its pin.
 	double decap;
+	// The least room from a test point's pad to another part's courtyard.
+	double probe;
 	char **edge_except;
 	size_t nexcept;
 	struct pcb_layer *layer;
