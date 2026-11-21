@@ -202,8 +202,11 @@ struct draw {
 	// row in grid units, NO_ROW for none.
 	double foot[4];
 	double row_top;
-	// The box of the lines of the template, its frame, in points.
+	// The box of the lines of the template, its frame, and of those
+	// that span neither its width nor its height, its title block, in
+	// points; a title block with title[2] < title[0] is none.
 	double frame[4];
+	double title[4];
 };
 
 static void *xrealloc(void *p, size_t n)
@@ -1815,17 +1818,30 @@ static void sheet_text(struct draw *dr, const char *buf)
 	}
 }
 
-// Grows the frame of the sheet by the points of the line record s.
-static void frame_line(struct draw *dr, const char *s)
+// Grows the box b by the points of the line record s.
+static void line_box(double b[4], const char *s)
 {
 	double v[2] = { 0, 0 };
 	const char *end = s;
 
 	while (read_numbers(end, v, 2, &end) == 2) {
-		dr->frame[0] = fmin(dr->frame[0], v[0]);
-		dr->frame[1] = fmin(dr->frame[1], v[1]);
-		dr->frame[2] = fmax(dr->frame[2], v[0]);
-		dr->frame[3] = fmax(dr->frame[3], v[1]);
+		b[0] = fmin(b[0], v[0]);
+		b[1] = fmin(b[1], v[1]);
+		b[2] = fmax(b[2], v[0]);
+		b[3] = fmax(b[3], v[1]);
+	}
+}
+
+// Grows the title block by the line record s, unless it spans the
+// width or the height of the frame, a line of the border.
+static void title_line(struct draw *dr, const char *s)
+{
+	double b[4] = { FAR_PT, FAR_PT, -FAR_PT, -FAR_PT };
+	const double *f = dr->frame;
+
+	line_box(b, s);
+	if (b[2] - b[0] < f[2] - f[0] && b[3] - b[1] < f[3] - f[1]) {
+		line_box(dr->title, s);
 	}
 }
 
@@ -1839,8 +1855,8 @@ static void sheet(struct draw *dr, double room[4], double paper[2], int print)
 
 	room[0] = room[1] = room[2] = room[3] = 0;
 	dr->foot[0] = dr->foot[1] = dr->foot[2] = dr->foot[3] = 0;
-	dr->frame[0] = dr->frame[1] = FAR_PT;
-	dr->frame[2] = dr->frame[3] = -FAR_PT;
+	dr->frame[0] = dr->frame[1] = dr->title[0] = dr->title[1] = FAR_PT;
+	dr->frame[2] = dr->frame[3] = dr->title[2] = dr->title[3] = -FAR_PT;
 	paper[0] = paper[1] = 0;
 	if (!path) {
 		sch_die("%s: no sheet %s in the library", dr->sch.file,
@@ -1855,7 +1871,7 @@ static void sheet(struct draw *dr, double room[4], double paper[2], int print)
 
 		buf[strcspn(buf, "\n")] = 0;
 		if (!strncmp(buf, "line ", strlen("line "))) {
-			frame_line(dr, buf + strlen("line"));
+			line_box(dr->frame, buf + strlen("line"));
 		}
 		if (!strncmp(buf, "paper", strlen("paper")) &&
 		    read_numbers(buf + strlen("paper"), paper, 2, &end) == 2) {
@@ -1874,6 +1890,12 @@ static void sheet(struct draw *dr, double room[4], double paper[2], int print)
 			printf("line %.2f%s\n", LW, buf + 4);
 		} else {
 			sheet_text(dr, buf);
+		}
+	}
+	rewind(f);
+	while (fgets(buf, sizeof buf, f)) {
+		if (!strncmp(buf, "line ", strlen("line "))) {
+			title_line(dr, buf + strlen("line"));
 		}
 	}
 	(void)fclose(f);
@@ -2221,7 +2243,7 @@ struct note_row {
 // Whether a note's box of the row nr, in points of the drawing, is
 // clear of all that is drawn, room apart, and inside the room of the
 // row (in points of the drawing), or the foot of the sheet if its
-// group stands there: the wires and dots, the bodies of the parts and
+// group stands there, and off the title block: the wires and dots, the bodies of the parts and
 // the flags, all their text, and the other notes' boxes; the boxes of
 // its own row, which stand side by side, a point apart whatever the
 // room.
@@ -2239,7 +2261,14 @@ static int note_clear(struct draw *dr, const double nb[4],
 			(dr->foot[1] - dr->oy) / dr->sc,
 			(dr->foot[2] - dr->ox) / dr->sc,
 			(dr->foot[3] - dr->oy) / dr->sc };
+	const double t[4] = { (dr->title[0] - dr->ox) / dr->sc,
+			      (dr->title[1] - dr->oy) / dr->sc,
+			      (dr->title[2] - dr->ox) / dr->sc,
+			      (dr->title[3] - dr->oy) / dr->sc };
 
+	if (boxes_meet(nb, t)) {
+		return 0;
+	}
 	if ((nb[0] < r[0] || nb[1] < r[1] || nb[2] > r[2] || nb[3] > r[3]) &&
 	    (!foot || nb[0] < f[0] || nb[1] < f[1] || nb[2] > f[2] ||
 	     nb[3] > f[3])) {
@@ -2755,6 +2784,8 @@ static void write_part(struct draw *dr, const struct sch_part *q,
 }
 
 static void to_foot(struct draw *dr);
+static void clear_title(struct draw *dr, const double room[4],
+			const double e[4]);
 
 // Warns if the drawing, with the margin extent gives it, is longer on
 // axis a than the room of the sheet, both in points: it is centered in
@@ -2796,6 +2827,7 @@ static void write_vec(struct draw *dr)
 	}
 	dr->ox = (room[0] + room[2]) / 2 - (e[0] + e[2]) / 2 * GRID * dr->sc;
 	dr->oy = (room[1] + room[3]) / 2 - (e[1] + e[3]) / 2 * GRID * dr->sc;
+	clear_title(dr, room, e);
 	to_foot(dr);
 	for (size_t k = 0; k < dr->sch.nnet; k++) {
 		int any = net_wires(dr, k);
@@ -3148,6 +3180,94 @@ static void page_marks(struct draw *dr, struct marks *ms)
 	}
 }
 
+// The box of piece j of the polyline p, from its point j - 1, in points
+// of the drawing.
+static void seg_box(const struct poly *p, size_t j, double w[4])
+{
+	const int *a = &p->xy[(2 * j) - 2];
+	const int *b = &p->xy[2 * j];
+
+	w[0] = fmin(a[0], b[0]) * GRID;
+	w[1] = fmin(a[1], b[1]) * GRID;
+	w[2] = fmax(a[0], b[0]) * GRID;
+	w[3] = fmax(a[1], b[1]) * GRID;
+}
+
+// Grows need, the shifts left, down, right and up that take the box b
+// of the drawing (in its points), with the margin of extent, out of the
+// title block; returns whether b needs one.
+static int title_need(const struct draw *dr, const double b[4], double need[4])
+{
+	const double *t = dr->title;
+	double mx = 3 * GRID * dr->sc;
+	double my = 2 * GRID * dr->sc;
+	double g[4] = { dr->ox + (b[0] * dr->sc) - mx,
+			dr->oy + (b[1] * dr->sc) - my,
+			dr->ox + (b[2] * dr->sc) + mx,
+			dr->oy + (b[3] * dr->sc) + my };
+	int across = g[0] < t[2] && t[0] < g[2];
+	int up = g[1] < t[3] && t[1] < g[3];
+
+	if (up) {
+		need[0] = fmax(need[0], g[2] - t[0]);
+		need[2] = fmax(need[2], t[2] - g[0]);
+	}
+	if (across) {
+		need[1] = fmax(need[1], g[3] - t[1]);
+		need[3] = fmax(need[3], t[3] - g[1]);
+	}
+	return across && up;
+}
+
+// Moves the drawing, of extent e in grid units, the least way left,
+// down, right or up that takes all of it but the row at the bottom,
+// with its margin, out of the title block and keeps it in the room; if
+// no way does, it stays, and the check tells what crosses the block.
+static void clear_title(struct draw *dr, const double room[4],
+			const double e[4])
+{
+	struct marks ms = { NULL, 0, 0 };
+	double need[4] = { 0, 0, 0, 0 };
+	double u = GRID * dr->sc;
+	double fit[4] = { dr->ox + (e[0] * u) - room[0],
+			  dr->oy + (e[1] * u) - room[1],
+			  room[2] - dr->ox - (e[2] * u),
+			  room[3] - dr->oy - (e[3] * u) };
+	int in = 0;
+	int best = -1;
+
+	if (!(dr->title[2] > dr->title[0])) {
+		return;
+	}
+	page_marks(dr, &ms);
+	for (size_t k = 0; k < ms.n; k++) {
+		if (!in_row(dr, 0, ms.m[k].i)) {
+			in |= title_need(dr, ms.m[k].b, need);
+		}
+	}
+	for (size_t i = 0; i < dr->npolys; i++) {
+		for (size_t j = 1; !in_row(dr, 1, i) && j < dr->polys[i].n;
+		     j++) {
+			double w[4];
+
+			seg_box(&dr->polys[i], j, w);
+			in |= title_need(dr, w, need);
+		}
+	}
+	for (int k = 0; in && k < 4; k++) {
+		if (need[k] <= fit[k] + ROOM_SLACK &&
+		    (best < 0 || need[k] < need[best])) {
+			best = k;
+		}
+	}
+	if (best >= 0) {
+		double d = best < 2 ? -need[best] : need[best];
+
+		*(best % 2 ? &dr->oy : &dr->ox) += d;
+	}
+	free(ms.m);
+}
+
 static int is_flag(const struct draw *dr, const struct mark *m)
 {
 	return m->kind != MARK_NOTE && dr->sch.part[m->i].dev->shape->flag;
@@ -3477,22 +3597,39 @@ static int out_of_frame(const struct draw *dr, const double b[4], double xy[2])
 		p[2] > f[2] + ROOM_SLACK || p[3] > f[3] + ROOM_SLACK);
 }
 
+// Whether the box b of the drawing, in its points, crosses the title
+// block of the sheet, on the page; where, into xy.
+static int on_title(const struct draw *dr, const double b[4], double xy[2])
+{
+	const double *t = dr->title;
+	double p[4] = { fmax(t[0] + ROOM_SLACK, dr->ox + (b[0] * dr->sc)),
+			fmax(t[1] + ROOM_SLACK, dr->oy + (b[1] * dr->sc)),
+			fmin(t[2] - ROOM_SLACK, dr->ox + (b[2] * dr->sc)),
+			fmin(t[3] - ROOM_SLACK, dr->oy + (b[3] * dr->sc)) };
+
+	xy[0] = (p[0] + p[2]) / 2;
+	xy[1] = (p[1] + p[3]) / 2;
+	return p[2] >= p[0] && p[3] >= p[1];
+}
+
 // Tells each mark, and each wire, that stands out of the frame of the
-// sheet: a fault.
+// sheet or crosses its title block: a fault.
 static void check_frame(struct draw *dr, const struct marks *ms)
 {
 	char name[NAME_LEN];
 	double xy[2] = { 0, 0 };
 
 	for (size_t k = 0; k < ms->n; k++) {
-		if (!out_of_frame(dr, ms->m[k].b, xy)) {
+		int out = out_of_frame(dr, ms->m[k].b, xy);
+
+		if (!out && !on_title(dr, ms->m[k].b, xy)) {
 			continue;
 		}
 		mark_name(dr, &ms->m[k], name, sizeof name);
-		(void)fprintf(stderr,
-			      "%s:%d: %s stands out of the frame, at %.0f "
-			      "%.0f of page %d\n",
+		(void)fprintf(stderr, "%s:%d: %s %s, at %.0f %.0f of page %d\n",
 			      dr->sch.file, mark_line(dr, &ms->m[k]), name,
+			      out ? "stands out of the frame" :
+				    "crosses the title block",
 			      xy[0], xy[1], dr->sch.page);
 		dr->failed = 1;
 	}
@@ -3506,11 +3643,19 @@ static void check_frame(struct draw *dr, const struct marks *ms)
 			b[2] = fmax(b[2], p->xy[2 * j] * GRID);
 			b[3] = fmax(b[3], p->xy[(2 * j) + 1] * GRID);
 		}
-		if (p->n && out_of_frame(dr, b, xy)) {
+		int out = p->n && out_of_frame(dr, b, xy);
+
+		for (size_t j = 1; !out && j < p->n; j++) {
+			seg_box(p, j, b);
+			out = 2 * on_title(dr, b, xy);
+		}
+		if (out) {
 			(void)fprintf(stderr,
-				      "%s: a wire of %s stands out of the "
-				      "frame, at %.0f %.0f of page %d\n",
+				      "%s: a wire of %s %s, at %.0f %.0f of "
+				      "page %d\n",
 				      dr->sch.file, dr->sch.net[p->net].name,
+				      out == 1 ? "stands out of the frame" :
+						 "crosses the title block",
 				      xy[0], xy[1], dr->sch.page);
 			dr->failed = 1;
 		}
@@ -3529,13 +3674,9 @@ static void check_room(struct draw *dr)
 		const struct poly *p = &dr->polys[i];
 
 		for (size_t j = 1; j < p->n; j++) {
-			const int *a = &p->xy[(2 * j) - 2];
-			const int *b = &p->xy[2 * j];
-			double w[4] = { fmin(a[0], b[0]) * GRID,
-					fmin(a[1], b[1]) * GRID,
-					fmax(a[0], b[0]) * GRID,
-					fmax(a[1], b[1]) * GRID };
+			double w[4];
 
+			seg_box(p, j, w);
 			check_wire(dr, p, w);
 		}
 		check_texts(dr, &ms, p);

@@ -146,8 +146,13 @@ the room and its foot above the title block.
 A block placed of a part (sch(5)) and the part move as one, and so do
 a part joined by its flags alone and the part it was placed of.
 No wire runs between two blocks, so they move whole; the drawing then
-stands in the middle of the room, which keeps clear of the title
-block.
+stands in the middle of the room.
+The room is that of the sheet template less its title block, so if
+anything of the drawing, with its margin (see the warning below), but
+the row at the bottom meets the title block, the drawing moves the
+least way left, right, up or down that takes all of it off the block
+and keeps it in the room; if no way does, it stays, and what crosses
+the block is a fault.
 The row of the parts placed at the bottom takes no part in this: it
 moves whole, with its flags and wires, to the left end of the foot of
 the sheet template, in the middle of its height.
@@ -208,13 +213,14 @@ x.sch:108: the text of the supply -12V overlaps the text of the global SIG_PRESE
 .fi
 .PP
 Anything drawn out of the frame of the sheet (the box of the lines of
-its template) is a fault, by the line of its statement, a wire by its
-net; so is a row at the bottom taller than the foot of the sheet, by
+its template), or across its title block, is a fault, by the line of
+its statement, a wire by its net; so is a row at the bottom taller than the foot of the sheet, by
 the line of its first part:
 .PP
 .nf
 x.sch:90: the row at the bottom stands 80 pt tall, over the 24 pt of the foot of the sheet, page 1
 x.sch:94: the ground GND stands out of the frame, at 46 -2 of page 1
+x.sch:95: the ground GND crosses the title block, at 931 29 of page 1
 .fi
 .PP
 .PP
@@ -284,5 +290,5 @@ It stands in the middle of the room, so one longer than the room
 reaches past it by half the difference at each end: into the border
 of the sheet, or down beside the title block, where the row at the
 bottom stands.
-Nothing need be wrong: what stands out of the frame, or too near
-another thing, is a fault of its own.
+Nothing need be wrong: what stands out of the frame, crosses the
+title block or stands too near another thing is a fault of its own.
