@@ -852,6 +852,11 @@ routes none of it and drops its copper from the lock, and
 .IR pcbcheck (1)
 does not fault it for being in pieces.  A plane net still gets a via
 at each placed pad, since each via joins the plane on its own.
+A group so left off inside a block (ref10m.fctl.jx, in block
+ref10m.fctl) is no part of the block: its parts stand nowhere, in the
+block's round, in its section of the lock or in the rounds round it,
+the block is laid out and placed whole without them, and their nets
+wait as any other's.
 .I pcbcheck
 notes the group and each such net.
 .SS Blocks

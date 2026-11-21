@@ -2218,9 +2218,12 @@ static void read_blocks(struct placer *pl)
 		}
 		read_block(pl, st);
 	}
+	// A part an unplaced statement leaves off stands nowhere, so in no
+	// block: the block is laid out without it.
 	for (size_t k = 0; k < pl->b.npart; k++) {
 		pl->block_of[k] = -1;
-		for (size_t b = 0; b < pl->nblocks; b++) {
+		for (size_t b = 0; !pl->b.part[k].unplaced && b < pl->nblocks;
+		     b++) {
 			if (of_group(pl->b.part[k].name, pl->blocks[b].group)) {
 				pl->block_of[k] = (long)b;
 			}
