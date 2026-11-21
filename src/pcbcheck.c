@@ -1474,9 +1474,9 @@ static int of_net(const struct check *ck, size_t i, size_t k)
 	return it->net == (int)k && it->rect + (it->r > 0) != 0;
 }
 
-// Each net one piece, else the first copper apart from its largest
-// piece (of the most items, the first on a tie) told; a net that waits
-// whole for parts not placed (of no plane) may be in pieces.
+// Each net one piece, else each piece apart from its largest (of the
+// most items, the first on a tie) told by its first copper; a net that
+// waits whole for parts not placed (of no plane) may be in pieces.
 static void check_pieces(struct check *ck)
 {
 	size_t *size = NULL;
@@ -1508,19 +1508,21 @@ static void check_pieces(struct check *ck)
 				root = find(ck, i);
 			}
 		}
+		// Each piece apart, by its first copper: a size of none marks
+		// a piece told.
 		for (size_t i = 0; root != (size_t)-1 && i < ck->nitems; i++) {
 			const struct pcb_piece *it = &ck->items[i];
+			char msg[MSG_LEN];
 
-			if (of_net(ck, i, k) && find(ck, i) != root) {
-				char msg[MSG_LEN];
-
-				(void)snprintf(msg, sizeof msg,
-					       "net %s: %s is not joined to "
-					       "the rest",
-					       ck->b.net[k].name, it->what);
-				fault(ck, msg, it->ax, it->ay);
-				break;
+			if (!of_net(ck, i, k) || find(ck, i) == root ||
+			    !size[find(ck, i)]) {
+				continue;
 			}
+			size[find(ck, i)] = 0;
+			(void)snprintf(msg, sizeof msg,
+				       "%s is not joined to the rest of net %s",
+				       it->what, ck->b.net[k].name);
+			fault(ck, msg, it->ax, it->ay);
 		}
 	}
 	free(size);

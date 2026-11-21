@@ -72,9 +72,11 @@ The tools cut each later zone round the earlier ones by the rule, so
 the fault tells of copper not laid by them; a whole layer's plane
 shares its layer with no other zone.
 .PP
-Each net must be one piece (a net in pieces is told once, by its first
-pad, track or via apart from its largest piece, the one of the most
-copper) and no piece may hold two nets; copper of two
+Each net must be one piece (each piece apart from its largest, the one
+of the most copper, is told on a line of its own, by its first pad,
+track or via, which the line begins with: ps.inverter.ctl.rg1 (R102)
+is not joined to the rest of net ps.inverter.ctl.g1, so a grep of a
+part finds it) and no piece may hold two nets; copper of two
 nets keeps the clearance (a via, its ring a disk of its diameter,
 spans every layer: it keeps the clearance from every pad, track and
 via of another net on each, the top, the inner layers and the bottom,
