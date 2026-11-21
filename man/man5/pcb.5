@@ -107,6 +107,9 @@ unplaced GROUP			   its parts not on the board yet
 ref PART|GROUP SIDE [ALIGN] [rot 90] [size H]
                                    its designator by its courtyard
                                    (a group's: of each of its parts)
+ref PART at DX DY [rot R] [size H] of PART
+                                   its designator at that point of the
+                                   second's frame
 text TEXT at X Y [size H] [bottom]   text on the silkscreen
 note TEXT                            for the readers
 .fi
@@ -493,6 +496,16 @@ refsize by default), in the stroke font of
 .IR vec (5),
 its pen 0.15 of H wide (0.12 mm at 0.8), its box grown by the
 descender for a text that has one.
+ref PART at DX DY [rot R] [size H] of THING puts the middle of the
+designator's text at the point DX DY of THING's frame, a part (the
+part itself, or another), turned and mirrored with it as the points of
+a track's or an area's poly are, and turned R more (0, 90, 180 or
+270): the text reads along THING's x axis turned so, rightward or
+upward, never upside down; laid exactly, with no search, and checked
+as every designator is (pcbcheck(1)).
+It is the form for copying a reference board's designators placed
+freely, by their middles taken into THING's frame; one of a group, or
+of a THING with no place, is as if not said.
 A ref statement of a group holds for each part of the group (its name
 the group's, or the group's and a dot and more) that has no ref
 statement of its own; of two groups, the narrower's holds; a word that

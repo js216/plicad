@@ -1805,7 +1805,26 @@ int pcb_side_by_side(const struct pcb_track *t, const struct pcb_track *u,
 static int ref_words(char **w, int n)
 {
 	int k = 3;
+	char *e = NULL;
 
+	if (n >= 7 && !strcmp(w[2], "at")) {
+		// ref PART at DX DY [rot R] [size H] of THING
+		(void)strtod(w[3], &e);
+		k = *e ? n : 5;
+		(void)strtod(w[4], &e);
+		k = *e ? n : k;
+		if (k + 1 < n && !strcmp(w[k], "rot")) {
+			long r = strtol(w[k + 1], &e, DECIMAL);
+
+			k = *e || r < 0 || r >= TURN || r % QUARTER ? n : k + 2;
+		}
+		if (k + 1 < n && !strcmp(w[k], "size")) {
+			double h = strtod(w[k + 1], &e);
+
+			k = *e || h < REF_MIN || h > REF_MAX ? n : k + 2;
+		}
+		return k + 2 == n && !strcmp(w[k], "of");
+	}
 	if (n < 3 ||
 	    (strcmp(w[2], "above") != 0 && strcmp(w[2], "below") != 0 &&
 	     strcmp(w[2], "left") != 0 && strcmp(w[2], "right") != 0)) {
@@ -1819,7 +1838,6 @@ static int ref_words(char **w, int n)
 		k += 2;
 	}
 	if (k + 1 < n && !strcmp(w[k], "size")) {
-		char *e = NULL;
 		double h = strtod(w[k + 1], &e);
 
 		if (*e || h < REF_MIN || h > REF_MAX) {
@@ -2260,7 +2278,9 @@ static void statement(struct pcb *b, const struct pcb_stmt *st,
 	} else if (!strcmp(w[0], "ref") && !ref_words(w, n)) {
 		pcb_error(b, st->line,
 			  "ref PART|GROUP above|below|left|right "
-			  "[start|middle|end] [rot 90] [size 0.5 to 0.8]");
+			  "[start|middle|end] [rot 90] [size 0.5 to 0.8], or "
+			  "ref PART at DX DY [rot 0|90|180|270] [size H] of "
+			  "PART");
 	} else {
 		keep_stmt(b, st);
 	}
@@ -6527,6 +6547,30 @@ static void take_place(struct silk *sk, const struct place *at, int bottom)
 	d->side[d->n++] = bottom;
 }
 
+// The place at, its size set, of the designator text of ref PART at DX
+// DY [rot R] [size H] of THING: its middle at the point of THING's
+// frame, turned with THING (mirrored too on the bottom, which keeps it
+// reading upward); 0 if THING is no part placed, or the statement is of
+// a group, not of the part named.
+static int ref_framed(const struct pcb *b, const struct pcb_stmt *rs,
+		      const char *name, const char *text, struct place *at)
+{
+	long t = part_named(b, rs->w[rs->n - 1]);
+	long r = !strcmp(rs->w[5], "rot") ? strtol(rs->w[6], NULL, DECIMAL) : 0;
+	struct pcb_pt c = { 0, 0 };
+
+	if (t < 0 || !b->part[t].placed || strcmp(rs->w[1], name) != 0) {
+		return 0;
+	}
+	c = pcb_part_pt(&b->part[t], strtod(rs->w[3], NULL),
+			strtod(rs->w[4], NULL));
+	at->rot = (int)(((b->part[t].rot + r) / QUARTER) % 2);
+	place_dims(at, text);
+	at->x = c.x - (at->w / 2);
+	at->y = c.y - (at->h / 2);
+	return 1;
+}
+
 // Places the designators that a ref statement says where; returns the
 // number of the rest, in order.
 static size_t refs_by_statement(struct silk *sk, size_t *order)
@@ -6549,14 +6593,21 @@ static size_t refs_by_statement(struct silk *sk, size_t *order)
 			order[nrule++] = q;
 			continue;
 		}
-		pcb_court(p, c);
 		at->size = ref_size(b, rs);
-		at->rot = ref_turned(rs);
-		place_dims(at, ref);
-		ref_at(rs->w[2], ref_align(rs), c,
-		       (struct dims){ at->w, at->h }, ra);
-		at->x = ra[0];
-		at->y = ra[1];
+		if (!strcmp(rs->w[2], "at")) {
+			if (!ref_framed(b, rs, p->name, ref, at)) {
+				order[nrule++] = q;
+				continue;
+			}
+		} else {
+			pcb_court(p, c);
+			at->rot = ref_turned(rs);
+			place_dims(at, ref);
+			ref_at(rs->w[2], ref_align(rs), c,
+			       (struct dims){ at->w, at->h }, ra);
+			at->x = ra[0];
+			at->y = ra[1];
+		}
 		take_place(sk, at, p->bottom);
 		sk->has[q] = 1;
 	}
