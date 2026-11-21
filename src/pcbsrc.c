@@ -3703,15 +3703,22 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_region *r,
 	struct pg_set on = { NULL, 0, 0 };
 	struct pg_set less = { NULL, 0, 0 };
 	double e = r->area ? b->edge : PCB_PLANE_INSET;
-	const double in[4] = { b->board[0] + e, b->board[1] + e,
-			       b->board[2] - e, b->board[3] - e };
+	// A block laid out alone stands in its own frame, where the
+	// outline and the cutouts are not.
+	int alone = b->group && !b->onboard;
+	const double in[4] = { alone ? -OUT : b->board[0] + e,
+			       alone ? -OUT : b->board[1] + e,
+			       alone ? OUT : b->board[2] - e,
+			       alone ? OUT : b->board[3] - e };
 	double c[4];
 
 	pour_shape(b, r, &shape);
 	pg_box(&edge, in, 0);
 	on = pg_op(&shape, &edge, PG_COMMON);
 	set_box(&on, c);
-	pour_cutouts(b, e, &less);
+	if (!alone) {
+		pour_cutouts(b, e, &less);
+	}
 	pour_cuts(b, r, c, &less);
 	for (const struct pcb_region *o = b->region; r->area && o < r; o++) {
 		const struct pcb_area *d = &done[o - b->region];

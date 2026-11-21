@@ -725,6 +725,10 @@ static void join_same(struct edges *es)
 {
 	size_t m = 0;
 
+	// Of two empty sets there is no edge, and no array to sort.
+	if (!es->n) {
+		return;
+	}
 	qsort(es->e, es->n, sizeof *es->e, by_ends);
 	for (size_t i = 0; i < es->n; i++) {
 		if (m && pt_eq(es->e[m - 1].a, es->e[i].a) &&
