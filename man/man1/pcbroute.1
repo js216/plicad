@@ -133,6 +133,11 @@ of two pins (each pad 1 mm2 or less, an 0402 or 0603) has its pad on
 the plane's own layer relieved, cleared from the pour and joined to it
 by a neck out along the pad's longer side; any other pad on its
 plane's layer is in the pour.
+No pad joining the plane through its net's copper ends a track wider
+than that neck on such a small part's pad or on its neck, and one kept
+in the lock that does is made anew, so the pads heat alike as
+pcbcheck(1) holds them, by the one width both take
+.RI ( pcb_neck_width ).
 A net with pins on parts not placed yet (of an
 .B unplaced
 statement) waits whole: none of it is routed, and its copper leaves the

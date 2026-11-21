@@ -4400,6 +4400,22 @@ static void region_faults(struct router *rt)
 	}
 }
 
+// Whether a track w wide may end on pad key of net n, or on the copper
+// of its connection: not on the pad of a small part of two pins on a
+// plane whose other pad is on none, if wider than that pad's neck
+// (pcbcheck(1): the pads heat alike).
+static int heats_alike(const struct router *rt, int n, const char *key,
+		       double w)
+{
+	size_t k = 0;
+	long q = part_of_key(rt, n, key, &k);
+	int o = q >= 0 ? pcb_net_of(&rt->b, (size_t)q, 1 - k) : -1;
+
+	return q < 0 || !pcb_small_two_pin(&rt->b.part[q]) || o < 0 ||
+	       rt->b.net[o].plane >= 0 ||
+	       w <= pcb_neck_width(&rt->b, (size_t)q, k, n) + SNAP;
+}
+
 // Joins the pad of vp, of key, on its layer, by a track as wide as its
 // neck, to the nearest copper of its net that reaches the plane: a pad
 // with a via or a hole, or the copper of a via's connection, as a
@@ -4427,7 +4443,7 @@ static int join_plane(struct router *rt, const struct via_pad *vp,
 		k = pcb_pad_key(&rt->b, e->part, e->pad);
 		a.e = *e;
 		pcb_spot(&rt->b, &rt->b.part[e->part], e->pad, &a.s);
-		if (strcmp(k, key) != 0 &&
+		if (strcmp(k, key) != 0 && heats_alike(rt, n, k, cn.w) &&
 		    (a.s.layer < 0 ||
 		     (a.s.layer == cn.layer && has_link(rt, n, k, 0)))) {
 			add_aim(&am, a);
@@ -4435,7 +4451,8 @@ static int join_plane(struct router *rt, const struct via_pad *vp,
 		free(k);
 	}
 	for (size_t l = 0; l < rt->b.nlink; l++) {
-		if (rt->b.link[l].net == n && !decap_link(rt, l)) {
+		if (rt->b.link[l].net == n && !decap_link(rt, l) &&
+		    heats_alike(rt, n, rt->b.link[l].a, cn.w)) {
 			link_aims(rt, (long)l, &am, cn.layer);
 		}
 	}
@@ -5349,9 +5366,18 @@ static int keep_legal(struct router *rt)
 		struct pcb_breach br;
 
 		memset(&br, 0, sizeof br);
+		// A tee of a plane's net wider than the neck of the pad whose
+		// copper it ends on, a small part's that must heat alike, goes
+		// too.
+		int hot = n >= 0 && rt->b.link[l].tee &&
+			  rt->b.net[n].plane >= 0 &&
+			  !heats_alike(rt, n, rt->b.link[l].b,
+				       rt->b.link[l].w);
+
 		if (rt->kept[l] && n >= 0 &&
-		    !pcb_link_legal(&rt->b, (long)l, !alone(rt), &br) &&
-		    !(l >= rt->ours && block_on_block(rt, l, &br))) {
+		    (hot ||
+		     (!pcb_link_legal(&rt->b, (long)l, !alone(rt), &br) &&
+		      !(l >= rt->ours && block_on_block(rt, l, &br))))) {
 			rt->kept[l] = 0;
 			rip(rt, n, (long)l);
 			// Its net stays, for the fork, pair and tee kept with it.
