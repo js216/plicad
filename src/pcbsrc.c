@@ -1887,6 +1887,16 @@ static void st_rule(struct pcb *b, const struct pcb_stmt *st)
 		b->decap = v[0];
 	} else if (!strcmp(w[1], "probe") && n == 3) {
 		b->probe = v[0];
+	} else if (!strcmp(w[1], "refsize") && n == 3) {
+		b->refsize = v[0];
+		if (!(v[0] >= REF_MIN - EPS && v[0] <= REF_MAX + EPS)) {
+			pcb_error(
+				b, st->line,
+				"rule refsize %s: a designator's size, %.1f to "
+				"%.1f mm",
+				w[2], REF_MIN, REF_MAX);
+			b->refsize = REF_MAX;
+		}
 	} else if (!strcmp(w[1], "zonegap") && n == 3) {
 		b->zonegap = v[0];
 		b->zoneline = st->line;
@@ -1895,7 +1905,8 @@ static void st_rule(struct pcb *b, const struct pcb_stmt *st)
 	} else {
 		pcb_error(b, st->line,
 			  "rule clearance|track|via|viagap|maskweb|drillgap|"
-			  "planemargin|railtrack|decap|probe|zonegap|edge ...");
+			  "planemargin|railtrack|decap|probe|refsize|zonegap|"
+			  "edge ...");
 	}
 }
 
@@ -4650,6 +4661,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	b->railtrack = RAILTRACK;
 	b->decap = DECAP;
 	b->probe = PROBE;
+	b->refsize = REF_MAX;
 	b->zonegap = NAN;
 	// The project's own footprints come first: those next to the source.
 	fs.dir = (char **)pcb_alloc(fs.ndir * sizeof *fs.dir);
@@ -5135,15 +5147,15 @@ static const struct pcb_stmt *ref_of(const struct pcb *b, const char *name)
 }
 
 // The height of the designator of a ref statement: its size, or else
-// SILK_H.
-static double ref_size(const struct pcb_stmt *rs)
+// rule refsize's.
+static double ref_size(const struct pcb *b, const struct pcb_stmt *rs)
 {
 	for (int k = 3; k + 1 < rs->n; k++) {
 		if (!strcmp(rs->w[k], "size")) {
 			return strtod(rs->w[k + 1], NULL);
 		}
 	}
-	return SILK_H;
+	return b->refsize;
 }
 
 // Whether a ref statement turns its designator.
@@ -5204,7 +5216,8 @@ static void ref_at(const char *sd, int a, const double c[4], struct dims d,
 }
 
 enum {
-	RULE_SIZES = 4, // The sizes a designator by rule tries: 0.8 to 0.5.
+	RULE_SIZES = 4, // The sizes a designator by rule tries, at most:
+	// rule refsize, 0.8 at most, down by 0.1 to 0.5.
 	RULE_GAPS = 9, // The gaps it tries: SILK_GAP, out by 0.1 mm.
 	// The places at a size: 4 sides, 2 ways, each gap; at all sizes.
 	SIZE_PLACES = 8 * RULE_GAPS,
@@ -5239,20 +5252,25 @@ static void place_dims(struct place *q, const char *t)
 }
 
 // The places of a designator with no ref statement, in the order it
-// takes them: from full size down to 0.5 mm, at each size on the long
+// takes them: from full size, top (rule refsize), down by 0.1 mm to no
+// less than 0.5 mm, at each size on the long
 // sides first, then on the short ones; on either of a pair, its text
 // along the courtyard's long side (turned for a part taller than wide),
 // then the other way, and so as near the courtyard as fits, centered on
 // the side.  Returns their number.
-static size_t ref_places(const struct pcb_part *p, const char *ref,
+static size_t ref_places(const struct pcb_part *p, const char *ref, double top,
 			 struct place *o)
 {
 	double c[4];
 	int tall = 0;
+	int nz = 0;
 
 	pcb_court(p, c);
 	tall = c[3] - c[1] > c[2] - c[0];
-	for (int k = 0; k < RULE_PLACES; k++) {
+	while (nz < RULE_SIZES && top - (SILK_STEP * nz) > REF_MIN - EPS) {
+		nz++;
+	}
+	for (int k = 0; k < nz * SIZE_PLACES; k++) {
 		struct place *q = &o[k];
 		int side = k % 2;
 		int r = (k / (2 * RULE_GAPS)) % 2;
@@ -5262,7 +5280,7 @@ static size_t ref_places(const struct pcb_part *p, const char *ref,
 
 		int z = k / SIZE_PLACES;
 
-		q->size = SILK_H - (SILK_STEP * z);
+		q->size = top - (SILK_STEP * z);
 		q->rot = tall != r;
 		place_dims(q, ref);
 		if (across) {
@@ -5273,7 +5291,7 @@ static size_t ref_places(const struct pcb_part *p, const char *ref,
 			q->x = side ? c[2] + gap : c[0] - gap - q->w;
 		}
 	}
-	return RULE_PLACES;
+	return (size_t)nz * SIZE_PLACES;
 }
 
 // The box of a place, its pen round it.
@@ -5425,7 +5443,7 @@ static size_t refs_by_statement(struct silk *sk, size_t *order)
 			continue;
 		}
 		pcb_court(p, c);
-		at->size = ref_size(rs);
+		at->size = ref_size(b, rs);
 		at->rot = ref_turned(rs);
 		place_dims(at, ref);
 		ref_at(rs->w[2], ref_align(rs), c,
@@ -5449,7 +5467,7 @@ static void rank_by_room(const struct pcb *b, size_t *order, size_t nrule,
 
 	for (size_t i = 0; i < nrule; i++) {
 		const struct pcb_part *p = &b->part[order[i]];
-		size_t np = ref_places(p, p->ref, o);
+		size_t np = ref_places(p, p->ref, b->refsize, o);
 
 		room[order[i]] = 0;
 		for (size_t k = 0; k < np; k++) {
@@ -5477,7 +5495,7 @@ static void rank_by_room(const struct pcb *b, size_t *order, size_t nrule,
 static void ref_by_rule(struct silk *sk, size_t q, struct place *o)
 {
 	const struct pcb_part *p = &sk->b->part[q];
-	size_t np = ref_places(p, p->ref, o);
+	size_t np = ref_places(p, p->ref, sk->b->refsize, o);
 	size_t pick = np;
 
 	for (size_t k = 0; k < np; k++) {
@@ -5578,7 +5596,7 @@ struct pcb_strokes pcb_silk(const struct pcb *b)
 			sk.ref[sk.nref] = ref_text(b->part[q].ref, &sk.at[q], q,
 						   b->part[q].bottom);
 			sk.ref[sk.nref++].shrunk = sk.at[q].size <
-							   SILK_H - EPS &&
+							   b->refsize - EPS &&
 						   !ref_of(b, b->part[q].name);
 		}
 	}
@@ -5713,12 +5731,13 @@ static struct way way_of(const struct pcb *b, size_t q, const double t[4],
 	return w;
 }
 
-// The full-size place of the designator of part q by its courtyard c on
-// side sd, aligned a (ref_align), turned or not, as a box.
-static void full_box(const struct pcb_part *p, const double c[4], int sd, int a,
-		     int rot, double t[4])
+// The place at full size (rule refsize) of the designator of part q by
+// its courtyard c on side sd, aligned a (ref_align), turned or not, as
+// a box.
+static void full_box(const struct pcb *b, const struct pcb_part *p,
+		     const double c[4], int sd, int a, int rot, double t[4])
 {
-	struct place pl = { 0, 0, 0, 0, SILK_H, rot };
+	struct place pl = { 0, 0, 0, 0, b->refsize, rot };
 	double at[2];
 
 	place_dims(&pl, p->ref);
@@ -5743,7 +5762,7 @@ static struct way side_best(const struct pcb *b, size_t q, int sd,
 		double t[4];
 		struct way w = { 0, "" };
 
-		full_box(p, c, sd, am[i % 3], i / 3, t);
+		full_box(b, p, c, sd, am[i % 3], i / 3, t);
 		w = way_of(b, q, t, done);
 		if (best.n < 0 || w.n < best.n) {
 			best = w;
@@ -5760,7 +5779,7 @@ void pcb_ref_hint(const struct pcb *b, const struct pcb_strokes *ss, size_t q,
 	static const char *const aligns[] = { " start", "", " end" };
 	const struct pcb_part *p = &b->part[q];
 	struct texts done = others_done(b, ss, q);
-	struct place pl = { 0, 0, 0, 0, SILK_H, 0 };
+	struct place pl = { 0, 0, 0, 0, b->refsize, 0 };
 	struct way w[4];
 	int ba[4] = { 1, 1, 1, 1 };
 	int br[4] = { 0, 0, 0, 0 };

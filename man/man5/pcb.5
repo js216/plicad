@@ -40,6 +40,8 @@ rule decap L                         the most copper from a decoupling
                                      capacitor to its pin
 rule zonegap D                       the gap between zones of two nets
 rule probe D                         the open room round a test point
+rule refsize S                       the size of a designator, 0.5 to
+                                     0.8 (a reference's text)
 footprint MPN FP                     the footprint of a part number
                                      (or of a type, for a part without)
 block GROUP                          a group of the schematic, laid
@@ -418,8 +420,8 @@ sees); else it closes nothing there, and holds on the board.
 A ref statement puts a part's designator on a SIDE of its courtyard
 (above, below, left or right, at the gap the placer leaves), at the
 start (the left or top end), middle (the default) or end of that side,
-turned to read upward with rot 90, and H mm tall (0.5 to 0.8, 0.8 by
-default), in the stroke font of
+turned to read upward with rot 90, and H mm tall (0.5 to 0.8, rule
+refsize by default), in the stroke font of
 .IR vec (5),
 its pen 0.15 of H wide (0.12 mm at 0.8), its box grown by the
 descender for a text that has one.
@@ -428,7 +430,8 @@ the group's, or the group's and a dot and more) that has no ref
 statement of its own; of two groups, the narrower's holds; a word that
 names a part names the part, not a group, though it be one too.
 A designator with no ref statement takes the first place with room,
-centered on a side: from 0.8 mm down to 0.5 by 0.1; at each size on
+centered on a side: from rule refsize down by 0.1 mm to no less than
+0.5; at each size on
 the long sides of its courtyard, then the short ones; on each reading
 along the courtyard's long side (turned to read upward for a part
 taller than wide), then the other way; and so as near the courtyard as
@@ -440,9 +443,25 @@ cutouts); the designators with the fewest
 places clear (designators aside) choose first, each taking its room,
 and one with no room takes its first place, which
 .IR pcbcheck (1)
-tells; so does it each designator the rule makes smaller than 0.8 mm,
-which only a ref statement's size may ask for.
+tells; so does it each designator the rule makes smaller than rule
+refsize, which only a ref statement's size may ask for.
 Every program computes them alike, and no part moves for them.
+Rule refsize S, from 0.5 to 0.8 mm (0.8 by default), is the size of a
+designator: the size the rule tries first, the one a ref statement
+takes when it says none, and the one less than which the rule's is a
+fault.
+It is for a board that copies a reference board whose text is that
+small, and says so once, with a note beside it naming the reference;
+it is not for squeezing text onto a board with room:
+.PP
+.RS
+.nf
+note the designators of the reference board, 0.5 mm
+rule refsize 0.5
+.fi
+.RE
+.PP
+A rule refsize outside 0.5 to 0.8 is a fault, and the size is 0.8.
 .PP
 A statement place PART at DX DY [rot R] of PART is the form for
 copying a reference layout, a datasheet's or a proven board's, part for

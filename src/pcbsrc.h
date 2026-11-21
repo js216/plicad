@@ -234,6 +234,9 @@ struct pcb {
 	double decap;
 	// The least room from a test point's pad to another part's courtyard.
 	double probe;
+	// The size of a designator, which the rule tries first and a ref
+	// statement takes when it says none.
+	double refsize;
 	// The least gap between two zones of other nets on one layer: the
 	// planes, the regions of planes and the areas.
 	double zonegap;

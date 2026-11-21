@@ -151,6 +151,9 @@ The first places a movable block whole, too, by its root at the
 reference's offset from a part outside it (a screw, the MOSFET under
 a controller, a part of the block beside it).
 A layout of one's own is written in relations (of, from, near).
+A reference whose designators are smaller than 0.8 mm is copied with
+rule refsize at its size, once, a note beside it naming the reference;
+never to squeeze text onto a board with room.
 .SH LAYERS
 The top carries every signal and whatever else it can.
 On a board with inner layers, the first inner layer is ground, a plane,
