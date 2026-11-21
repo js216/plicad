@@ -292,11 +292,12 @@ struct router {
 	// and is not told, nor the net done.
 	int trial;
 	// The CPU time the round began at; whether it is past its budget,
-	// and then stops; the searches' steps, to look at the time; the
-	// connections made; and the two that took longest, their time and
-	// what they are.
+	// and then stops; its stage, and the stage it was in then; the
+	// searches' steps, to look at the time; the connections made; and
+	// the two that took longest, their time and what they are.
 	double t0;
 	int over;
+	const char *stage, *over_in;
 	unsigned pops;
 	size_t made;
 	double slow_t[2];
@@ -317,6 +318,7 @@ static int spent(struct router *rt)
 {
 	if (!rt->over && cpu() - rt->t0 > ROUND_BUDGET) {
 		rt->over = 1;
+		rt->over_in = rt->stage;
 	}
 	return rt->over;
 }
@@ -5037,6 +5039,11 @@ static void keep_links(struct router *rt, const int *fresh, size_t ours)
 		if (k < 0) {
 			continue;
 		}
+		if (spent(rt)) {
+			// Past the budget: kept as the lock has it.
+			rt->kept[l] = rt->own[l] = 1;
+			continue;
+		}
 		now = pcb_net_pads(&rt->b, (size_t)k, &np);
 		// A block's copper is kept as its lock has it, but for a via
 		// in no region of its plane, and copper not legal in this
@@ -5363,7 +5370,7 @@ static int keep_legal(struct router *rt)
 
 	// The blocks' copper first (from ours on): a block's that comes on
 	// the round's own copper, or on its parts, goes, not the round's.
-	for (size_t i = 0; i < rt->nkept; i++) {
+	for (size_t i = 0; i < rt->nkept && !spent(rt); i++) {
 		size_t l = (i + rt->ours) % rt->nkept;
 		int n = rt->b.link[l].net;
 		struct pcb_breach br;
@@ -5437,7 +5444,7 @@ static size_t route_all(struct router *rt, const int *order)
 // besides.  One that finds no way goes without, which pcbcheck(1) notes.
 static void decap_tracks(struct router *rt)
 {
-	for (size_t q = 0; q < rt->b.npart; q++) {
+	for (size_t q = 0; q < rt->b.npart && !spent(rt); q++) {
 		struct pcb_end e[2];
 		struct conn cn = { -1, NAN, 0 };
 		char *ka = NULL;
@@ -5671,12 +5678,13 @@ static void over_budget(struct router *rt, size_t left)
 			       k ? "; " : "", rt->slow[k], rt->slow_t[k]);
 	}
 	pcb_error(&rt->b, 0,
-		  "the round of %s took over %.0f s; %zu connections made, "
-		  "%zu nets not routed: a round is to take milliseconds: lay "
-		  "out smaller blocks, or say the way (path, pass, on) of the "
-		  "connections that search long: %s",
-		  rt->scope ? rt->scope : "the board", ROUND_BUDGET, rt->made,
-		  left, *slow ? slow : "none was slow alone");
+		  "the round of %s took over %.0f s, in its stage %s; %zu "
+		  "connections made, %zu nets not routed: a round is to take "
+		  "milliseconds: lay out smaller blocks, or say the way (path, "
+		  "pass, on) of the connections that search long: %s",
+		  rt->scope ? rt->scope : "the board", ROUND_BUDGET,
+		  rt->over_in, rt->made, left,
+		  *slow ? slow : "none was slow alone");
 }
 
 // Makes each net with a pad on a part of the round that has no place
@@ -5730,6 +5738,7 @@ static int pass(const struct pcb_run *r)
 	double stage[4] = { 0, 0, 0, 0 };
 
 	rt->t0 = cpu();
+	rt->stage = "keep";
 	rt->all = r->ctx;
 	rt->lib = r->lib;
 	rt->scope = r->group;
@@ -5785,12 +5794,15 @@ static int pass(const struct pcb_run *r)
 	drop_aside(rt);
 	net_order(rt, order);
 	stage[0] = cpu();
+	rt->stage = "vias";
 	decap_tracks(rt);
 	plane_vias(rt, order, 0);
 	on_vias(rt);
 	stage[1] = cpu();
+	rt->stage = "statement tracks";
 	stmt_tracks(rt);
 	stage[2] = cpu();
+	rt->stage = "free connections";
 	left = route_all(rt, order);
 	plane_vias(rt, order, 1);
 	stage[3] = cpu();
