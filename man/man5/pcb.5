@@ -72,6 +72,9 @@ on LAYER PIN PIN                     the two pins joined by a track
 decap PIN PIN L                      the copper allowed from a
                                      decoupling capacitor's pin to the
                                      pin it decouples
+hop NET under NET [on LAYER]         its connection crossing the
+hop PIN PIN under NET [on LAYER]     second net's track by a via each
+                                     side, the rest on its own layer
 area NET on LAYER over THING... [GAP]
                                      copper of the net filling the box
                                      of the things on a signal layer
@@ -545,6 +548,31 @@ one net is a fault.
 The lock tells the layer of every track, and the on statements of a
 net among the statements its copper was made from: a change makes the
 net's copper anew.
+.PP
+An on LAYER PIN PIN statement moves a whole connection, so it suits a
+connection that is short itself.
+A long connection that only has to cross a track takes a hop: hop NET
+under NET2 (of a net of two pads) or hop PIN PIN under NET2 keeps the
+connection between the two pins on its layer and crosses NET2's track
+by a via on each side of it, as near the track as the via rules allow,
+and the shortest run between the two vias on the other signal layer:
+the bottom for a connection on the top, else the top, or the layer of
+on LAYER added to the statement.
+The crossing is where the connection's way, found as if NET2's tracks
+were not there, first crosses one of them, after NET2 is routed; a pad
+with a plated hole is that end of the run itself, with no via.
+The agent says where to hop; the router never does.
+It is a fault, and the two pins are joined by no other connection, when
+that way crosses no track of NET2, when it finds no way even across
+NET2 (naming what is in the way), when a via has no room (naming what
+is in the way on that side), or when a piece of it breaks a rule:
+.PP
+.nf
+hop dsp.board.sw3.sc.A8 under dsp.board.sw1.sa.A5
+.fi
+.PP
+A connection with no way whose obstacle is a track names the hop
+before on LAYER PIN PIN among its answers.
 .PP
 An area statement fills a box of a signal layer with copper of a net,
 for current and for heat: the ground round a controller, the wide

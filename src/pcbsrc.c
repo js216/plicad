@@ -1003,6 +1003,12 @@ char *pcb_net_words(const struct pcb *b, size_t k)
 				pcb_net_of(b, at.part, at.pad) == (int)k;
 		} else if (!strcmp(st->w[0], "on") && st->n == ON_WORDS - 1) {
 			about = !strcmp(st->w[2], b->net[k].name);
+		} else if (!strcmp(st->w[0], "hop") && st->n >= 4) {
+			struct pcb_end at = { 0, 0 };
+
+			about = !strcmp(st->w[1], b->net[k].name) ||
+				(pcb_pin(b, st->w[1], &at) &&
+				 pcb_net_of(b, at.part, at.pad) == (int)k);
 		}
 		if (about) {
 			char *w = pcb_words(st->w, st->n);
@@ -2488,7 +2494,8 @@ static int copied(const struct pcb *b, const struct pcb_copy *cp,
 	    strcmp(k, "path") != 0 && strcmp(k, "fork") != 0 &&
 	    strcmp(k, "pair") != 0 && strcmp(k, "pass") != 0 &&
 	    strcmp(k, "clear") != 0 && strcmp(k, "via") != 0 &&
-	    strcmp(k, "on") != 0 && strcmp(k, "area") != 0) {
+	    strcmp(k, "on") != 0 && strcmp(k, "area") != 0 &&
+	    strcmp(k, "hop") != 0) {
 		return 0;
 	}
 	for (int i = 1; i < st->n; i++) {

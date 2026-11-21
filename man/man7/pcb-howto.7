@@ -161,8 +161,10 @@ A part stands on the side of the part it is placed against; a part
 goes on the bottom by fix PART at X Y [rot R] bottom, and the parts
 placed against it follow it there.
 A signal that finds no way on the top is answered by placement first,
-then pass, then a short crossing on another layer (on LAYER PIN PIN),
-never by a long run on the bottom (ROUTING).
+then pass, then, where a track is in the way, a hop across it (a via
+each side and a short run on the other layer); on LAYER PIN PIN moves
+the whole connection, so it is right only for a connection that is
+itself short; never a long run on the bottom (ROUTING).
 .SH SUPPLIES
 On a board with inner layers a supply rail is a plane, a region of a
 plane (layer NAME plane NET over THING...) or an area (area NET on
@@ -231,9 +233,14 @@ names the side to pass it on (pass NET up of cutout goes over the
 top).
 .TP
 .B on LAYER PIN PIN
-a crossing that cannot be undone on the top: the connection moves to
-another signal layer at the price of a via at each end; for a short
-crossing only, never for room the top has elsewhere.
+the connection moves, whole, to another signal layer at the price of a
+via at each end: right only for a connection that is itself short,
+never for room the top has elsewhere.
+.TP
+.B hop NET under NET2
+a long connection that must cross a track: it stays on the top and
+crosses NET2's track by a via each side of it, the short run between
+them on the bottom.
 .TP
 .B pair NET NET [GAP]
 a signal and its reference or return that go a long way: the second
@@ -249,7 +256,8 @@ track of a net with no pad on it.
 the order the pins are wired in, as the schematic's notes say.
 .PP
 A net with no way is answered in this order: move what is in the way,
-or its part, to open the way; else pass; last, on LAYER PIN PIN.
+or its part, to open the way; else pass; else, a track in the way,
+hop; last, for a connection short itself, on LAYER PIN PIN.
 A board with grounds that must stay apart gives each its region of an
 inner layer, under its own circuit: layer in1 plane NET over GROUP...,
 a statement a net; regions of two nets that overlap are a fault naming
@@ -268,6 +276,10 @@ The lock is the layout: it is kept, and each run keeps what still
 matches and makes only what an edit reaches.
 It is not deleted, nor a block's section, to start again as a habit:
 an edit of the source is the answer, and the lock's diff is its review.
+After an edit, one run of pcbplace and pcbroute on the whole board from
+the lock is the whole procedure: every block's round, then the
+board's, each keeping what is unchanged; -g GROUP is for the block
+being written.
 A broken placement is never shown or kept: after any fault of
 pcbplace, the lock and the rendered views are left as they were, and
 the layout is not called current.
@@ -314,6 +326,8 @@ class CLASS width W                   track width of a class of nets
 via PIN WAY                           the way its via goes
 on LAYER NET | on LAYER PIN PIN       the net's tracks, or the track
                                       between two pins, on that layer
+hop NET under NET2 | hop PIN PIN under NET2
+                                      crosses NET2's track by two vias
 decap PIN PIN L                       the copper allowed from a
                                       decoupling capacitor to its pin
 area NET on LAYER over THING... [GAP] copper of the net over the pins,

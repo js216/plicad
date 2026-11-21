@@ -145,8 +145,13 @@ connections, on its neck (as wide as the net, no wider than the pad),
 and the track ends at the via.
 The router chooses no layer and tries no other: a connection with no
 way is a fault naming what is in the way at the point it stuck, and,
-for each other signal layer, the statement that moves the connection
-there.
+when that is a track of another net, the hop statement that crosses it
+(pcb(5): hop NET under NET2, a via each side of that track and the run
+between them on the other layer, the rest of the connection on its
+own), then, for each other signal layer, the statement that moves the
+whole connection there.
+A hop is routed with its net, after the net it crosses, before the
+net's other connections.
 Of a plane's net only the connections of its on LAYER PIN PIN and path
 statements are routed, pad to pad, each as wide as a track of any net
 between those two pins (pcb(5): of the width statement naming them,
@@ -433,7 +438,9 @@ tried, or the joint on the straight line that found no clear place); in
 the way: the part, net, statement or edge nearest that point; then
 the answers, the plainest first: move it or its part to open the way,
 or pass NET WAY of THING (the part in the way, when it is one) takes
-the other side of it; last, for a board of more signal layers than
+the other side of it; or, the way blocked by a track of NET2, hop NET
+under NET2 crosses it (of a net of two pads; else hop PIN PIN under
+NET2); last, for a board of more signal layers than
 one, on LAYER PIN PIN moves the connection to that layer at the price
 of a via at each end: use it for a crossing that cannot be undone on
 this layer; of a connection routed in sections also:
