@@ -257,6 +257,10 @@ bodies of the block centered on that part across the way; the drawing
 keeps it at that room (see Blocks).
 A part placed of a part of a group round its own starts no block: its
 group is of that part's block, and it stands at the room bodies keep.
+Nor does a part placed of a part of another group, both within one
+group, if it is on a net not of class power with a part of that part's
+block: groups nested in one group that carry one another's signals
+stand as if they were not nested.
 A part joined by its flags alone (a capacitor between a supply and
 ground) and placed of a part stays with that part wherever its block
 moves.
@@ -361,9 +365,17 @@ whatever the order of the statements, but where it is said to count.
 A block is the parts of one group (those of the groups within it are
 blocks of their own), with every part placed from, beside or between
 pins of a part of the block, in whatever group its statement stands,
-every part placed of a part of a group round its own, and the flags of
-all their pins.
-So groups whose parts hang from one another's pins are one block.
+every part placed of a part of a group round its own, every part
+placed of a part of the block of another group, the two groups within
+one group, if it is on a net not of class power with a part of the
+block, and the flags of all their pins.
+So groups whose parts hang from one another's pins are one block, and
+so are groups within one group whose parts are placed of one another's
+and carry one another's signals: nesting such groups for the board's
+sake moves no part.
+A group so placed whose part shares only supplies and ground with the
+block is a block of its own, placed whole: a row of test points on the
+rails, placed of a converter.
 A part outside any group is a block with what is placed from, beside
 or between its pins.
 .PP

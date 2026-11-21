@@ -2917,6 +2917,20 @@ static size_t group_len(const char *name)
 	return dot ? (size_t)(dot - name) : 0;
 }
 
+// Whether the parts named a and b are in one group of the page: past
+// the page's name, their paths start with the same group.
+static int share_group(const char *a, const char *b)
+{
+	size_t p = strcspn(a, ".");
+	size_t n = 0;
+
+	if (a[p] != '.' || strncmp(a, b, p + 1) != 0) {
+		return 0;
+	}
+	n = p + 1 + strcspn(a + p + 1, ".");
+	return a[n] == '.' && b[n] == '.' && !strncmp(a, b, n);
+}
+
 // Whether the group of the part named outer is round that of the part
 // named name: its path starts the other's.
 static int group_round(const char *outer, const char *name)
@@ -2948,6 +2962,59 @@ static void join_placed(struct reader *rd, size_t k)
 	if (pl->kind == BESIDE) {
 		join_units(rd, k, pl->part);
 	}
+}
+
+// Whether a pin of part k is on a net not of class power that a pin of
+// a part of unit u is on.
+static int signal_in_unit(struct reader *rd, size_t k, size_t u)
+{
+	for (size_t p = 0; p < rd->s->part[k].dev->shape->npin; p++) {
+		size_t a = rd->base[k] + p;
+		size_t r = root(rd, a);
+
+		if (power_net(rd, a)) {
+			continue;
+		}
+		for (size_t j = 0; j < rd->npins; j++) {
+			size_t o = rd->pins[j].part;
+
+			if (o != k && !rd->dead[o] &&
+			    !rd->s->part[o].dev->shape->flag &&
+			    unit_of(rd, o) == u && root(rd, j) == r) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Joins each part placed of a part of another group, the two within
+// one group of the page, to that part's unit if it shares a net not of
+// class power with a part of that unit: groups nested for the board
+// that carry one another's signals are one block, as if not nested.
+// Returns whether it joined any.
+static int join_signals(struct reader *rd)
+{
+	int any = 0;
+
+	for (size_t k = 0; k < rd->s->npart; k++) {
+		const struct place *pl = &rd->places[k];
+		size_t u = 0;
+
+		if (rd->dead[k] || pl->kind != OF || pl->group ||
+		    rd->places[pl->part].kind == BOTTOM) {
+			continue;
+		}
+		u = unit_of(rd, pl->part);
+		if (u != unit_of(rd, k) &&
+		    share_group(rd->s->part[pl->part].name,
+				rd->s->part[k].name) &&
+		    signal_in_unit(rd, k, u)) {
+			join_units(rd, k, pl->part);
+			any = 1;
+		}
+	}
+	return any;
 }
 
 // Sorts the parts into units: the parts of one group, those placed
@@ -2985,6 +3052,9 @@ static void units(struct reader *rd)
 				break;
 			}
 		}
+	}
+	while (join_signals(rd)) {
+		// Each join may bring the signals for another.
 	}
 }
 
