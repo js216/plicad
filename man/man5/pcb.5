@@ -35,6 +35,7 @@ layer NAME plane NET over THING...   the plane only under the parts,
 rule clearance D | track W | via DIA DRILL
 rule viagap D | maskweb D | drillgap D | planemargin D
 rule edge D [except PART...]
+rule railtrack L                     the longest track of a rail
 footprint MPN FP                     the footprint of a part number
                                      (or of a type, for a part without)
 block GROUP                          a group of the schematic, laid
@@ -164,7 +165,10 @@ clearance, since a drill wanders and the web between two holes cracks
 when it is thinner); edge, from copper to the
 outline and the cutouts (0.5), but for the parts it excepts;
 planemargin, how far the region of a plane reaches past the courtyards
-it is laid over (0.5).
+it is laid over (0.5); railtrack, on a board with inner layers, the
+longest track of a net of class power in one connection
+.RI ( pcbcheck (1),
+10).
 .PP
 A plane statement gives a net copper on a layer: layer NAME plane NET
 gives it the whole layer, and no other plane shares that layer.

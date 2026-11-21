@@ -225,6 +225,9 @@ struct pcb {
 	// The least web of board between the walls of two drills, of any
 	// nets: vias, plated and unplated holes.
 	double drillgap;
+	// The longest track of a supply in one connection, on a board with
+	// inner layers, where a rail is a plane, a region or an area.
+	double railtrack;
 	char **edge_except;
 	size_t nexcept;
 	struct pcb_layer *layer;

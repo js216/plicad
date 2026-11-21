@@ -34,6 +34,10 @@
 //   size (a ref statement may); no designator is off the board or within
 //   the edge rule, no graphics past the outline or in a cutout (but a
 //   part's rule edge excepts), no text off the board;
+//   on a board with inner layers a rail (a net of class power) is a
+//   plane, a region or an area: no connection of it has more track than
+//   rule railtrack, and one with no plane, region or area has few pads
+//   close together;
 //   no two courtyards on one side overlap, and no courtyard on either
 //   side, nor any via, comes into the keep-out of a hole (pcbfp(5)),
 //   whatever the nets;
@@ -80,6 +84,11 @@
 #define LOOSE_FEWEST 3
 #define PAIR_STEP 0.1 // The step along the second net of a pair, in mm.
 #define PAIR_SHARE 10 // A pair may run apart for one part in this many.
+#define TESTPOINT "testpoint" // The symbol of a test point.
+#define POWER "power" // The class of the rails, supplies and grounds.
+// A rail of more pads than this wants a plane, a region or an area.
+#define RAIL_PADS 6
+#define RAIL_STEP 0.1 // The step along a rail's track over its areas, mm.
 enum {
 	FORK_WORDS = 6, // The words of fork NET PIN to PIN PIN.
 	NAME_LEN = 1200, // Room for a name in a message,
@@ -2925,6 +2934,270 @@ static void paired(const struct check *ck)
 	}
 }
 
+// Whether part p is a test point: its symbol testpoint.
+static int is_testpoint(const struct pcb_part *p)
+{
+	return p->type && !strcmp(p->type, TESTPOINT);
+}
+
+// Whether net n is a rail: of class power, a supply or a ground.
+static int is_rail(const struct pcb *b, int n)
+{
+	return n >= 0 && b->net[n].klass && !strcmp(b->net[n].klass, POWER);
+}
+
+// Whether net n has copper of its own: a plane, a region or an area.
+static int has_pour(const struct pcb *b, int n)
+{
+	if (b->net[n].plane >= 0) {
+		return 1;
+	}
+	for (size_t l = 0; l < b->nregion; l++) {
+		if (b->region[l].net == n) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The pin of pad k of part q as a statement names it, PART.PIN, the
+// part by its name in the source; the caller frees it.
+static char *pin_word(const struct pcb *b, size_t q, size_t k)
+{
+	char *s = source_name(b, b->part[q].name);
+	const char *pin = b->part[q].fp->pad[k].name;
+	size_t room = strlen(s) + strlen(pin) + 2;
+	char *t = pcb_alloc(room);
+
+	(void)snprintf(t, room, "%s.%s", s, pin);
+	free(s);
+	return t;
+}
+
+// Whether the point (x, y) of a track of net n on layer l lies on the
+// copper of an area of the net there; a holds the areas laid, or NULL.
+static int on_area(const struct pcb *b, const struct pcb_area *a, int n, int l,
+		   double x, double y)
+{
+	for (size_t r = 0; a && r < b->nregion; r++) {
+		const struct pcb_region *g = &b->region[r];
+		long p = 0;
+
+		if (!g->area || g->net != n || g->layer != l) {
+			continue;
+		}
+		p = pg_piece_at(&a[r].cut, x, y);
+		if (p >= 0 && a[r].kept[p]) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The length of track t off the areas of its net, by steps of
+// RAIL_STEP.
+static double bare_length(const struct pcb *b, const struct pcb_area *a,
+			  const struct pcb_track *t)
+{
+	double len = 0;
+
+	for (size_t j = 1; j < t->n; j++) {
+		const double *p = &t->xy[(2 * j) - 2];
+		double l = hypot(p[2] - p[0], p[3] - p[1]);
+		int m = 1 + (int)(l / RAIL_STEP);
+
+		for (int i = 0; i < m; i++) {
+			double u = (i + 0.5) / m;
+
+			if (!on_area(b, a, t->net, t->layer,
+				     p[0] + (u * (p[2] - p[0])),
+				     p[1] + (u * (p[3] - p[1])))) {
+				len += l / m;
+			}
+		}
+	}
+	return len;
+}
+
+// Whether any area is of a rail.
+static int rail_areas(const struct pcb *b)
+{
+	for (size_t r = 0; r < b->nregion; r++) {
+		if (b->region[r].area && is_rail(b, b->region[r].net)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The track copper of connection l off the areas of its net, its layer
+// and its first point to *layer and at; its length.
+static double link_length(const struct pcb *b, const struct pcb_area *a,
+			  size_t l, int *layer, double at[2])
+{
+	double len = 0;
+	int first = 1;
+
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+
+		if (t->link != (int)l || t->n < 2) {
+			continue;
+		}
+		if (first) {
+			*layer = t->layer;
+			at[0] = t->xy[0];
+			at[1] = t->xy[1];
+			first = 0;
+		}
+		len += bare_length(b, a, t);
+	}
+	return len;
+}
+
+// Faults a connection of a rail longer than rule railtrack in track, on
+// a board with inner layers, where a rail is a plane, a region or an
+// area: its necks aside (pad to via, pad to plane), and a tap to a test
+// point; the nets told go to told.
+static void long_rails(struct check *ck, const struct pcb_area *a, char *told)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t l = 0; l < b->nlink; l++) {
+		const struct pcb_link *lk = &b->link[l];
+		struct pcb_end e[2];
+		double at[2] = { 0, 0 };
+		int layer = 0;
+		double len = 0;
+		char msg[LONG_MSG_LEN];
+		char hint[LONG_MSG_LEN];
+		char *w[2];
+		char *g[2];
+		const char *ln = NULL;
+
+		if (!is_rail(b, lk->net) || !strcmp(lk->b, "via") ||
+		    !strcmp(lk->b, "plane") ||
+		    !link_pad(ck, lk->net, lk->a, &e[0]) ||
+		    !link_pad(ck, lk->net, lk->b, &e[1]) ||
+		    is_testpoint(&b->part[e[0].part]) ||
+		    is_testpoint(&b->part[e[1].part])) {
+			continue;
+		}
+		len = link_length(b, a, l, &layer, at);
+		if (len <= b->railtrack + SLACK) {
+			continue;
+		}
+		told[lk->net] = 1;
+		ln = b->layer[layer].name;
+		for (int i = 0; i < 2; i++) {
+			w[i] = pin_word(b, e[i].part, e[i].pad);
+			g[i] = source_name(b, b->part[e[i].part].name);
+		}
+		(void)snprintf(msg, sizeof msg,
+			       "net %s, a rail, is a track %.1f mm long from "
+			       "%s to %s on %s, over rule railtrack %.1f: on a "
+			       "board with inner layers a rail is a plane, a "
+			       "region or an area",
+			       b->net[lk->net].name, len,
+			       pad_name(ck, e[0].part, e[0].pad),
+			       pad_name(ck, e[1].part, e[1].pad), ln,
+			       b->railtrack);
+		(void)snprintf(hint, sizeof hint,
+			       "; try: layer LAYER plane %s over %s %s, or "
+			       "area %s on %s over %s %s",
+			       b->net[lk->net].name, g[0], g[1],
+			       b->net[lk->net].name, ln, w[0], w[1]);
+		fault_hint(ck, msg, at[0], at[1], hint);
+		for (int i = 0; i < 2; i++) {
+			free(w[i]);
+			free(g[i]);
+		}
+	}
+}
+
+// Faults a rail with no plane, region or area, on a board with inner
+// layers, of more than RAIL_PADS pads or whose pads lie farther apart
+// than rule railtrack (its test points aside): a rail not told already
+// for a long track.
+static void bare_rails(struct check *ck, const char *told)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t n = 0; n < b->nnet; n++) {
+		const struct pcb_net *nt = &b->net[n];
+		size_t pads = 0;
+		double span = 0;
+		struct pcb_spot far[2];
+		char msg[LONG_MSG_LEN];
+
+		if (told[n] || !is_rail(b, (int)n) || nt->waits ||
+		    has_pour(b, (int)n)) {
+			continue;
+		}
+		for (size_t i = 0; i < nt->nend; i++) {
+			const struct pcb_part *p = &b->part[nt->end[i].part];
+			struct pcb_spot s;
+
+			if (!p->placed || !p->fp || is_testpoint(p)) {
+				continue;
+			}
+			pcb_spot(b, p, nt->end[i].pad, &s);
+			if (!pads++) {
+				far[0] = far[1] = s;
+			}
+			for (size_t j = 0; j < i; j++) {
+				const struct pcb_part *o =
+					&b->part[nt->end[j].part];
+				struct pcb_spot t;
+
+				if (!o->placed || !o->fp || is_testpoint(o)) {
+					continue;
+				}
+				pcb_spot(b, o, nt->end[j].pad, &t);
+				if (hypot(s.x - t.x, s.y - t.y) > span) {
+					span = hypot(s.x - t.x, s.y - t.y);
+					far[0] = s;
+					far[1] = t;
+				}
+			}
+		}
+		if (pads < 2 || (pads <= RAIL_PADS &&
+				 span <= b->railtrack + SLACK)) {
+			continue;
+		}
+		(void)snprintf(msg, sizeof msg,
+			       "net %s, a rail of %zu pads %.1f mm apart, has "
+			       "no plane, region or area: on a board with inner "
+			       "layers a rail is one; try: layer LAYER plane %s "
+			       "over THING..., or area %s on LAYER over "
+			       "THING...",
+			       nt->name, pads, span, nt->name, nt->name);
+		fault(ck, msg, far[0].x, far[0].y);
+	}
+}
+
+// The rails of a board with inner layers: planes, regions or areas,
+// never long tracks.
+static void check_rails(struct check *ck)
+{
+	struct pcb_area *a = NULL;
+	char *told = NULL;
+
+	if (ck->b.nlayer <= 2) {
+		return;
+	}
+	if (rail_areas(&ck->b)) {
+		a = pcb_areas(&ck->b, 0);
+	}
+	told = pcb_alloc(ck->b.nnet + 1);
+	long_rails(ck, a, told);
+	bare_rails(ck, told);
+	free(told);
+	if (a) {
+		pcb_free_areas(&ck->b, a);
+	}
+}
+
 // Prints the length of the tracks of each net and its vias.
 static void print_lengths(const struct pcb *b)
 {
@@ -3006,6 +3279,7 @@ int main(int argc, char **argv)
 	check_outline(&ctx);
 	check_lock(&ctx);
 	check_nets(&ctx);
+	check_rails(&ctx);
 	notes(&ctx);
 	doubled(&ctx);
 	paired(&ctx);

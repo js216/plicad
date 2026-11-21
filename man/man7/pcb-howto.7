@@ -162,6 +162,10 @@ plane (layer NAME plane NET over THING...) or an area (area NET on
 LAYER over THING...), never a long track.
 A track carries a supply only for a join of a few mm, or for a tap
 that draws milliamps.
+Pcbcheck faults a rail (a net of class power) with a connection of
+more track than rule railtrack (10 mm), off its areas, and a rail of
+more than 6 pads, or pads farther apart than that, with no plane,
+region or area; the fault names the pads and the statement to write.
 .SH DECOUPLING
 A decoupling capacitor is one that joins a supply pin's net, of class
 power, to ground.
