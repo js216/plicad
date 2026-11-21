@@ -4124,7 +4124,7 @@ static int keep_link(struct router *rt, long l, char **now, size_t nnow)
 {
 	const struct pcb_link *k = &rt->b.link[l];
 	int n = k->net;
-	int to_pad = strcmp(k->b, "via") != 0 && strcmp(k->b, "plane") != 0;
+	int to_pad = !pcb_is_neck(&rt->b, l);
 	const char *a0 = pad_line(rt->b.netpad[n], rt->b.nnetpad[n], k->a);
 	const char *a1 = pad_line(now, nnow, k->a);
 	size_t pad = 0;

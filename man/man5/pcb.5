@@ -126,9 +126,12 @@ A class will carry the other requirements of its nets later, as an
 impedance.
 A track keeps its width end to end, into a pad narrower than it too,
 whatever its net and whatever statement lays it; the one copper
-narrower is a neck: the track from a pad to its via, or from a plane
-net's pad to its plane (or, with no room for its via, to its net's
-copper).
+narrower is a neck: the track from a pad to its via (of a plane, or of
+the layer change of an on statement), or from a plane net's pad to its
+plane (or, with no room for its via, to its net's copper).
+A neck is no part of the copper a width statement holds: a width PIN
+PIN W naming a pad joined by its neck holds the track between the
+necks, and each neck is held to its own width alone.
 A neck is as wide as its net but no wider than the pad it leaves (the
 pad's narrow side), so it keeps clear of the pads beside it, a fine
 lead's too: a lead 0.23 wide of a net 0.4 wide has a neck 0.23 wide;

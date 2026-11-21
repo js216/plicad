@@ -75,5 +75,10 @@ int pcb_link_legal(const struct pcb *b, long l, int edge,
 // The words of breach br: "comes D mm from WHAT at X Y, under RULE V",
 // or of a rule of no distance what it is in, into buf of n.
 void pcb_breach_text(const struct pcb_breach *br, char *buf, size_t n);
+// Whether connection l (-1 none) is a neck: the track from a pad to its
+// via (of a plane, or of a layer change) or to its plane, the one copper
+// that may be narrower than the connections of its pad, as wide as
+// pcb_neck_width says and held to that alone.
+int pcb_is_neck(const struct pcb *b, long l);
 
 #endif

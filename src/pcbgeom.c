@@ -468,3 +468,9 @@ void pcb_breach_text(const struct pcb_breach *br, char *buf, size_t n)
 			       br->limit);
 	}
 }
+
+int pcb_is_neck(const struct pcb *b, long l)
+{
+	return l >= 0 && (size_t)l < b->nlink &&
+	       (!strcmp(b->link[l].b, "via") || !strcmp(b->link[l].b, "plane"));
+}

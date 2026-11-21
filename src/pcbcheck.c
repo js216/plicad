@@ -1572,7 +1572,9 @@ static void width_stmt(struct check *ck, const struct pcb_stmt *st,
 	for (size_t at = sr->from[ab[1]]; at != ab[0]; at = sr->from[at]) {
 		const struct pcb_piece *t = &ck->items[at];
 
-		if (t->part < 0 && !t->via && 2 * t->r < least) {
+		// A neck is held to its own width alone (link_width).
+		if (t->part < 0 && !t->via && !pcb_is_neck(&ck->b, t->link) &&
+		    2 * t->r < least) {
 			least = 2 * t->r;
 			lx = (t->ax + t->bx) / 2;
 			ly = (t->ay + t->by) / 2;
@@ -1604,7 +1606,7 @@ static void link_width(struct check *ck, const struct pcb_track *t, char *done)
 	    !link_pad(ck, l->net, l->a, &ab[0])) {
 		return;
 	}
-	neck = !strcmp(l->b, "via") || !strcmp(l->b, "plane");
+	neck = pcb_is_neck(&ck->b, t->link);
 	if (!neck && !link_pad(ck, l->net, l->b, &ab[1])) {
 		return;
 	}
