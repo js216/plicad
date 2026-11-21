@@ -75,9 +75,10 @@ on LAYER PIN PIN                     the two pins joined by a track
 decap PIN PIN L                      the copper allowed from a
                                      decoupling capacitor's pin to the
                                      pin it decouples
-hop NET under NET [on LAYER]         its connection crossing the
-hop PIN PIN under NET [on LAYER]     second net's track by a via each
-                                     side, the rest on its own layer
+hop NET under NET... [on LAYER]      its connection crossing the
+hop PIN PIN under NET... [on LAYER]  tracks of the nets after under
+                                     by one run between two vias,
+                                     the rest on its own layer
 area NET on LAYER over THING... [GAP]
                                      copper of the net filling the box
                                      of the things on a signal layer
@@ -640,14 +641,21 @@ by a via on each side of it, as near the track as the via rules allow,
 and the shortest run between the two vias on the other signal layer:
 the bottom for a connection on the top, else the top, or the layer of
 on LAYER added to the statement.
-The crossing is where the connection's way, found as if NET2's tracks
-were not there, first crosses one of them, after NET2 is routed; a pad
-with a plated hole is that end of the run itself, with no via.
+A hop names every net it crosses, hop NET under NET2 NET3...: one run
+on the other layer crosses them all, from a via just before the first
+of their tracks the way crosses to a via just after the last.
+The crossing is where the connection's way, found as if the tracks of
+the nets named were not there (taking a cell of them costs, so it
+crosses them square and runs beside them no more than it must), crosses
+them, after those nets are routed; a pad with a plated hole is that end
+of the run itself, with no via.
+Two hop statements of one connection are a fault: write one hop under
+both nets.
 The agent says where to hop; the router never does.
 It is a fault, and the two pins are joined by no other connection, when
-that way crosses no track of NET2, when it finds no way even across
-NET2 (naming what is in the way), when a via has no room (naming what
-is in the way on that side), or when a piece of it breaks a rule:
+that way crosses no track of the nets named, when it finds no way even
+across them (naming what is in the way), when a via has no room (naming
+what is in the way on that side), or when a piece of it breaks a rule:
 .PP
 .nf
 hop dsp.board.sw3.sc.A8 under dsp.board.sw1.sa.A5

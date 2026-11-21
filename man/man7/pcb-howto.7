@@ -248,10 +248,11 @@ the connection moves, whole, to another signal layer at the price of a
 via at each end: right only for a connection that is itself short,
 never for room the top has elsewhere.
 .TP
-.B hop NET under NET2
-a long connection that must cross a track: it stays on the top and
-crosses NET2's track by a via each side of it, the short run between
-them on the bottom.
+.B hop NET under NET2...
+a long connection that must cross tracks: it stays on the top and
+crosses the tracks of the nets named by one short run on the bottom,
+from a via before the first to a via after the last; one hop names
+every net its connection crosses.
 .TP
 .B pair NET NET [GAP]
 a signal and its reference or return that go a long way: the second
@@ -337,8 +338,9 @@ class CLASS width W                   track width of a class of nets
 via PIN WAY [DIST]                    the way its via goes, and how far
 on LAYER NET | on LAYER PIN PIN       the net's tracks, or the track
                                       between two pins, on that layer
-hop NET under NET2 | hop PIN PIN under NET2
-                                      crosses NET2's track by two vias
+hop NET under NET2... | hop PIN PIN under NET2...
+                                      crosses the nets' tracks by one
+                                      run between two vias
 decap PIN PIN L                       the copper allowed from a
                                       decoupling capacitor to its pin
 area NET on LAYER over THING... [GAP] copper of the net over the pins,

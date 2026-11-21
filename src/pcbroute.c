@@ -37,9 +37,10 @@
 //   via PIN WAY            the via of a pin goes that way
 //   on LAYER NET           its tracks run on that signal layer
 //   on LAYER PIN PIN       the two pins joined by a track on that layer
-//   hop NET under NET2 [on LAYER], hop PIN PIN under NET2 [on LAYER]
-//                          the connection crosses NET2's track by a via
-//                          each side, the run between on the other layer
+//   hop NET under NET2... [on LAYER], hop PIN PIN under NET2... [on
+//   LAYER]                 the connection crosses the tracks of the nets
+//                          named by one run on the other layer, from a
+//                          via before the first to a via after the last
 // A net of a plane layer gets a via by each of its pads, on a neck
 // track, the nearest place clear of all else straight out of the pad,
 // another way only if none is clear there; the via joins the pad to
@@ -133,6 +134,10 @@
 // What ending on a track costs more than ending on a pad, in cells: a
 // pad as near is taken.
 #define TEE_COST 1.0
+// What a hop's way pays for each cell it takes on a track it crosses,
+// in cells: so it crosses them square, and runs beside them no more
+// than it must.
+#define CROSS_COST 4.0
 enum {
 	WIN = 256, // The side of the window of the router, in cells: 12.8 mm.
 	MARGIN = 24, // Cells between a section's ends and the window's sides.
@@ -240,6 +245,8 @@ struct router {
 	// pads at the ends may override, 2 by the edge, which nothing
 	// overrides.
 	unsigned char bad[WIN * WIN];
+	// Cells on a track the search passes through, at a cost (hop_net).
+	unsigned char cross[WIN * WIN];
 	unsigned char inp[WIN * WIN]; // In the pads at the ends.
 	unsigned char inq[WIN * WIN];
 	// The cells a connection may leave its first end at and end at its
@@ -295,9 +302,9 @@ struct router {
 	// connections of its statements that found no way (stmt_tracks).
 	unsigned char *done;
 	int *slost;
-	// The net, plus 1, whose tracks the search passes through (hop_net):
-	// 0 for none.
-	int through;
+	// Of each net, whether the search passes through its tracks
+	// (hop_net); NULL for none.
+	unsigned char *thru;
 	// A net is routed on trial (pair_room): its first fault ends it,
 	// and is not told, nor the net done.
 	int trial;
@@ -555,8 +562,10 @@ static void mark_box(struct router *rt, const struct mark *mk)
 	}
 }
 
-// Marks bad the cells within d of the segment s (pcb_seg_dist).
-static void mark_seg(struct router *rt, struct pcb_seg s, double d)
+// Marks in g (bad, or cross) the cells within d of the segment s
+// (pcb_seg_dist).
+static void mark_seg(struct router *rt, unsigned char *g, struct pcb_seg s,
+		     double d)
 {
 	double dx = s.b.x - s.a.x;
 	double dy = s.b.y - s.a.y;
@@ -577,7 +586,7 @@ static void mark_seg(struct router *rt, struct pcb_seg s, double d)
 			t = t < 0 ? 0 : t > 1 ? 1 : t;
 			if (within(x - (s.a.x + t * dx), y - (s.a.y + t * dy),
 				   d)) {
-				rt->bad[(j * WIN) + i] = 1;
+				g[(j * WIN) + i] = 1;
 			}
 		}
 	}
@@ -671,9 +680,10 @@ static void window_copper(struct router *rt, const struct conn *cn,
 
 	for (size_t i = 0; i < rt->b.ntrack; i++) {
 		const struct pcb_track *t = &rt->b.track_[i];
+		unsigned char *g = rt->thru && rt->thru[t->net] ? rt->cross :
+								  rt->bad;
 
-		if (t->net == cn->net || t->net + 1 == rt->through ||
-		    t->layer != cn->layer) {
+		if (t->net == cn->net || t->layer != cn->layer) {
 			continue;
 		}
 		for (size_t j = 1; j < t->n; j++) {
@@ -686,7 +696,7 @@ static void window_copper(struct router *rt, const struct conn *cn,
 			    fmax(e[1], e[3]) < my - r) {
 				continue;
 			}
-			mark_seg(rt, s,
+			mark_seg(rt, g, s,
 				 hypot(wo->d + (t->w / 2), wo->h) + SNAP);
 		}
 	}
@@ -784,6 +794,7 @@ static void window(struct router *rt, const struct conn *cn, struct pcb_pt mid,
 	rt->x0 = (int)lround((mid.x - rt->ox) / rt->cell) - (WIN / 2);
 	rt->y0 = (int)lround((mid.y - rt->oy) / rt->cell) - (WIN / 2);
 	memset(rt->bad, 0, sizeof rt->bad);
+	memset(rt->cross, 0, sizeof rt->cross);
 	window_pads(rt, cn, &wo);
 	window_keepouts(rt, cn, &wo);
 	window_copper(rt, cn, &wo);
@@ -1428,6 +1439,9 @@ static void expand(struct router *rt, int s)
 		to.s = (nc * WAYS) + nd;
 		to.c = rt->cost[s] + (nd % 2 ? DIAG : 1) + (turn * BEND) +
 		       tee_cost(rt, nc);
+		if (rt->cross[nc]) {
+			to.c += CROSS_COST;
+		}
 		to.d = d;
 		reach(rt, to);
 	}
@@ -3560,8 +3574,8 @@ static void on_out(const struct router *rt, const struct net_ends *ne,
 	}
 }
 
-// The word "under" of statement st, a hop (hop NET under NET2 [on
-// LAYER], or hop PIN PIN under NET2 [on LAYER]), or 0.
+// The word "under" of statement st, a hop (hop NET under NET2...
+// [on LAYER], or hop PIN PIN under NET2... [on LAYER]), or 0.
 static int hop_under(const struct pcb_stmt *st)
 {
 	int u = 0;
@@ -3570,11 +3584,34 @@ static int hop_under(const struct pcb_stmt *st)
 		return 0;
 	}
 	u = !strcmp(st->w[2], "under") ? 2 : !strcmp(st->w[3], "under") ? 3 : 0;
-	if (u && (st->n == u + 2 ||
-		  (st->n == u + 4 && !strcmp(st->w[u + 2], "on")))) {
-		return u;
+	for (int k = u + 1; u && k < st->n; k++) {
+		if (!strcmp(st->w[k], "on") && (k == u + 1 || k + 2 != st->n)) {
+			return 0;
+		}
 	}
-	return 0;
+	return u && st->n >= u + 2 ? u : 0;
+}
+
+// One past the last net a hop st crosses, its word "under" u.
+static int hop_end(const struct pcb_stmt *st, int u)
+{
+	return st->n >= u + 4 && !strcmp(st->w[st->n - 2], "on") ? st->n - 2 :
+								   st->n;
+}
+
+// The two ends, in ne, of the connection hop st joins, its word "under"
+// u, into e; returns 0 if they are not two pads of its net.
+static int hop_ends(const struct router *rt, const struct net_ends *ne,
+		    const struct pcb_stmt *st, int u, size_t e[2])
+{
+	e[0] = 0;
+	e[1] = 1;
+	if (u == 3) {
+		e[0] = end_of(rt, st->w[1], ne);
+		e[1] = end_of(rt, st->w[2], ne);
+	}
+	return e[0] < ne->m && e[1] < ne->m && e[0] != e[1] &&
+	       (u != 2 || ne->m == 2);
 }
 
 // Where the segment p0 p1 crosses the segment q0 q1, as the share t of
@@ -3700,69 +3737,147 @@ static int hop_of(const struct router *rt, const struct pcb_stmt *st)
 		       -1;
 }
 
+// The first and last crossing of the path way, on layer, with the
+// tracks of the nets of rt->thru: their lengths along it into s, the
+// room a via keeps from each track there (along the way) into clear,
+// and the points into x; returns 0 if it crosses none.
+static int hop_crossings(const struct router *rt, const struct path *way,
+			 int layer, double s[2], double clear[2],
+			 double x[2][2])
+{
+	const struct pcb *b = &rt->b;
+	double at = 0;
+
+	s[0] = FAR;
+	s[1] = -1;
+	for (size_t j = 1; j < way->n; j++) {
+		const double *w = &way->xy[(2 * j) - 2];
+		double len = hypot(w[2] - w[0], w[3] - w[1]);
+
+		for (size_t i = 0; i < b->ntrack; i++) {
+			const struct pcb_track *t = &b->track_[i];
+
+			for (size_t k = 1; rt->thru[t->net] &&
+					   t->layer == layer && k < t->n;
+			     k++) {
+				const double *q = &t->xy[(2 * k) - 2];
+				double f = cross_share(w, q);
+				double gl = hypot(q[2] - q[0], q[3] - q[1]);
+				double sn = len > 0 && gl > 0 ?
+						    fabs(((w[2] - w[0]) *
+							  (q[3] - q[1])) -
+							 ((w[3] - w[1]) *
+							  (q[2] - q[0]))) /
+							    (len * gl) :
+						    1;
+				double d = at + (f * len);
+
+				for (int h = 0; f >= 0 && h < 2; h++) {
+					if (h ? d <= s[1] : d >= s[0]) {
+						continue;
+					}
+					s[h] = d;
+					clear[h] = ((t->w / 2) + b->clearance +
+						    (b->via_dia / 2)) /
+						   fmax(sn, TOUCH);
+					x[h][0] = w[0] + (f * (w[2] - w[0]));
+					x[h][1] = w[1] + (f * (w[3] - w[1]));
+				}
+			}
+		}
+		at += len;
+	}
+	return s[1] >= 0;
+}
+
 // Carries out statement st of the net of ne, a hop: its connection
 // between its two pins (its net's two pads) stays on its layer and
-// crosses the track of NET2 there by a via on each side of it, as near
-// it as the via rules allow, on its way found as if NET2's tracks were
-// not there (where that way first crosses one), and the shortest run
-// between the two on the other layer (the bottom, of a
-// connection on the top, else the top; or LAYER); a pin of a hole is
-// that end of the run, with no via.  A fault says what is in the way.
+// crosses the tracks of the nets it names there, one run on the other
+// layer (the bottom, of a connection on the top, else the top; or
+// LAYER) from a via just before the first of those tracks its way
+// crosses to a via just after the last, as near them as the via rules
+// allow; its way is found as if the tracks of those nets were not
+// there.  A pin of a hole is that end of the run, with no via.  A fault
+// says what is in the way; two hops of one connection are one.
 static void hop_net(struct router *rt, struct net_ends *ne,
 		    const struct pcb_stmt *st, unsigned char *out)
 {
 	struct pcb *b = &rt->b;
 	int u = hop_under(st);
+	int end = u ? hop_end(st, u) : 0;
 	size_t e[2] = { 0, 1 };
-	int n2 = u ? net_of_name(rt, st->w[u + 1]) : -1;
 	struct conn cn = { ne->net, NAN, 0 };
 	struct pcb_spot sp[2];
 	struct pcb_spot via[2];
 	struct path p[3] = { { NULL, 0 }, { NULL, 0 }, { NULL, 0 } };
 	struct path way = { NULL, 0 };
-	double x[2] = { 0, 0 };
-	double best = FAR;
-	double clear = 0;
-	double at = 0;
+	double x[2][2] = { { 0, 0 }, { 0, 0 } };
+	double cs[2] = { 0, 0 };
+	double clear[2] = { 0, 0 };
 	int other = -1;
 	char who[PAD_LABEL_LEN];
+	char nets[STUCK_LEN / 4] = "";
 	char *ka = NULL;
 	char *kb = NULL;
 	double t0 = 0;
-	int ok = 1;
+	int ok = u && hop_ends(rt, ne, st, u, e);
 
-	if (u == 3) {
-		e[0] = end_of(rt, st->w[1], ne);
-		e[1] = end_of(rt, st->w[2], ne);
+	for (int k = u + 1; ok && k < end; k++) {
+		int n2 = net_of_name(rt, st->w[k]);
+		size_t len = strlen(nets);
+
+		ok = n2 >= 0 && n2 != ne->net;
+		(void)snprintf(nets + len, sizeof nets - len, "%s%s",
+			       k > u + 1 ? " " : "", st->w[k]);
 	}
-	if (!u || n2 < 0 || n2 == ne->net || e[0] >= ne->m || e[1] >= ne->m ||
-	    (u == 2 && ne->m != 2) || e[0] == e[1]) {
+	if (!ok) {
 		pcb_error(b, st->line,
-			  "hop NET under NET2 [on LAYER], of a net of two "
-			  "pads, or hop PIN PIN under NET2 [on LAYER], two "
-			  "pins of a net, NET2 another net");
+			  "hop NET under NET2... [on LAYER], of a net of two "
+			  "pads, or hop PIN PIN under NET2... [on LAYER], two "
+			  "pins of a net, NET2... other nets");
 		return;
+	}
+	// Two hops of one connection: the first is the hop.
+	for (const struct pcb_stmt *o = b->stmt; o < st; o++) {
+		size_t f[2];
+		int v = hop_of(rt, o) == ne->net ? hop_under(o) : 0;
+
+		if (v && hop_ends(rt, ne, o, v, f) &&
+		    ((f[0] == e[0] && f[1] == e[1]) ||
+		     (f[0] == e[1] && f[1] == e[0]))) {
+			pcb_error(b, st->line,
+				  "hop: %s to %s has a hop already, line %d: "
+				  "write one hop under both",
+				  pad_label(rt, &ne->e[e[0]]),
+				  pad_label(rt, &ne->e[e[1]]), o->line);
+			return;
+		}
 	}
 	if (ne->g[e[0]] == ne->g[e[1]]) {
 		return; // Joined, kept.
 	}
 	out[e[0]] = out[e[1]] = 1; // Joined by no other connection.
-	if (rt->b.net[n2].plane < 0 && !net_waits(rt, (size_t)n2) &&
-	    net_in_scope(rt, (size_t)n2) && rt->pairs <= PAIR_DEEP) {
-		rt->pairs++;
-		(void)route_net(rt, n2, 0);
-		rt->pairs--;
+	for (int k = u + 1; k < end; k++) {
+		int n2 = net_of_name(rt, st->w[k]);
+
+		if (rt->b.net[n2].plane < 0 && !net_waits(rt, (size_t)n2) &&
+		    net_in_scope(rt, (size_t)n2) && rt->pairs <= PAIR_DEEP) {
+			rt->pairs++;
+			(void)route_net(rt, n2, 0);
+			rt->pairs--;
+		}
 	}
 	if (spent(rt)) {
 		return;
 	}
-	// Timed from here, NET2's own connections told by themselves.
+	// Timed from here, the crossed nets' own connections told by
+	// themselves.
 	t0 = cpu();
 	ka = pcb_pad_key(b, ne->e[e[0]].part, ne->e[e[0]].pad);
 	kb = pcb_pad_key(b, ne->e[e[1]].part, ne->e[e[1]].pad);
 	cn.w = pcb_pads_width(b, ne->net, ne->e[e[0]], ka, kb);
 	cn.layer = pcb_on_layer(b, ne->net, ne->e[e[0]], ne->e[e[1]]);
-	other = u + 4 == st->n ? pcb_layer(b, st->w[u + 3]) :
+	other = end < st->n ? pcb_layer(b, st->w[st->n - 1]) :
 		cn.layer == 0 ? (int)b->nlayer - 1 :
 				0;
 	for (int k = 0; k < 2; k++) {
@@ -3776,57 +3891,40 @@ static void hop_net(struct router *rt, struct net_ends *ne,
 			  "on LAYER");
 		ok = 0;
 	}
-	// The connection's way, through the tracks of NET2.
-	rt->through = n2 + 1;
-	ok = ok && hop_piece(rt, &cn, &sp[0], &sp[1], &way);
-	rt->through = 0;
-	for (size_t j = 1; ok && j < way.n; j++) {
-		const double *w = &way.xy[(2 * j) - 2];
-		double len = hypot(w[2] - w[0], w[3] - w[1]);
-
-		for (size_t i = 0; best > FAR / 2 && i < b->ntrack; i++) {
-			const struct pcb_track *t = &b->track_[i];
-
-			for (size_t k = 1; t->net == n2 && t->layer == cn.layer &&
-					   k < t->n;
-			     k++) {
-				const double *q = &t->xy[(2 * k) - 2];
-				double f = cross_share(w, q);
-				double gl = hypot(q[2] - q[0], q[3] - q[1]);
-				double sn = len > 0 && gl > 0 ?
-						    fabs(((w[2] - w[0]) *
-							  (q[3] - q[1])) -
-							 ((w[3] - w[1]) *
-							  (q[2] - q[0]))) /
-							    (len * gl) :
-						    1;
-
-				if (f >= 0 && at + (f * len) < best) {
-					best = at + (f * len);
-					clear = ((t->w / 2) + b->clearance +
-						 (b->via_dia / 2)) /
-						fmax(sn, TOUCH);
-					x[0] = w[0] + (f * (w[2] - w[0]));
-					x[1] = w[1] + (f * (w[3] - w[1]));
-				}
-			}
-		}
-		at += len;
+	// The connection's way, through the tracks of the nets crossed.
+	rt->thru = pcb_alloc(b->nnet + 1);
+	memset(rt->thru, 0, b->nnet + 1);
+	for (int k = u + 1; k < end; k++) {
+		rt->thru[net_of_name(rt, st->w[k])] = 1;
 	}
-	if (ok && best > FAR / 2) {
+	ok = ok && hop_piece(rt, &cn, &sp[0], &sp[1], &way);
+	if (ok && !hop_crossings(rt, &way, cn.layer, cs, clear, x)) {
 		pcb_error(b, st->line,
 			  "hop: the way from %s to %s crosses no track of %s "
 			  "on %s; route the connection as any other",
 			  pad_label(rt, &ne->e[e[0]]), pad_label(rt, &ne->e[e[1]]),
-			  st->w[u + 1], b->layer[cn.layer].name);
+			  nets, b->layer[cn.layer].name);
 		ok = 0;
 	} else if (!ok && other >= 0 && other != cn.layer &&
 		   b->layer[other].kind == LAYER_SIGNAL) {
+		const char *in = strstr(rt->stuck, "in the way: ");
+		int n3 = in ? net_of_name(rt, in + strlen("in the way: ")) : -1;
+		char more[STUCK_LEN / 2] = "";
+
+		// The track of another net in the way: one hop crosses both.
+		if (n3 >= 0 && n3 != ne->net && !rt->thru[n3]) {
+			(void)snprintf(more, sizeof more,
+				       "; a track of %s in the way: name it "
+				       "too, hop ... under %s %s",
+				       b->net[n3].name, nets, b->net[n3].name);
+		}
 		pcb_error(b, st->line,
-			  "hop: %s to %s finds no way even across %s: %s",
+			  "hop: %s to %s finds no way even across %s: %s%s",
 			  pad_label(rt, &ne->e[e[0]]), pad_label(rt, &ne->e[e[1]]),
-			  st->w[u + 1], rt->stuck);
+			  nets, rt->stuck, more);
 	}
+	free(rt->thru);
+	rt->thru = NULL;
 	for (int k = 0; ok && k < 2; k++) {
 		double v[2];
 
@@ -3834,13 +3932,14 @@ static void hop_net(struct router *rt, struct net_ends *ne,
 		if (sp[k].layer < 0) {
 			continue; // A hole is that end of the run.
 		}
-		if (!hop_via(rt, ne->net, &way, best, k ? 1 : -1, clear, v, who)) {
+		if (!hop_via(rt, ne->net, &way, cs[k], k ? 1 : -1, clear[k], v,
+			     who)) {
 			pcb_error(b, st->line,
 				  "hop: no room for the via on the side of %s "
-				  "of the track of %s at %.3f %.3f; in the way: "
-				  "%s",
-				  pad_label(rt, &ne->e[e[k]]), st->w[u + 1], x[0],
-				  x[1], who);
+				  "of the tracks of %s at %.3f %.3f; in the "
+				  "way: %s",
+				  pad_label(rt, &ne->e[e[k]]), nets, x[k][0],
+				  x[k][1], who);
 			ok = 0;
 			break;
 		}
@@ -3855,9 +3954,11 @@ static void hop_net(struct router *rt, struct net_ends *ne,
 		struct conn co = cn;
 
 		co.layer = other;
-		ok = (sp[0].layer < 0 || hop_piece(rt, &cn, &sp[0], &via[0], &p[0])) &&
+		ok = (sp[0].layer < 0 ||
+		      hop_piece(rt, &cn, &sp[0], &via[0], &p[0])) &&
 		     hop_piece(rt, &co, &via[0], &via[1], &p[1]) &&
-		     (sp[1].layer < 0 || hop_piece(rt, &cn, &via[1], &sp[1], &p[2]));
+		     (sp[1].layer < 0 ||
+		      hop_piece(rt, &cn, &via[1], &sp[1], &p[2]));
 		if (!ok) {
 			pcb_error(b, st->line,
 				  "hop: %s to %s by vias at %.3f %.3f and "
@@ -3903,12 +4004,12 @@ static void hop_net(struct router *rt, struct net_ends *ne,
 			groups(rt, ne);
 			if (rt->all->verbose) {
 				(void)fprintf(stderr,
-					      "%s: %s to %s, hopping %s at %.3f "
-					      "%.3f\n",
+					      "%s: %s to %s, hopping %s from "
+					      "%.3f %.3f to %.3f %.3f\n",
 					      b->net[ne->net].name,
 					      pad_label(rt, &ne->e[e[0]]),
-					      pad_label(rt, &ne->e[e[1]]),
-					      st->w[u + 1], x[0], x[1]);
+					      pad_label(rt, &ne->e[e[1]]), nets,
+					      x[0][0], x[0][1], x[1][0], x[1][1]);
 			}
 		}
 	}

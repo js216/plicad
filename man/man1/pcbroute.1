@@ -166,10 +166,14 @@ way is a fault naming what is in the way at the point it stuck, and,
 when that is a track of another net, the hop statement that crosses it
 (pcb(5): hop NET under NET2, a via each side of that track and the run
 between them on the other layer, the rest of the connection on its
-own), then, for each other signal layer, the statement that moves the
+own; hop NET under NET2 NET3... crosses the tracks of all the nets
+named by one run, from a via before the first to a via after the
+last), then, for each other signal layer, the statement that moves the
 whole connection there.
-A hop is routed with its net, after the net it crosses, before the
-net's other connections.
+A hop is routed with its net, after the nets it crosses, before the
+net's other connections; its way is found through their tracks, each
+cell of them costing 4 cells more, so it crosses them square.
+Two hops of one connection are a fault: write one hop under both.
 Of a plane's net only the connections of its on LAYER PIN PIN and path
 statements are routed, pad to pad, each as wide as a track of any net
 between those two pins (pcb(5): of the width statement naming them,
