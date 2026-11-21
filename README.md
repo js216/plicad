@@ -51,6 +51,7 @@ the [classic rules](https://doi.org/10.1002/j.1538-7305.1978.tb02135.x):
 | view      | Shows meshes and pictures in a window; a click names the part  |
 | schdraw   | Draws a schematic sheet as plain vectors                       |
 | schnet    | Writes the netlist of a schematic sheet                        |
+| schgroups | Prints the groups of a schematic in the order of layout        |
 | schcheck  | Checks a netlist for what a schematic leaves undone            |
 | netdiff   | Compares two netlists by their circuits, not their names       |
 | schview   | Shows a schematic sheet in a window                            |

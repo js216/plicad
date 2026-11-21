@@ -1,0 +1,45 @@
+.\" SPDX-License-Identifier: GPL-3.0-only
+.\" schgroups.1 -- Manual page of schgroups
+.\" Copyright (c) 2026 Jakob Kastelic
+.TH SCHGROUPS 1
+.SH NAME
+schgroups \- print the groups of a schematic in the order of layout
+.SH SYNOPSIS
+.B schgroups
+[
+.B \-L
+.I lib
+] ...
+.I sheet.sch
+.SH DESCRIPTION
+.I Schgroups
+reads a schematic source,
+.IR sch (5),
+every page of it, and its symbols as
+.IR schnet (1)
+does, and prints its groups, one name a line, in the order a board is
+laid out: the deepest first, those of one depth in the order of the
+source (the pages in order, the groups of a page in the order of their
+first parts), and last the board's round,
+.BR board .
+Each name is a group as
+.IR pcbplace (1)
+and
+.IR pcbroute (1)
+take it, the page's first (ref10m.fctl.sel, ref10m.fctl, then board).
+A group is known by its parts: one with no part in it, at any depth,
+is not printed.
+It reads the schematic alone, so it prints every group; the board's
+source says which are blocks (pcb(5), Blocks), and a group of no block
+is laid out loose in the round of the block round it.
+The order of the source is the author's: to lay out one group before
+its sibling, write it first.
+.SH EXAMPLES
+.nf
+schgroups outputs.sch
+.fi
+.SH SEE ALSO
+sch(5), pcb(5), pcbplace(1), pcbroute(1), pcb-howto(7)
+.SH DIAGNOSTICS
+FILE:LINE: and the fault of the schematic, one a line.
+Exit status 1 on any fault.
