@@ -66,7 +66,7 @@ pass NET WAY of THING                its tracks pass the cutout, part or
                                      group on that side, not the other
 pass NET WAY of THING to THING       the same, the gap to the second
                                      thing alone closed, not to the edge
-via PIN WAY                          the way its via goes
+via PIN WAY [DIST]                   the way its via goes, and how far
 on LAYER NET                         its tracks run on that layer
 on LAYER PIN PIN                     the two pins joined by a track
                                      on that layer
@@ -507,6 +507,32 @@ rule of a plane's via
 via PIN WAY turns it), on a neck on the pad's own layer (as wide as
 the net, no wider than the pad, above), and the track runs from the
 via on the layer said.
+A via statement turns the via of a pin's pad, a plane's or one of a
+layer change: via PIN WAY, WAY right, up, left or down, looks for the
+nearest place clear out that way, and no other way; via PIN WAY DIST
+puts the via exactly DIST mm (above 0, below 10) from the pad's center
+out that way, with no search: a place that is not clear is the fault no
+room for the via, naming what is in the way there, and the pin has no
+via.
+So the vias of two neighboring pins of fine pitch, which cannot both
+stand on the line out of their pads (two drills of 0.4 mm pitch
+pins break rule drillgap), stand one farther out than the other, as a
+proven board staggers them:
+.PP
+.RS
+.nf
+via dsp.core.u.12 right 0.8
+via dsp.core.u.13 right 1.3
+.fi
+.RE
+.PP
+The neck of the via farther out passes the nearer via, and keeps the
+clearance from it as any copper does; of another net, at 0.4 mm pitch
+with vias 0.4 mm wide and rule clearance 0.1, only a neck 0.2 mm wide
+or less passes; of the same net, a neck along the other's neck doubles
+it (pcbroute(1)), and the place is not clear.
+A via statement of other words, or a DIST that is no such length, is a
+fault.
 A pad has one such via for all its connections; a hole needs none.
 A connection to the copper of its net laid already ends on that
 copper where it lies on the connection's layer, a pad, a hole or a

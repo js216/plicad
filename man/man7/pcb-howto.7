@@ -190,6 +190,9 @@ through two vias and the planes.
 Never a capacitor on a plane via of its own, away from its pin.
 Place it from the pin (place PART WAY from PIN): on a net of a plane
 the router then lays the track itself.
+Under a part of fine pitch, where the vias of two neighboring pins
+cannot both stand on the line out of their pads, via PIN WAY DIST
+staggers them as the reference does, one farther in than the next.
 A capacitor on the bottom, under its pin: the shortest track from the
 pin to a via, the via, the shortest track on the bottom to the
 capacitor, the via shared by the pin and the capacitor: on bottom
@@ -328,7 +331,7 @@ pass NET WAY of THING [to THING]      the net passes the cutout [N],
                                       only; to THING, up to that one
 width NET W | width PIN PIN W         track width, net or one stretch
 class CLASS width W                   track width of a class of nets
-via PIN WAY                           the way its via goes
+via PIN WAY [DIST]                    the way its via goes, and how far
 on LAYER NET | on LAYER PIN PIN       the net's tracks, or the track
                                       between two pins, on that layer
 hop NET under NET2 | hop PIN PIN under NET2

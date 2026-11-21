@@ -456,6 +456,10 @@ const struct pcb_stmt *pcb_on_from(const struct pcb *b, size_t q, size_t k);
 // statements; freed by pcb_free_on_table.
 const struct pcb_stmt ***pcb_on_table(const struct pcb *b);
 void pcb_free_on_table(const struct pcb *b, const struct pcb_stmt ***t);
+// The distance a via statement via PIN WAY DIST says, in mm, or NAN
+// for none or no number above 0 and below VIA_DIST_MAX.
+#define VIA_DIST_MAX 10.0
+double pcb_via_dist(const struct pcb_stmt *st);
 // The keep-out of pad k of part q, a hole a screw goes through: its
 // center and radius on the board; returns 0 if it has none.
 int pcb_keepout(const struct pcb *b, const struct pcb_part *q, size_t k,

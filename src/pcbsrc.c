@@ -991,7 +991,8 @@ char *pcb_net_words(const struct pcb *b, size_t k)
 		} else if (!strcmp(st->w[0], "pair") && st->n >= 3) {
 			// The second net's copper is made beside the first's.
 			about = !strcmp(st->w[2], b->net[k].name);
-		} else if (!strcmp(st->w[0], "via") && st->n == 3) {
+		} else if (!strcmp(st->w[0], "via") &&
+			   (st->n == 3 || st->n == 4)) {
 			struct pcb_end at = { 0, 0 };
 
 			about = pcb_pin(b, st->w[1], &at) &&
@@ -3660,7 +3661,8 @@ static int via_named(const struct pcb *b, const struct pcb_stmt *st)
 			const struct pcb_stmt *v = &b->stmt[i];
 			struct pcb_end o = { 0, 0 };
 
-			if (!strcmp(v->w[0], "via") && v->n == 3 &&
+			if (!strcmp(v->w[0], "via") &&
+			    (v->n == 3 || v->n == 4) &&
 			    pcb_pin(b, v->w[1], &o) && same_pin(b, o, p)) {
 				return j;
 			}
@@ -3750,7 +3752,7 @@ const struct pcb_stmt ***pcb_on_table(const struct pcb *b)
 		const struct pcb_stmt *v = &b->stmt[i];
 
 		most = v->n > most ? v->n : most;
-		if (!strcmp(v->w[0], "via") && v->n == 3 &&
+		if (!strcmp(v->w[0], "via") && (v->n == 3 || v->n == 4) &&
 		    pcb_pin(b, v->w[1], &via[nvia])) {
 			nvia++;
 		}
@@ -3839,6 +3841,46 @@ static void read_ons(struct pcb *b)
 				    pcb_net_of(b, p[1].part, p[1].pad))) {
 			pcb_error(b, st->line,
 				  "on LAYER PIN PIN, of two pins of one net");
+		}
+	}
+}
+
+double pcb_via_dist(const struct pcb_stmt *st)
+{
+	char *end = NULL;
+	double d = st->n == 4 ? strtod(st->w[3], &end) : NAN;
+
+	return end && end != st->w[3] && !*end && d > 0 && d < VIA_DIST_MAX ?
+		       d :
+		       NAN;
+}
+
+// Checks the via statements: via PIN WAY [DIST], of a pin, one of the
+// four ways and a distance in mm.  A copy's statement is told of its
+// source's alone.
+static void read_vias(struct pcb *b)
+{
+	for (size_t i = 0; i < b->nown; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		struct pcb_end p = { 0, 0 };
+
+		if (strcmp(st->w[0], "via") != 0) {
+			continue;
+		}
+		if (st->n != 3 && st->n != 4) {
+			pcb_error(b, st->line,
+				  "via PIN WAY, or via PIN WAY DIST");
+		} else if (st->n == 4 && (!pcb_pin(b, st->w[1], &p) ||
+					  (strcmp(st->w[2], "right") != 0 &&
+					   strcmp(st->w[2], "up") != 0 &&
+					   strcmp(st->w[2], "left") != 0 &&
+					   strcmp(st->w[2], "down") != 0) ||
+					  isnan(pcb_via_dist(st)))) {
+			pcb_error(b, st->line,
+				  "via PIN WAY DIST: a pin, right, up, left or "
+				  "down, and the distance of the via from the "
+				  "pad's center, in mm (above 0, below %g)",
+				  (double)VIA_DIST_MAX);
 		}
 	}
 }
@@ -4646,6 +4688,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	net_widths(b);
 	read_widths(b);
 	read_ons(b);
+	read_vias(b);
 	loose_parts(b);
 	b->mute = 0;
 	if (lock) {
