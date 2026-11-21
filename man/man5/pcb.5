@@ -546,8 +546,12 @@ from THING by 0.1 mm: THING is a part, a group (the box of its parts'
 courtyards), a pin (its pad), a cutout (cutout N, the Nth of the
 source, the first if N is not said) or the edge (the outline, the room
 inside it); WAY keeps to that side of it, and GAP (in mm, 0 by default)
-is the least distance from it; along a side, the spot nearest its
-middle comes first.
+is the least distance from it.
+Nearest is by the gap between the box and THING's, in steps of 0.1 mm:
+a spot past the end of a side, off THING's corner, stands as far as
+its box is, along and out together, so a clear spot 5 mm under a pin
+comes before one 1 mm under it and 23 mm to the side; of spots as
+near, the one nearest the middle of the side comes first.
 Without rot a part stands unturned.
 .PP
 A text statement writes TEXT (its words, to the word at) on the top

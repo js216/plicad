@@ -571,10 +571,39 @@ static int push(struct placer *pl, size_t k, const struct dir *d)
 // Whether a pad of block b comes within the clearance of a via of
 // another block placed, as that block's lock has the via, moved with it,
 // but of copper the router makes anew (pcb_link_anew): that block, -1
-// for none; the fault, if so, goes to why.
+// for none; the fault, if so, goes to why.  The pads of b are taken
+// once, with the box round them that a via must reach to touch one.
 static long on_via(const struct placer *pl, size_t b, char *why, size_t n)
 {
-	for (size_t o = 0; o < pl->nblocks; o++) {
+	struct pad_at {
+		struct pcb_spot s;
+		int net;
+		size_t part;
+	} *pad = NULL;
+	size_t np = 0;
+	double box[4] = { FAR, FAR, -FAR, -FAR };
+	long hit = -1;
+
+	for (size_t i = 0; i < pl->b.npart; i++) {
+		for (size_t p = 0; pl->block_of[i] == (long)b &&
+				   p < pl->b.part[i].fp->npad;
+		     p++) {
+			struct pad_at *at = NULL;
+			double r = 0;
+
+			pad = pcb_grow(pad, np, sizeof *pad);
+			at = &pad[np++];
+			pcb_spot(&pl->b, &pl->b.part[i], p, &at->s);
+			at->net = pcb_net_of(&pl->b, i, p);
+			at->part = i;
+			r = hypot(at->s.w, at->s.h) / 2;
+			box[0] = fmin(box[0], at->s.x - r);
+			box[1] = fmin(box[1], at->s.y - r);
+			box[2] = fmax(box[2], at->s.x + r);
+			box[3] = fmax(box[3], at->s.y + r);
+		}
+	}
+	for (size_t o = 0; hit < 0 && o < pl->nblocks; o++) {
 		const struct block *ob = &pl->blocks[o];
 		long r = ob->root;
 		double dx = NAN;
@@ -586,37 +615,35 @@ static long on_via(const struct placer *pl, size_t b, char *why, size_t n)
 		}
 		dx = pl->b.part[r].x - ob->lock.part[r].x;
 		dy = pl->b.part[r].y - ob->lock.part[r].y;
-		for (size_t v = 0; v < ob->lock.nvia; v++) {
+		for (size_t v = 0; hit < 0 && v < ob->lock.nvia; v++) {
 			const struct pcb_via *w = &ob->lock.via[v];
+			double x = w->x + dx;
+			double y = w->y + dy;
+			double reach = (w->dia / 2) + pl->b.clearance;
 
 			// A via of copper made anew is no obstacle.
-			for (size_t i = 0; !ob->anew[v] && i < pl->b.npart;
-			     i++) {
-				for (size_t p = 0; pl->block_of[i] == (long)b &&
-						   p < pl->b.part[i].fp->npad;
-				     p++) {
-					struct pcb_spot s;
+			if (ob->anew[v] || x < box[0] - reach ||
+			    x > box[2] + reach || y < box[1] - reach ||
+			    y > box[3] + reach) {
+				continue;
+			}
+			for (size_t k = 0; hit < 0 && k < np; k++) {
+				if (pad[k].net != w->net &&
+				    pcb_spot_dist(&pad[k].s, x, y) < reach) {
+					const struct pcb_part *q =
+						&pl->b.part[pad[k].part];
 
-					pcb_spot(&pl->b, &pl->b.part[i], p, &s);
-					if (pcb_net_of(&pl->b, i, p) !=
-						    w->net &&
-					    pcb_spot_dist(&s, w->x + dx,
-							  w->y + dy) <
-						    w->dia / 2 +
-							    pl->b.clearance) {
-						(void)snprintf(
-							why, n,
-							"%s (%s): on a via of block %s",
-							pl->b.part[i].name,
-							pcb_ref(&pl->b.part[i]),
-							ob->group);
-						return (long)o;
-					}
+					(void)snprintf(
+						why, n,
+						"%s (%s): on a via of block %s",
+						q->name, pcb_ref(q), ob->group);
+					hit = (long)o;
 				}
 			}
 		}
 	}
-	return -1;
+	free(pad);
+	return hit;
 }
 
 // Whether part i of block b stands clear, of the board too if board is
@@ -1412,49 +1439,97 @@ static void near_spot(const double t[4], const struct near_try *nt,
 	}
 }
 
-// Tries what m moves, of box c, at the spots along the sides of the
-// thing of box t that the way says (any, if -1); keeps the first clear.
-// Returns whether one is.
-static int near_along(struct placer *pl, struct mover m, const double t[4],
-		      const double c[4], struct near_try *nt, int way)
+// A spot a near statement tries: its side, how far out and along, and
+// how far its box stands from the thing's (key), for the order.
+struct near_cand {
+	int sd;
+	double d, along, key;
+};
+
+// The nearer spot first; of two as near, the one nearer the middle of
+// the side, then the positive way along, then the side.
+static int by_near(const void *lhs, const void *rhs)
 {
-	double reach = (fmax(t[2] - t[0], t[3] - t[1]) / 2) +
-		       fmax(c[2] - c[0], c[3] - c[1]);
+	const struct near_cand *a = lhs;
+	const struct near_cand *c = rhs;
 
-	for (int ti = 0; ti * NEAR_STEP / 2 <= reach; ti++) {
-		int half = (ti + 1) / 2;
+	if (fabs(a->key - c->key) > NEAR_STEP / 1000) {
+		return a->key < c->key ? -1 : 1;
+	}
+	if (fabs(fabs(a->along) - fabs(c->along)) > NEAR_STEP / 1000) {
+		return fabs(a->along) < fabs(c->along) ? -1 : 1;
+	}
+	if ((a->along > 0) != (c->along > 0)) {
+		return a->along > 0 ? -1 : 1;
+	}
+	return a->sd - c->sd;
+}
 
-		nt->along = (ti % 2 ? 1 : -1) * half * NEAR_STEP;
-		for (int sd = 0; sd < 4; sd++) {
-			double xy[2];
+// Takes into cand, at *nc, the spots on side sd of the thing of box t
+// for a box w by h whose distance from it, the gap of their boxes, is
+// in [r0, r1): out d from the side (gap at least) and along it, on the
+// steps of the search; their lateral gap counts, so a spot off the end
+// of the side stands as far as it is.  Of the edge (inside) the spots
+// lie along the side only.
+static void near_ring(const double t[4], const struct near_try *nt, int sd,
+		      double gap, const double r[2], struct near_cand **cand,
+		      size_t nc[2])
+{
+	double half = sd % 2 ? (t[2] - t[0] + nt->w) / 2 :
+			       (t[3] - t[1] + nt->h) / 2;
+	long most = (long)ceil((half + r[1]) / NEAR_STEP);
 
-			if (way >= 0 && sd != way) {
+	for (long j = -most; j <= most; j++) {
+		double along = (double)j * NEAR_STEP;
+		double lat = fmax(0, fabs(along) - half);
+		double lo = 0;
+		long a0 = 0;
+
+		if (lat >= r[1] || (nt->inside && lat > 0)) {
+			continue;
+		}
+		lo = fmax(gap, sqrt(fmax(0, (r[0] * r[0]) - (lat * lat))));
+		a0 = (long)ceil(((lo - gap) / NEAR_STEP) - 1e-6);
+		for (long ai = a0 < 0 ? 0 : a0;; ai++) {
+			double d = gap + ((double)ai * NEAR_STEP);
+			double key = hypot(d, lat);
+
+			if (key >= r[1] - 1e-9) {
+				break;
+			}
+			if (key < r[0] - 1e-9) {
 				continue;
 			}
-			nt->sd = sd;
-			near_spot(t, nt, xy);
-			set_move(pl, m, xy[0] - c[0], xy[1] - c[1]);
-			if (near_clear(pl, m)) {
-				return 1;
+			if (nc[0] == nc[1]) {
+				nc[1] = 2 * nc[1] + 1;
+				*cand = realloc(*cand, nc[1] * sizeof **cand);
+				if (!*cand) {
+					pcb_die("out of memory");
+				}
 			}
-			set_move(pl, m, c[0] - xy[0], c[1] - xy[1]);
+			(*cand)[nc[0]].sd = sd;
+			(*cand)[nc[0]].d = d;
+			(*cand)[nc[0]].along = along;
+			(*cand)[nc[0]++].key = key;
 		}
 	}
-	return 0;
 }
 
 // Carries out a near statement for what m moves: the nearest spot where
 // the courtyard (of a block, the box of its parts' courtyards) is
-// clear, searching outward from what it is near, at the gap from it at
-// least, on the side the way says or any; along the side, from its
-// middle out.  Of the edge, the spot is inside it.  Returns 0 if none
-// is.
+// clear, searching outward from what it is near by the distance of the
+// two boxes, at the gap from it at least, on the side the way says or
+// any; of spots as near, the one nearest the middle of the side.  Of
+// the edge, the spot is inside it.  Returns 0 if none is.
 static int near_search(struct placer *pl, struct mover m,
 		       const struct pcb_stmt *st, int n)
 {
 	struct near_of no;
 	double c[4];
 	struct near_try nt = { 0, 0, 0, 0, 0, 0 };
+	struct near_cand *cand = NULL;
+	size_t nc[2] = { 0, 0 }; // The spots of the ring, and room.
+	int found = 0;
 
 	if (!near_thing(pl, st, n, &no)) {
 		return 0;
@@ -1463,13 +1538,35 @@ static int near_search(struct placer *pl, struct mover m,
 	mover_box(pl, m, c);
 	nt.w = c[2] - c[0];
 	nt.h = c[3] - c[1];
-	for (int di = 0; di <= NEAR_FAR; di++) {
-		nt.d = no.gap + (di * NEAR_STEP);
-		if (near_along(pl, m, no.t, c, &nt, no.way)) {
-			return 1;
+	for (int di = 0; !found && di <= NEAR_FAR; di++) {
+		const double r[2] = { no.gap + (di * NEAR_STEP),
+				      no.gap + ((di + 1) * NEAR_STEP) };
+
+		nc[0] = 0;
+		for (int sd = 0; sd < 4; sd++) {
+			if (no.way < 0 || sd == no.way) {
+				near_ring(no.t, &nt, sd, no.gap, r, &cand, nc);
+			}
+		}
+		if (nc[0]) {
+			qsort(cand, nc[0], sizeof *cand, by_near);
+		}
+		for (size_t i = 0; !found && i < nc[0]; i++) {
+			double xy[2];
+
+			nt.sd = cand[i].sd;
+			nt.d = cand[i].d;
+			nt.along = cand[i].along;
+			near_spot(no.t, &nt, xy);
+			set_move(pl, m, xy[0] - c[0], xy[1] - c[1]);
+			found = near_clear(pl, m);
+			if (!found) {
+				set_move(pl, m, c[0] - xy[0], c[1] - xy[1]);
+			}
 		}
 	}
-	return 0;
+	free(cand);
+	return found;
 }
 
 // A part being placed by its statement st: the turn it says (-1 for
