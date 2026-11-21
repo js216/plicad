@@ -69,16 +69,9 @@
 // both sides cover, and its largest empty rectangle.
 // With -l each net's track length and vias are printed too, one net a
 // line.
-// Each fault and note begins with the name it is about (tell).
-// Each round is judged by its own section of the lock (check_round): a
-// block the round round it has not placed yet is checked alone, as its
-// round laid it out (pcb_read): the parts and copper of the blocks it
-// sees stand there, but a fault is told only of the block's own parts,
-// copper (own_piece; the nets its round routes, own_net) and the
-// statements its round lays (stmt_here), or between those and the rest;
-// the outline and the cutouts only of a block laid out where it stands.
-// A board whose section the lock has not yet is not judged, but for
-// the parts no section places.
+// Each fault and note begins with the name it is about (tell), so a
+// grep of a group's name picks its lines; a part the lock does not
+// place yet has no place, told under its own name.
 
 #include "pcbgeom.h"
 #include "pcbsrc.h"
@@ -141,9 +134,6 @@ struct check {
 	size_t (*edge)[2];
 	double *elen;
 	size_t nedges;
-	// The block checked alone, or NULL for the whole board.
-	const char *group;
-	int bare; // Of the board, whose section the lock has not yet.
 	struct pcb_area *areas; // The areas as laid.
 };
 
@@ -160,58 +150,6 @@ static size_t find(struct check *ck, size_t i)
 		i = ck->up[i];
 	}
 	return i;
-}
-
-// Whether part q is of the block checked alone, or the board checked.
-static int own_part(const struct check *ck, size_t q)
-{
-	size_t n = ck->group ? strlen(ck->group) : 0;
-
-	return !ck->group || (!strncmp(ck->b.part[q].name, ck->group, n) &&
-			      ck->b.part[q].name[n] == '.');
-}
-
-// Whether piece it of copper is of the block checked alone: a pad of
-// its part, or copper of its section, not another block's it sees.
-static int own_piece(const struct check *ck, const struct pcb_piece *it)
-{
-	if (!ck->group) {
-		return 1;
-	}
-	return it->part >= 0 ? own_part(ck, (size_t)it->part) :
-			       it->link != PCB_FOREIGN;
-}
-
-// Whether track t is the block's own copper, not another block's.
-static int own_track(const struct check *ck, const struct pcb_track *t)
-{
-	return !ck->group || t->link != PCB_FOREIGN;
-}
-
-// Whether net n is routed in the round checked (pcb_net_routed).
-static int own_net(const struct check *ck, int n)
-{
-	return !ck->group ||
-	       (n >= 0 && pcb_net_routed(&ck->b, ck->group, (size_t)n));
-}
-
-// Whether the round checked knows the outline and the cutouts: the
-// board's, or a block's with a fixed part, laid out where it stands.
-static int edges_known(const struct check *ck)
-{
-	return !ck->group || ck->b.onboard;
-}
-
-// Whether statement st of tracks, of net n, is laid in the round
-// checked: in its block's (pcb_stmt_home), else with its net.
-static int stmt_here(const struct check *ck, const struct pcb_stmt *st, int n)
-{
-	const char *home = ck->group ? pcb_stmt_home(&ck->b, st) : NULL;
-
-	if (home) {
-		return !strcmp(home, ck->group);
-	}
-	return own_net(ck, n);
 }
 
 // A part for a message: NAME (REF), kept till the end.
@@ -396,8 +334,7 @@ static void check_parts(struct check *ck)
 
 	for (size_t q = 0; q < ck->b.npart; q++) {
 		for (size_t o = q + 1; o < ck->b.npart; o++) {
-			if ((own_part(ck, q) || own_part(ck, o)) &&
-			    pcb_clash(&ck->b, &ck->b.part[q], &ck->b.part[o],
+			if (pcb_clash(&ck->b, &ck->b.part[q], &ck->b.part[o],
 				      why, sizeof why)) {
 				fault(ck, why, ck->b.part[q].x,
 				      ck->b.part[q].y);
@@ -407,8 +344,7 @@ static void check_parts(struct check *ck)
 	for (size_t v = 0; v < ck->b.nvia; v++) {
 		char msg[NAME_LEN];
 
-		if ((!ck->group || ck->b.via[v].link != PCB_FOREIGN) &&
-		    pcb_in_keepout(&ck->b, ck->b.via[v].x, ck->b.via[v].y,
+		if (pcb_in_keepout(&ck->b, ck->b.via[v].x, ck->b.via[v].y,
 				   ck->b.via[v].dia / 2, why, sizeof why)) {
 			(void)snprintf(msg, sizeof msg, "a via of %s in %s",
 				       ck->b.net[ck->b.via[v].net].name, why);
@@ -530,8 +466,7 @@ static void check_refs(struct check *ck, const struct pcb_strokes *ss)
 		for (size_t o = q + 1; o < ck->b.npart; o++) {
 			double c[4];
 
-			if ((own_part(ck, q) || own_part(ck, o)) &&
-			    ck->b.part[o].bottom == ck->b.part[q].bottom &&
+			if (ck->b.part[o].bottom == ck->b.part[q].bottom &&
 			    pcb_ref_box(ss, o, c) && a[0] < c[2] &&
 			    c[0] < a[2] && a[1] < c[3] && c[1] < a[3]) {
 				const size_t qo[2] = { q, o };
@@ -596,10 +531,7 @@ static int silk_over_pad(struct check *ck, const struct pcb_strokes *ss,
 			char hint[HINT_LEN] = "";
 			double o[4];
 
-			if ((!own_part(ck, q) &&
-			     (s->part >= ck->b.npart ||
-			      !own_part(ck, s->part))) ||
-			    !pcb_opening(&ck->b, at, s->bottom, o) ||
+			if (!pcb_opening(&ck->b, at, s->bottom, o) ||
 			    !stroke_on_opening(ck, s, at, o)) {
 				continue;
 			}
@@ -697,7 +629,7 @@ static void check_shrunk(struct check *ck, const struct pcb_strokes *ss)
 		}
 	}
 	for (size_t i = 0; i < ss->nt; i++) {
-		if (ss->t[i].shrunk && own_part(ck, ss->t[i].part)) {
+		if (ss->t[i].shrunk) {
 			tell_shrunk(ck, &sh, ss, &ss->t[i]);
 		}
 	}
@@ -718,8 +650,7 @@ static void check_ref_edge(struct check *ck, const struct pcb_strokes *ss)
 		char hint[HINT_LEN];
 		double a[4];
 
-		if (!edges_known(ck) || !own_part(ck, q) ||
-		    !pcb_ref_box(ss, q, a) ||
+		if (!pcb_ref_box(ss, q, a) ||
 		    pcb_edge_dist(&ck->b, 1, a, 0, NULL) >=
 			    ck->b.edge - SLACK) {
 			continue;
@@ -911,16 +842,6 @@ static void tell_cross(struct check *ck, const struct pcb_strokes *ss,
 	fault_hint(ck, msg, at[0], at[1], hint);
 }
 
-// Whether thing o of the silkscreen is of the block checked alone: the
-// graphics or the designator of its part; a text statement's is the
-// board's.
-static int own_ink(const struct check *ck, size_t o)
-{
-	size_t np = ck->b.npart;
-
-	return !ck->group || (o < 2 * np && own_part(ck, o % np));
-}
-
 // Whether the ink of things of kinds a and c may not cross: graphics of
 // two parts, a designator and any graphics, a text and a designator,
 // graphics or another text.  Two designators are check_refs'.
@@ -954,10 +875,9 @@ static void check_ink(struct check *ck, const struct pcb_strokes *ss,
 			// A designator against its own part's graphics; any
 			// other thing against another.
 			if (k->side[c] != k->side[a] || c == a ||
-			    (!own_ink(ck, a) && !own_ink(ck, c)) ||
-			    !must_not_cross(ka, kc) ||
-			    p[0] >= q[2] || q[0] >= p[2] || p[1] >= q[3] ||
-			    q[1] >= p[3] || !things_cross(ss, k, a, c, at)) {
+			    !must_not_cross(ka, kc) || p[0] >= q[2] ||
+			    q[0] >= p[2] || p[1] >= q[3] || q[1] >= p[3] ||
+			    !things_cross(ss, k, a, c, at)) {
 				continue;
 			}
 			tell_cross(ck, ss, k, ac, at);
@@ -974,7 +894,6 @@ static void check_ink_edge(struct check *ck, const struct pcb_strokes *ss,
 {
 	for (size_t q = 0; q < ck->b.npart; q++) {
 		for (size_t i = k->first[q];
-		     edges_known(ck) && own_part(ck, q) &&
 		     !is_except(ck, ck->b.part[q].name) && i != (size_t)-1;
 		     i = k->next[i]) {
 			const struct pcb_stroke *t = &ss->s[i];
@@ -1022,7 +941,7 @@ static void check_silk(struct check *ck)
 		const double seg[4] = { s[i].x0, s[i].y0, s[i].x1, s[i].y1 };
 
 		// A text statement's on the board, off its cutouts: once.
-		if (!ck->group && s[i].part >= ck->b.npart && s[i].part != off &&
+		if (s[i].part >= ck->b.npart && s[i].part != off &&
 		    pcb_edge_dist(&ck->b, 0, seg, s[i].w / 2, NULL) < 0) {
 			char msg[MSG_LEN];
 
@@ -1074,8 +993,7 @@ static void pair_gap(struct check *ck, size_t i, size_t j)
 	g = pcb_gap(a, b);
 	if (g <= TOUCH) {
 		ck->up[find(ck, i)] = find(ck, j);
-	} else if (a->net != b->net && g < ck->b.clearance - SLACK &&
-		   (own_piece(ck, a) || own_piece(ck, b))) {
+	} else if (a->net != b->net && g < ck->b.clearance - SLACK) {
 		char msg[MSG_LEN];
 
 		(void)snprintf(msg, sizeof msg, "%s and %s are %.3f mm apart",
@@ -1154,7 +1072,7 @@ static void join_area(struct check *ck, const struct pcb_region *r,
 	for (size_t k = 0; k < a->cut.n; k++) {
 		const struct pg_ring *g = &a->cut.r[k];
 
-		if (!g->hole && !a->kept[g->piece] && own_net(ck, r->net)) {
+		if (!g->hole && !a->kept[g->piece]) {
 			tell(ck, "%s:%d: note: %s: a piece of it at %.3f %.3f "
 			       "holds no pad of its net, and is dropped\n",
 			       ck->b.file, r->line, r->by,
@@ -1196,7 +1114,7 @@ static void lost_vias(struct check *ck, size_t base)
 		char msg[MSG_LEN];
 		int in = 0;
 
-		if (!a->via || ck->b.net[a->net].plane < 0 || !own_piece(ck, a)) {
+		if (!a->via || ck->b.net[a->net].plane < 0) {
 			continue;
 		}
 		for (size_t l = 0; !in && l < ck->b.nregion; l++) {
@@ -1212,23 +1130,6 @@ static void lost_vias(struct check *ck, size_t base)
 			fault(ck, msg, a->ax, a->ay);
 		}
 	}
-}
-
-// The net of on statement st: of on LAYER NET the net named, of on
-// LAYER PIN PIN the first pin's; -1 for none.
-static int on_net(const struct pcb *b, const struct pcb_stmt *st)
-{
-	struct pcb_end p = { 0, 0 };
-
-	if (st->n == 4 && pcb_pin(b, st->w[2], &p)) {
-		return pcb_net_of(b, p.part, p.pad);
-	}
-	for (size_t k = 0; st->n == 3 && k < b->nnet; k++) {
-		if (!strcmp(b->net[k].name, st->w[2])) {
-			return (int)k;
-		}
-	}
-	return -1;
 }
 
 // The on statements kept: no track of the net of on LAYER NET on
@@ -1247,9 +1148,6 @@ static void check_on(struct check *ck)
 		int made = 0;
 
 		if (strcmp(st->w[0], "on") != 0 || ly < 0) {
-			continue;
-		}
-		if (ck->group && !stmt_here(ck, st, on_net(b, st))) {
 			continue;
 		}
 		if (st->n == 4 && pcb_pin(b, st->w[2], &p[0]) &&
@@ -1387,7 +1285,7 @@ static void check_tracks(struct check *ck)
 		}
 		if (!b->part[t.pin[0].part].placed ||
 		    !b->part[t.pin[1].part].placed ||
-		    !b->part[t.part].placed || !stmt_here(ck, st, t.net)) {
+		    !b->part[t.part].placed) {
 			pcb_free_trackst(&t);
 			continue;
 		}
@@ -1447,8 +1345,7 @@ static void edge_gap(struct check *ck, const struct pcb_piece *a)
 	double at[2];
 	double d = NAN;
 
-	if ((a->layer < 0 && !(a->r > 0)) || !edges_known(ck) ||
-	    !own_piece(ck, a) ||
+	if ((a->layer < 0 && !(a->r > 0)) ||
 	    (a->part >= 0 && is_except(ck, ck->b.part[a->part].name))) {
 		return;
 	}
@@ -1497,8 +1394,7 @@ static void check_pieces(struct check *ck)
 	for (size_t k = 0; k < ck->b.nnet; k++) {
 		size_t root = (size_t)-1;
 
-		if ((ck->b.net[k].waits && ck->b.net[k].plane < 0) ||
-		    !own_net(ck, (int)k)) {
+		if (ck->b.net[k].waits && ck->b.net[k].plane < 0) {
 			continue;
 		}
 		for (size_t i = 0; i < ck->nitems; i++) {
@@ -1538,7 +1434,6 @@ static void check_shorts(struct check *ck)
 			const struct pcb_piece *b = &ck->items[j];
 
 			if (a->net != b->net && a->net >= 0 && b->net >= 0 &&
-			    (own_piece(ck, a) || own_piece(ck, b)) &&
 			    find(ck, i) == find(ck, j)) {
 				char msg[MSG_LEN];
 
@@ -1720,7 +1615,6 @@ static void check_viagap(struct check *ck)
 			double g = NAN;
 
 			if (p->part < 0 || p->net != v->net ||
-			    (!own_piece(ck, v) && !own_piece(ck, p)) ||
 			    !pcb_soldered(&ck->b.part[p->part],
 					  (size_t)p->pad)) {
 				continue;
@@ -1758,17 +1652,6 @@ static const char *drill_name(struct check *ck, const struct pcb_drill *d)
 	return s;
 }
 
-// Whether drill d is of the block checked alone: its via, or the hole
-// of its part.
-static int own_drill(const struct check *ck, const struct pcb_drill *d)
-{
-	if (!ck->group) {
-		return 1;
-	}
-	return d->via >= 0 ? ck->b.via[d->via].link != PCB_FOREIGN :
-			     own_part(ck, d->q);
-}
-
 // The web of board between two drills, vias and holes of any nets, the
 // same net too: no less than rule drillgap.
 static void check_drillgap(struct check *ck)
@@ -1781,8 +1664,7 @@ static void check_drillgap(struct check *ck)
 			double g = pcb_drill_web(&d[i], &d[j]);
 			char msg[MSG_LEN];
 
-			if (g >= ck->b.drillgap - SLACK ||
-			    (!own_drill(ck, &d[i]) && !own_drill(ck, &d[j]))) {
+			if (g >= ck->b.drillgap - SLACK) {
 				continue;
 			}
 			(void)snprintf(msg, sizeof msg,
@@ -1819,8 +1701,7 @@ static void pad_webs(struct check *ck, int side, struct pcb_end at,
 			double g = NAN;
 			int nc = pcb_net_of(&ck->b, r, m);
 
-			if ((!own_part(ck, at.part) && !own_part(ck, r)) ||
-			    !pcb_opening(&ck->b, to, side, c)) {
+			if (!pcb_opening(&ck->b, to, side, c)) {
 				continue;
 			}
 			g = pcb_box_gap(a, c);
@@ -1850,9 +1731,7 @@ static void via_webs(struct check *ck, struct pcb_end at, const double a[4])
 		// The ring a disk, as the router takes it.
 		double g = pcb_box_disk_gap(a, v->x, v->y, v->dia / 2);
 
-		if (g < ck->b.maskweb - SLACK &&
-		    (own_part(ck, at.part) || !ck->group ||
-		     v->link != PCB_FOREIGN)) {
+		if (g < ck->b.maskweb - SLACK) {
 			char msg[MSG_LEN];
 
 			(void)snprintf(msg, sizeof msg,
@@ -1941,7 +1820,7 @@ static void check_thermal(struct check *ck)
 		int n0 = 0;
 		int n1 = 0;
 
-		if (!p->placed || !pcb_small_two_pin(p) || !own_part(ck, q)) {
+		if (!p->placed || !pcb_small_two_pin(p)) {
 			continue;
 		}
 		n0 = pcb_net_of(&ck->b, q, 0);
@@ -2157,7 +2036,7 @@ static void check_ends(struct check *ck)
 	for (size_t i = 0; i < ck->b.ntrack; i++) {
 		const struct pcb_track *t = &ck->b.track_[i];
 
-		for (size_t e = 0; e < 2 && t->n > 0 && own_track(ck, t); e++) {
+		for (size_t e = 0; e < 2 && t->n > 0; e++) {
 			const double *xy = t->xy + (e ? (2 * t->n) - 2 : 0);
 			struct track_end te = { t->net,
 						t->layer,
@@ -2204,37 +2083,6 @@ static int link_pad(const struct check *ck, int n, const char *key,
 		}
 	}
 	return 0;
-}
-
-// Of a block checked alone, whose nets to other blocks are in pieces
-// till the round round it joins them: each connection of its section
-// between two pads joins them.
-static void check_links(struct check *ck)
-{
-	for (size_t l = 0; ck->group && l < ck->b.nlink; l++) {
-		const struct pcb_link *k = &ck->b.link[l];
-		struct pcb_end e[2];
-		size_t ab[2];
-		char msg[LONG_MSG_LEN];
-
-		if (k->net < 0 || own_net(ck, k->net) ||
-		    !link_pad(ck, k->net, k->a, &e[0]) ||
-		    !link_pad(ck, k->net, k->b, &e[1])) {
-			continue;
-		}
-		ab[0] = pad_item(ck, e[0]);
-		ab[1] = pad_item(ck, e[1]);
-		if (ab[0] == ck->nitems || ab[1] == ck->nitems ||
-		    find(ck, ab[0]) == find(ck, ab[1])) {
-			continue;
-		}
-		(void)snprintf(msg, sizeof msg,
-			       "net %s: no copper joins pad %s to pad %s",
-			       ck->b.net[k->net].name,
-			       pad_name(ck, e[0].part, e[0].pad),
-			       pad_name(ck, e[1].part, e[1].pad));
-		fault(ck, msg, ck->items[ab[0]].ax, ck->items[ab[0]].ay);
-	}
 }
 
 // Whether two pads are the same.
@@ -2316,9 +2164,6 @@ static void width_stmt(struct check *ck, const struct pcb_stmt *st,
 	    !pcb_pin(&ck->b, st->w[2], &p[1])) {
 		return;
 	}
-	if (!stmt_here(ck, st, pcb_net_of(&ck->b, p[0].part, p[0].pad))) {
-		return;
-	}
 	w = strtod(st->w[3], NULL);
 	ab[0] = pad_item(ck, p[0]);
 	ab[1] = pad_item(ck, p[1]);
@@ -2359,7 +2204,7 @@ static void link_width(struct check *ck, const struct pcb_track *t, char *done)
 	int neck = 0;
 	double w = NAN;
 
-	if (!l || l->net < 0 || done[t->link] || !own_track(ck, t) ||
+	if (!l || l->net < 0 || done[t->link] ||
 	    !link_pad(ck, l->net, l->a, &ab[0])) {
 		return;
 	}
@@ -2393,7 +2238,7 @@ static void check_keepouts(struct check *ck)
 	for (size_t i = 0; i < ck->b.ntrack; i++) {
 		const struct pcb_track *t = &ck->b.track_[i];
 
-		for (size_t j = 1; own_track(ck, t) && j < t->n; j++) {
+		for (size_t j = 1; j < t->n; j++) {
 			struct pcb_piece p = pcb_seg_piece(&ck->b, t, j);
 			char hole[NAME_LEN];
 			char msg[MSG_LEN];
@@ -2425,7 +2270,7 @@ static void check_closed(struct check *ck)
 		double at[2];
 		char msg[MSG_LEN];
 
-		for (size_t j = 1; !c && own_track(ck, t) && j < t->n; j++) {
+		for (size_t j = 1; !c && j < t->n; j++) {
 			c = pcb_in_closed(&ck->b, t->net, t->layer,
 					  &t->xy[(2 * j) - 2], t->w / 2, at);
 		}
@@ -2525,8 +2370,7 @@ static void check_outline(struct check *ck)
 		double at[2] = { 0, 0 };
 		int off = 0;
 
-		if (!p->placed || !p->fp || is_except(ck, p->name) ||
-		    !edges_known(ck) || !own_part(ck, q)) {
+		if (!p->placed || !p->fp || is_except(ck, p->name)) {
 			continue;
 		}
 		for (size_t k = 0; !off && k < pcb_ncourt(p); k++) {
@@ -2566,33 +2410,6 @@ static void check_outline(struct check *ck)
 	}
 }
 
-// Whether section text t places the part named.
-static int sec_places(const char *t, const char *name)
-{
-	size_t n = strlen(name);
-
-	for (const char *l = t; l && *l; l = strchr(l, '\n')) {
-		l += *l == '\n';
-		if (!strncmp(l, "part ", 5) && !strncmp(l + 5, name, n) &&
-		    l[5 + n] == ' ') {
-			return 1;
-		}
-	}
-	return 0;
-}
-
-// Whether a section of the lock other than the one checked places
-// part p: its round, not this one, tells of its place.
-static int placed_elsewhere(const struct pcb *b, const struct pcb_part *p)
-{
-	for (size_t i = 0; i < b->nsec; i++) {
-		if (sec_places(b->sec_text[i], p->name)) {
-			return 1;
-		}
-	}
-	return 0;
-}
-
 // No track of a connection lies on a zone of its own net on its layer:
 // the zone joins its copper already, so the track doubles it
 // (pcb_track_zoned).
@@ -2604,8 +2421,7 @@ static void check_zoned(struct check *ck)
 		const struct pcb_track *t = &b->track_[i];
 		size_t j = 0;
 		const struct pcb_region *z =
-			own_track(ck, t) ? pcb_track_zoned(b, ck->areas, t, &j) :
-					   NULL;
+			pcb_track_zoned(b, ck->areas, t, &j);
 		char msg[MSG_LEN];
 
 		if (!z) {
@@ -2631,21 +2447,20 @@ static void check_lock(struct check *ck)
 		const struct pcb_stmt *st = pcb_placed_by(&ck->b, q);
 		char *by = st ? pcb_by(&ck->b, q, st) : NULL;
 
-		if (!p->fp || !own_part(ck, q)) {
+		if (!p->fp) {
 			free(by);
 			continue;
 		}
-		if (!by && !ck->bare) {
+		if (!by) {
 			tell(ck, "%s: %s (%s) is placed by no statement\n",
 			       ck->b.file, p->name, pcb_ref(p));
 			ck->faults = 1;
-		} else if ((ck->bare || !p->placed) &&
-			   !placed_elsewhere(&ck->b, p)) {
+		} else if (!p->placed) {
 			tell(ck, "%s: %s (%s) has no place: it is not placed, "
 			       "and no unplaced statement leaves it off\n",
 			       ck->b.file, p->name, pcb_ref(p));
 			ck->faults = 1;
-		} else if (!ck->bare && strcmp(by, p->by ? p->by : "") != 0) {
+		} else if (strcmp(by, p->by ? p->by : "") != 0) {
 			stale_part(ck, p, by, p->by ? p->by : "");
 		}
 		free(by);
@@ -3255,9 +3070,7 @@ static void decap_stmts(struct check *ck)
 		char *end = NULL;
 		double l = 0;
 
-		if (strcmp(st->w[0], "decap") != 0 ||
-		    (ck->group && !in_group(st->w[1], ck->group,
-					    strlen(ck->group)))) {
+		if (strcmp(st->w[0], "decap") != 0) {
 			continue;
 		}
 		if (st->n == 4) {
@@ -3410,42 +3223,6 @@ static int decap_far(struct check *ck, const struct pcb_decap *dc,
 }
 
 // Each decoupling capacitor: a fault when its supply pad reaches its pin
-// Whether the join of decoupling capacitor dc to its pin is laid in the
-// block checked alone: a capacitor of the block whose net the round
-// routes, or that a statement of tracks of the round names.
-static int own_decap(const struct check *ck, const struct pcb_decap *dc)
-{
-	if (!ck->group) {
-		return 1;
-	}
-	if (!own_part(ck, dc->part)) {
-		return 0;
-	}
-	if (own_net(ck, dc->net)) {
-		return 1;
-	}
-	for (size_t s = 0; s < ck->b.nown; s++) {
-		const struct pcb_stmt *st = &ck->b.stmt[s];
-		const char *w = st->w[0];
-		int tracks = (!strcmp(w, "on") && st->n == 4) ||
-			     !strcmp(w, "path") || !strcmp(w, "fork") ||
-			     !strcmp(w, "track") ||
-			     (!strcmp(w, "width") && st->n == 4);
-		const char *home = tracks ? pcb_stmt_home(&ck->b, st) : NULL;
-
-		for (int j = 1; home && !strcmp(home, ck->group) && j < st->n;
-		     j++) {
-			struct pcb_end at = { 0, 0 };
-
-			if (pcb_pin(&ck->b, st->w[j], &at) &&
-			    at.part == dc->part) {
-				return 1;
-			}
-		}
-	}
-	return 0;
-}
-
 // only through the plane or by long copper (decap_far); else notes of
 // one farther from its pin than its length, or whose copper from the
 // pin reaches a series part (a bead) before it; and notes of a series
@@ -3465,7 +3242,7 @@ static void decaps(struct check *ck)
 		long first = -1;
 
 		memset(&dc, 0, sizeof dc);
-		if (!pcb_decap(&ck->b, q, &dc) || !own_decap(ck, &dc)) {
+		if (!pcb_decap(&ck->b, q, &dc)) {
 			continue;
 		}
 		if (!decap_far(ck, &dc, a)) {
@@ -3693,17 +3470,14 @@ static void notes(struct check *ck)
 {
 	for (size_t s = 0; s < ck->b.nstmt; s++) {
 		if (!strcmp(ck->b.stmt[s].w[0], "unplaced") &&
-		    ck->b.stmt[s].n == 2 &&
-		    (!ck->group || in_group(ck->b.stmt[s].w[1], ck->group,
-					    strlen(ck->group)))) {
+		    ck->b.stmt[s].n == 2) {
 			tell(ck, "%s:%d: note: %s is not placed yet\n",
 			       ck->b.file, ck->b.stmt[s].line,
 			       ck->b.stmt[s].w[1]);
 		}
 	}
 	for (size_t k = 0; k < ck->b.nnet; k++) {
-		if (ck->b.net[k].waits && ck->b.net[k].nend &&
-		    own_net(ck, (int)k)) {
+		if (ck->b.net[k].waits && ck->b.net[k].nend) {
 			tell(ck, "%s: note: net %s waits for parts not placed\n",
 			       ck->b.file, ck->b.net[k].name);
 		}
@@ -3712,8 +3486,7 @@ static void notes(struct check *ck)
 		const struct pcb_stmt *st = &ck->b.stmt[s];
 
 		if (!strcmp(st->w[0], "block") && st->n == 2 &&
-		    strchr(st->w[1], '.') && !of_copy(&ck->b, st->w[1]) &&
-		    (!ck->group || !strcmp(st->w[1], ck->group))) {
+		    strchr(st->w[1], '.') && !of_copy(&ck->b, st->w[1])) {
 			loose_in_block(ck, s);
 		}
 	}
@@ -3736,7 +3509,6 @@ static void doubled(const struct check *ck)
 			int up = 0;
 
 			if (u->net != t->net || u->layer != t->layer ||
-			    (!own_track(ck, t) && !own_track(ck, u)) ||
 			    !pcb_side_by_side(t, u, &s)) {
 				continue;
 			}
@@ -3800,7 +3572,7 @@ static void paired(const struct check *ck)
 			n[1] = !strcmp(b->net[k].name, st->w[2]) ? (long)k : n[1];
 		}
 		if (n[0] < 0 || n[1] < 0 || b->net[n[0]].waits ||
-		    b->net[n[1]].waits || !own_net(ck, (int)n[1])) {
+		    b->net[n[1]].waits) {
 			continue;
 		}
 		if (st->n == 4) {
@@ -4078,7 +3850,6 @@ static void bare_rails(struct check *ck, const char *told)
 		char msg[LONG_MSG_LEN];
 
 		if (told[n] || !is_rail(b, (int)n) || nt->waits ||
-		    !own_net(ck, (int)n) ||
 		    has_pour(b, (int)n)) {
 			continue;
 		}
@@ -4328,7 +4099,6 @@ static void check_zonegap(struct check *ck)
 
 			if (o->layer != r->layer || !z[j].cut.n ||
 			    !strcmp(o->name, r->name) ||
-			    (!own_net(ck, r->net) && !own_net(ck, o->net)) ||
 			    !(zone_gap(&z[i], &z[j], most, at) < most)) {
 				continue;
 			}
@@ -4424,8 +4194,7 @@ static void check_probes(struct check *ck)
 		const struct pcb_part *p = &b->part[q];
 		char msg[LONG_MSG_LEN];
 
-		if (!p->placed || !p->fp || !is_testpoint(p) ||
-		    (p->bottom && !own_part(ck, q))) {
+		if (!p->placed || !p->fp || !is_testpoint(p)) {
 			continue;
 		}
 		if (p->bottom) {
@@ -4440,7 +4209,7 @@ static void check_probes(struct check *ck)
 			const struct pcb_part *op = &b->part[o];
 
 			if (o != q && op->placed && op->fp && !op->bottom &&
-			    !is_flat(op) && (own_part(ck, q) || own_part(ck, o))) {
+			    !is_flat(op)) {
 				probe_room(ck, q, o);
 			}
 		}
@@ -4626,19 +4395,6 @@ static void fill_note(const struct check *ck)
 	       o[1] + ((double)r[3] * FILL_CELL));
 }
 
-// Whether a block statement makes group a block, no copy: a copy's
-// section is its source's, checked by the source's.
-static int block_named(const struct pcb *b, const char *group)
-{
-	for (size_t s = 0; s < b->nown; s++) {
-		if (!strcmp(b->stmt[s].w[0], "block") && b->stmt[s].n == 2 &&
-		    !strcmp(b->stmt[s].w[1], group)) {
-			return 1;
-		}
-	}
-	return 0;
-}
-
 // Prints the length of the tracks of each net and its vias.
 static void print_lengths(const struct pcb *b)
 {
@@ -4676,120 +4432,15 @@ static void free_check(struct check *ck)
 	free((void *)ck->told);
 }
 
-// Whether the round round block g, the board's or its block's, has
-// placed none of its parts: then g is judged by its own section.
-static int judged_alone(const struct pcb *b, const char *g)
-{
-	long s = pcb_block_stmt(b, g);
-	const char *t = pcb_section(b, s >= 0 ? b->stmt[s].w[1] : NULL);
-
-	for (size_t q = 0; q < b->npart; q++) {
-		size_t n = strlen(g);
-
-		if (!strncmp(b->part[q].name, g, n) &&
-		    b->part[q].name[n] == '.' &&
-		    (s >= 0 ? t && sec_places(t, b->part[q].name) :
-			      b->part[q].placed)) {
-			return 0;
-		}
-	}
-	return pcb_section(b, g) != NULL;
-}
-
-// Checks the round of group (NULL, the board's) by its section of the
-// lock, from its start, if any (a board's section read); of the board
-// with none, only the parts that no section places.  Returns whether
-// it found a fault.
-static int check_round(const char *file, struct pcb_lib *lib, FILE *lock,
-		       const char *group, int any, int lengths, int room)
-{
-	struct check ctx;
-
-	memset(&ctx, 0, sizeof ctx);
-	ctx.group = group;
-	ctx.bare = !any;
-	if (!stream_rewind(lock)) {
-		pcb_die("cannot read the lock again");
-	}
-	pcb_read(&ctx.b, file, lib, lock, group);
-	if (!group) {
-		pcb_tell_copies(&ctx.b);
-	}
-	if (!ctx.bare) {
-		// A block alone does not tell the board's planes.
-		pcb_regions(&ctx.b, !group);
-		ctx.areas = pcb_areas(&ctx.b, 0);
-		gather(&ctx);
-		check_copper(&ctx);
-		check_links(&ctx);
-		check_viagap(&ctx);
-		check_drillgap(&ctx);
-		check_keepouts(&ctx);
-		check_maskweb(&ctx);
-		check_thermal(&ctx);
-		check_ends(&ctx);
-		check_widths(&ctx);
-		check_closed(&ctx);
-		check_on(&ctx);
-		check_tracks(&ctx);
-		check_zoned(&ctx);
-		check_silk(&ctx);
-		check_parts(&ctx);
-		check_outline(&ctx);
-	}
-	check_lock(&ctx);
-	if (!ctx.bare) {
-		check_nets(&ctx);
-		check_rails(&ctx);
-		check_zonegap(&ctx);
-		decaps(&ctx);
-		check_probes(&ctx);
-		notes(&ctx);
-		doubled(&ctx);
-		paired(&ctx);
-	}
-	if (!group && !ctx.bare) {
-		fill_note(&ctx);
-		if (room) {
-			rooms(&ctx);
-		}
-		if (lengths) {
-			print_lengths(&ctx.b);
-			loops(&ctx);
-		}
-	}
-	// The blocks the round round them has not placed yet, by their own
-	// sections, the outer first.
-	for (size_t s = 0; !group && s < ctx.b.nown; s++) {
-		const struct pcb_stmt *st = &ctx.b.stmt[s];
-
-		if (!strcmp(st->w[0], "block") && st->n == 2 &&
-		    block_named(&ctx.b, st->w[1]) &&
-		    judged_alone(&ctx.b, st->w[1])) {
-			ctx.faults |= check_round(file, lib, lock, st->w[1],
-						  1, 0, 0);
-		}
-	}
-	pcb_free_areas(&ctx.b, ctx.areas);
-	free_check(&ctx);
-	ctx.faults |= ctx.b.failed;
-	pcb_free(&ctx.b);
-	return ctx.faults;
-}
-
 int main(int argc, char **argv)
 {
 	static const char usage[] = "usage: pcbcheck [-l] [-r] [-L LIB]... "
 				    "board.pcb < board.lock";
+	struct check ctx;
 	struct pcb_lib lib = { NULL, 0, NULL, 0, 0, 0 };
-	FILE *lock = tmpfile();
-	char line[BUFSIZ];
-	int any = 0; // Whether the lock has the board's section.
-	int head = 1;
 	int i = 1;
 	int lengths = 0;
 	int room = 0;
-	int failed = 0;
 
 	for (; i < argc && argv[i][0] == '-'; i++) {
 		if (!strcmp(argv[i], "-l")) {
@@ -4805,19 +4456,48 @@ int main(int argc, char **argv)
 	if (i != argc - 1) {
 		pcb_die("%s", usage);
 	}
-	if (!lock) {
-		pcb_die("cannot write a temporary file");
+	memset(&ctx, 0, sizeof ctx);
+	pcb_read(&ctx.b, argv[i], &lib, stdin, NULL);
+	pcb_tell_copies(&ctx.b);
+	pcb_regions(&ctx.b, 1);
+	ctx.areas = pcb_areas(&ctx.b, 0);
+	gather(&ctx);
+	check_copper(&ctx);
+	check_viagap(&ctx);
+	check_drillgap(&ctx);
+	check_keepouts(&ctx);
+	check_maskweb(&ctx);
+	check_thermal(&ctx);
+	check_ends(&ctx);
+	check_widths(&ctx);
+	check_closed(&ctx);
+	check_on(&ctx);
+	check_tracks(&ctx);
+	check_zoned(&ctx);
+	check_silk(&ctx);
+	check_parts(&ctx);
+	check_outline(&ctx);
+	check_lock(&ctx);
+	check_nets(&ctx);
+	check_rails(&ctx);
+	check_zonegap(&ctx);
+	decaps(&ctx);
+	check_probes(&ctx);
+	notes(&ctx);
+	doubled(&ctx);
+	paired(&ctx);
+	fill_note(&ctx);
+	if (room) {
+		rooms(&ctx);
 	}
-	// Each round reads the lock anew; the board's section comes first.
-	while (fgets(line, sizeof line, stdin)) {
-		head = head && strncmp(line, "group ", 6) != 0;
-		any = any || (head && line[0] != '#' && line[0] != '\n');
-		if (fputs(line, lock) == EOF) {
-			pcb_die("cannot write a temporary file");
-		}
+	if (lengths) {
+		print_lengths(&ctx.b);
+		loops(&ctx);
 	}
-	failed = check_round(argv[i], &lib, lock, NULL, any, lengths, room);
-	(void)fclose(lock);
+	pcb_free_areas(&ctx.b, ctx.areas);
+	free_check(&ctx);
+	ctx.faults |= ctx.b.failed;
+	pcb_free(&ctx.b);
 	pcb_free_lib(&lib);
-	return failed;
+	return ctx.faults;
 }

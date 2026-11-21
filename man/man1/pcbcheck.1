@@ -298,8 +298,6 @@ outputs.pcb: net -9V: a track on top lies on the zone of its own
 .RE
 .PP
 A track may end in a piece of an area of its net on its layer.
-A block judged alone counts only an area of its own things; another is
-the board's, laid in the board's round.
 It prints a note, too, for each two tracks of one net on one layer that
 run side by side, the one doubling the other: a segment of each, the two
 parallel and their copper closer than the narrower one's width apart,
@@ -418,22 +416,12 @@ outputs.pcb: note: the courtyards of the parts, both sides, cover 16%
 .PP
 Notes are not faults.
 .PP
-Each round is judged by its own section of the lock (pcb(5), Blocks).
-A block whose parts the section of the round round it (the board's, or
-its block's) does not hold yet, as before that round has run, is judged
-by its own section, as its round laid it out: a block with a fixed part
-where it stands on the board, with the outline, the cutouts and the
-parts fixed outside it; any other in its own frame, with no outline.
-The parts and copper of the other blocks its round sees stand there
-too, but only the faults of the block are told: of its parts, of its
-copper (the nets its round routes, each in one piece, and each of its
-connections joining its two pads), and of the statements its round
-lays; a fault between the block and what it sees is told, one of the
-rest of the board is not.
-Before the board's round has run, with no board's section in the lock,
-the board itself is not judged, nor is the note of how full it is
-printed: only a part that no section places has no place.
-A copy is judged by its source.
+It checks the whole board as the board's section of the lock has it,
+and only so: a group is checked by a grep of the board's check for its
+name.
+A part the lock does not place yet has no place, a fault told under its
+own name; so before the board's round has run, every part of a group
+the board's round places reads so.
 .SH EXAMPLES
 .nf
 pcbcheck -l outputs.pcb < outputs.lock | sort -k3 -n

@@ -124,9 +124,15 @@ cd vec && vecps -p GROUP edge.vec=.5,.5,.5,line \e
   top.vec=.8,.2,.2 topsilk.vec drill.vec=.2,.2,.2 |
   ps2pdf - ../GROUP.pdf
 .fi
-The check judges each block by its own section until the board's
-round places it, and each of its lines begins with the name it is
-about, a net's or a part's, so the grep finds the block's own.
+The check is of the whole board, as the board's section of the lock
+has it, and each of its lines begins with the name it is about, a
+net's or a part's, so the grep finds the block's own.
+Before the board's round has run, the block's parts read "has no
+place", and a statement naming them may be faulted too: the board does
+not place them yet, and that is no fault of the block.
+The check that matters for a block is the one after the board's
+round; before it, the faults of the block's own round are those its
+router tells.
 pcbvec draws what the board's section of the lock places, and vecps -p
 crops the drawing to the group: a block is drawn once the board's
 round has run with it.
