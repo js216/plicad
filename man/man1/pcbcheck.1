@@ -11,9 +11,6 @@ pcbcheck \- check a board against its netlist and rules
 ] [
 .B \-r
 ] [
-.B \-g
-.I group
-] [
 .B \-L
 .I lib
 ] ...
@@ -21,9 +18,7 @@ pcbcheck \- check a board against its netlist and rules
 .RI < board.lock
 .SH DESCRIPTION
 .I Pcbcheck
-checks the whole board (or one block, with
-.BR \-g )
-from its copper alone: pads, tracks and vias
+checks the whole board from its copper alone: pads, tracks and vias
 join where they touch on a layer, vias and holes on every layer, and a
 via or hole of a plane's net, or a pad or track of it on the plane's
 layer, joins the plane (but a pad the plane relieves joins by its neck
@@ -52,7 +47,7 @@ at a corner of the piece:
 .PP
 .RS
 .nf
-ps.pcb:140: note: area SMPS_GND on top over ps.ctl.u: a piece of it
+SMPS_GND: ps.pcb:140: note: area SMPS_GND on top over ps.ctl.u: a piece of it
     at 44.375 12.225 holds no pad of its net, and is dropped
 .fi
 .RE
@@ -66,7 +61,7 @@ two statements with their lines, at the middle of the nearest place:
 .PP
 .RS
 .nf
-ps.pcb: SMPS_GND and 15V_GND on in1 are 0.200 mm apart, nearer
+SMPS_GND: ps.pcb: SMPS_GND and 15V_GND on in1 are 0.200 mm apart, nearer
     than rule zonegap 0.500: line 4 (layer in1 plane SMPS_GND over
     ps.sw ps.ctl) and line 5 (layer in1 plane 15V_GND over ps.pos
     ps.neg) at 48.370 7.118
@@ -250,6 +245,10 @@ Each fault is a line, naming a part by its name and designator
 (ch1.gain.rf (R401)) and a pad as ch1.gain.rf.1 (R401), and each once,
 however many ways it is found; when all is well it prints the one
 note of how full the board is (below), and nothing else.
+Each fault and note begins with the name of what it is about, the
+first it names: a net (whose name holds the path of its group), a
+part, the part of a pin, or a group; so a grep of a group's name finds
+all of the group's.
 With
 .B \-l
 it prints, a net a line, the length of its tracks and its vias, and,
@@ -290,7 +289,7 @@ stretch of a segment of either beside the other, from its end of the
 lesser x (of x alike, the lesser y) to the other:
 .PP
 .RS
-outputs.pcb: note: net BUF: two tracks run side by side from 128.387 -71.135 to 129.614 -71.135
+BUF: outputs.pcb: note: net BUF: two tracks run side by side from 128.387 -71.135 to 129.614 -71.135
 .RE
 .PP
 It notes the two nets of a
@@ -310,9 +309,9 @@ where it first parts, and so is a pair nowhere beside:
 .PP
 .RS
 .nf
-outputs.pcb:167: note: the pair ref10m.ocxo.ref and ref10m.fctl.sel.s2
+ref10m.ocxo.ref: outputs.pcb:167: note: the pair ref10m.ocxo.ref and ref10m.fctl.sel.s2
     run apart for 31.2 mm of 148.0, first from 113.644 -77.613
-outputs.pcb:167: note: the pair ref10m.ocxo.ref and ref10m.fctl.sel.s2
+ref10m.ocxo.ref: outputs.pcb:167: note: the pair ref10m.ocxo.ref and ref10m.fctl.sel.s2
     run nowhere side by side
 .fi
 .RE
@@ -322,7 +321,7 @@ loose in its round (in no block in it), a group to be a block of its
 own (pcb(5), Blocks), on the line of the block statement:
 .PP
 .EX
-outputs.pcb:133: note: ref10m.fctl.trim has 4 parts loose in the
+ref10m.fctl.trim: outputs.pcb:133: note: ref10m.fctl.trim has 4 parts loose in the
     round of ref10m.fctl; lay it out as a block of its own (block
     ref10m.fctl.trim)
 .EE
@@ -348,7 +347,7 @@ for a join no place makes shorter:
 .PP
 .RS
 .nf
-outputs.pcb: outputs.ch1.vpos.c (C201) decouples
+outputs.ch1.vpos.c: outputs.pcb: outputs.ch1.vpos.c (C201) decouples
     outputs.ch1.gain.amp.v+ (U201 pin 7) by 4.41 mm of copper, over
     rule decap 2.50 at 97.639 -132.439; try: place outputs.ch1.vpos.c
     WAY from outputs.ch1.gain.amp.v+, then path outputs.ch1.gain.vp
@@ -373,12 +372,12 @@ capacitor's length of it, so the ground pad splits the supply node:
 .PP
 .RS
 .nf
-outputs.pcb: note: ref10m.vpos.c (C101) decouples
+ref10m.vpos.c: outputs.pcb: note: ref10m.vpos.c (C101) decouples
     ref10m.inv.amp.v+ (U101 pin 7) from 3.4 mm away
-outputs.pcb: note: ref10m.vpos.c (C101) decouples
+ref10m.vpos.c: outputs.pcb: note: ref10m.vpos.c (C101) decouples
     ref10m.inv.amp.v+ (U101 pin 7), but ref10m.vpos.fb (FB101)
     comes before it
-outputs.pcb: note: ref10m.vpos.fb (FB101) stands against the ground
+ref10m.vpos.fb: outputs.pcb: note: ref10m.vpos.fb (FB101) stands against the ground
     pad of ref10m.vpos.c (C101); the supply node goes round it
 .fi
 .RE
@@ -400,32 +399,27 @@ outputs.pcb: note: the courtyards of the parts, both sides, cover 16%
 .PP
 Notes are not faults.
 .PP
-With
-.B \-g
-.I group
-it checks one block alone, from its section of the lock, as its round
-laid it out (pcb(5), Blocks): a block with a fixed part where it stands
-on the board, with the outline, the cutouts and the parts fixed
-outside it; any other in its own frame, with no outline.
+Each round is judged by its own section of the lock (pcb(5), Blocks).
+A block whose parts the section of the round round it (the board's, or
+its block's) does not hold yet, as before that round has run, is judged
+by its own section, as its round laid it out: a block with a fixed part
+where it stands on the board, with the outline, the cutouts and the
+parts fixed outside it; any other in its own frame, with no outline.
 The parts and copper of the other blocks its round sees stand there
 too, but only the faults of the block are told: of its parts, of its
 copper (the nets its round routes, each in one piece, and each of its
 connections joining its two pads), and of the statements its round
 lays; a fault between the block and what it sees is told, one of the
-rest of the board is not, nor the note of how full the board is.
-So a block is checked before the board's round has run, when the
-board's section of the lock does not hold it yet: the check without
-.B \-g
-then faults every part with no place in the board's section, the
-block's fixed parts too, for the board is not laid out.
-A group that no block statement makes a block, or a copy, which is
-checked by its source, is a fault.
-.PP
+rest of the board is not.
+Before the board's round has run, with no board's section in the lock,
+the board itself is not judged, nor is the note of how full it is
+printed: only a part that no section places has no place.
+A copy is judged by its source.
 .SH EXAMPLES
 .nf
 pcbcheck -l outputs.pcb < outputs.lock | sort -k3 -n
 pcbcheck -l outputs.pcb < outputs.lock | awk '$1 == "loop"' | sort -k6 -n
-pcbcheck -g ps.mount ps.pcb < ps.lock
+pcbcheck ps.pcb < ps.lock | grep ps.mount
 .fi
 .SH SEE ALSO
 pcb(5), pcbroute(1), pcb-howto(7)

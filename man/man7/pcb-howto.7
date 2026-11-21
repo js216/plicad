@@ -107,20 +107,19 @@ Where a part of the round round it needs that place, say it: the rot of
 the part, the place of a part by another (up of ... by PIN), via PIN
 WAY; pcbplace -v tells each block pushed, with what was in its way.
 .IP 5. 3
-When a block's round runs with no fault, check the block alone, from
-its section of the lock, and render it and look at it (LOOKING):
+When a block's round runs with no fault, check the board and read the
+block's lines, and render the block and look at it (LOOKING):
 .nf
-pcbcheck -g GROUP board.pcb < board.lock
+pcbcheck board.pcb < board.lock | grep GROUP
 mkdir -p GROUP.vec &&
 pcbvec -g GROUP -o GROUP.vec board.pcb < board.lock
 cd GROUP.vec && vecps -p GROUP edge.vec=.5,.5,.5,line \e
   top.vec=.8,.2,.2 topsilk.vec drill.vec=.2,.2,.2 |
   ps2pdf - ../GROUP.pdf
 .fi
-The check with -g tells only the block's faults; the check without it
-is the board's, for the board's round: run before that round, it
-faults every part with no place in the board's section of the lock,
-the block's fixed parts too.
+The check judges each block by its own section until the board's
+round places it, and each of its lines begins with the name it is
+about, a net's or a part's, so the grep finds the block's own.
 Fix what the check and the view show, and run again; then go on to the
 next block.
 .IP 6. 3

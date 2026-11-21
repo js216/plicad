@@ -2,7 +2,7 @@
 // pcbcheck.c -- Check a board: its copper against its netlist and rules
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbcheck [-l] [-r] [-g GROUP] [-L LIB]... board.pcb < board.lock
+// Usage: pcbcheck [-l] [-r] [-L LIB]... board.pcb < board.lock
 //
 // Reads the source (pcb(5)), its netlist and footprints, and the lock,
 // and checks the whole board from its copper alone.  Pads, tracks and
@@ -69,17 +69,22 @@
 // both sides cover, and its largest empty rectangle.
 // With -l each net's track length and vias are printed too, one net a
 // line.
-// With -g GROUP one block is checked alone, from its section, as its
+// Each fault and note begins with the name it is about (tell).
+// Each round is judged by its own section of the lock (check_round): a
+// block the round round it has not placed yet is checked alone, as its
 // round laid it out (pcb_read): the parts and copper of the blocks it
 // sees stand there, but a fault is told only of the block's own parts,
 // copper (own_piece; the nets its round routes, own_net) and the
 // statements its round lays (stmt_here), or between those and the rest;
 // the outline and the cutouts only of a block laid out where it stands.
+// A board whose section the lock has not yet is not judged, but for
+// the parts no section places.
 
 #include "pcbgeom.h"
 #include "pcbsrc.h"
 #include "util.h"
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -136,8 +141,9 @@ struct check {
 	size_t (*edge)[2];
 	double *elen;
 	size_t nedges;
-	// The block checked alone (-g), or NULL for the whole board.
+	// The block checked alone, or NULL for the whole board.
 	const char *group;
+	int bare; // Of the board, whose section the lock has not yet.
 };
 
 static void add(struct check *ck, struct pcb_piece it)
@@ -272,6 +278,68 @@ static int is_except(struct check *ck, const char *name)
 	return 0;
 }
 
+// The length of the name of a thing of the board that word w, n long,
+// is or starts: a net, a part or a group of parts, or of a pin, its
+// part's; 0 for none.
+static size_t names_thing(const struct pcb *b, const char *w, size_t n)
+{
+	size_t d = n;
+
+	while (d && w[d - 1] != '.') {
+		d--;
+	}
+	for (size_t k = 0; k < b->nnet; k++) {
+		if (strlen(b->net[k].name) == n &&
+		    !strncmp(b->net[k].name, w, n)) {
+			return n;
+		}
+	}
+	for (size_t q = 0; q < b->npart; q++) {
+		const char *s = b->part[q].name;
+
+		if (!strncmp(s, w, n) && (!s[n] || s[n] == '.')) {
+			return n;
+		}
+		if (d > 1 && strlen(s) == d - 1 && !strncmp(s, w, d - 1)) {
+			return d - 1;
+		}
+	}
+	return 0;
+}
+
+// Prints a finding, its words as fmt says, after the name it is about
+// (names_thing, the first in it), so a grep of a net's or a group's
+// name finds all of its own.
+static void tell(const struct check *ck, const char *fmt, ...)
+{
+	char line[LONG_MSG_LEN];
+	const char *w = NULL;
+	va_list ap;
+
+	va_start(ap, fmt);
+	(void)vsnprintf(line, sizeof line, fmt, ap);
+	va_end(ap);
+	// Past the file and line it begins with.
+	w = strstr(line, ": ");
+	w = w ? w + 2 : line;
+	for (size_t n = 0; *w; w += n) {
+		size_t m = 0;
+
+		w += strspn(w, " (");
+		n = strcspn(w, " ");
+		while (n && strchr(":,;)", w[n - 1])) {
+			n--;
+		}
+		m = n ? names_thing(&ck->b, w, n) : 0;
+		if (m) {
+			printf("%.*s: %s", (int)m, w, line);
+			return;
+		}
+		n += !n;
+	}
+	printf("%s", line);
+}
+
 // Prints a fault, made by the caller, the place it is at and a hint
 // after it; but not a second time word for word.
 static void fault_hint(struct check *ck, const char *what, double x, double y,
@@ -290,7 +358,7 @@ static void fault_hint(struct check *ck, const char *what, double x, double y,
 	ck->told = (char **)pcb_grow((void *)ck->told, ck->ntold,
 				     sizeof *ck->told);
 	ck->told[ck->ntold++] = pcb_strdup(line);
-	printf("%s\n", line);
+	tell(ck, "%s\n", line);
 }
 
 static void fault(struct check *ck, const char *what, double x, double y)
@@ -1086,7 +1154,7 @@ static void join_area(struct check *ck, const struct pcb_region *r,
 		const struct pg_ring *g = &a->cut.r[k];
 
 		if (!g->hole && !a->kept[g->piece] && own_net(ck, r->net)) {
-			printf("%s:%d: note: %s: a piece of it at %.3f %.3f "
+			tell(ck, "%s:%d: note: %s: a piece of it at %.3f %.3f "
 			       "holds no pad of its net, and is dropped\n",
 			       ck->b.file, r->line, r->by,
 			       (double)g->p[0].x * PG_UNIT,
@@ -1552,7 +1620,7 @@ static void stale_part(struct check *ck, const struct pcb_part *p,
 	char *sy = NULL;
 
 	if (!a || !b || strcmp(a, b) != 0) {
-		printf("%s: %s (%s) is placed by a statement since changed\n",
+		tell(ck, "%s: %s (%s) is placed by a statement since changed\n",
 		       ck->b.file, p->name, pcb_ref(p));
 		ck->faults = 1;
 		return;
@@ -1569,7 +1637,7 @@ static void stale_part(struct check *ck, const struct pcb_part *p,
 		char *nv = token(&sy, " ");
 
 		if (nu && nv && strcmp(nu, nv) != 0) {
-			printf("%s: %s (%s) was placed with its pad %s on %s, "
+			tell(ck, "%s: %s (%s) was placed with its pad %s on %s, "
 			       "now on %s\n",
 			       ck->b.file, p->name, pcb_ref(p), u, nv, nu);
 			ck->faults = 1;
@@ -1593,7 +1661,7 @@ static void check_nets(struct check *ck)
 		}
 		w = pcb_net_words(&ck->b, k);
 		if (strcmp(w, ck->b.netby[k]) != 0) {
-			printf("%s: net %s: its copper was made by statements "
+			tell(ck, "%s: net %s: its copper was made by statements "
 			       "since changed\n",
 			       ck->b.file, ck->b.net[k].name);
 			ck->faults = 1;
@@ -1611,7 +1679,7 @@ static void check_nets(struct check *ck)
 			for (size_t j = 0; !same && j < n; j++) {
 				if (!strncmp(pads[j], was, len) &&
 				    pads[j][len] == ' ') {
-					printf("%s: net %s: its copper was made "
+					tell(ck, "%s: net %s: its copper was made "
 					       "for %.*s at%s, now at%s\n",
 					       ck->b.file, ck->b.net[k].name,
 					       (int)len, was, was + len,
@@ -1621,7 +1689,7 @@ static void check_nets(struct check *ck)
 				}
 			}
 			if (!same) {
-				printf("%s: net %s: its copper was made for %s, "
+				tell(ck, "%s: net %s: its copper was made for %s, "
 				       "no pad of it now\n",
 				       ck->b.file, ck->b.net[k].name, was);
 				ck->faults = 1;
@@ -2473,6 +2541,33 @@ static void check_outline(struct check *ck)
 	}
 }
 
+// Whether section text t places the part named.
+static int sec_places(const char *t, const char *name)
+{
+	size_t n = strlen(name);
+
+	for (const char *l = t; l && *l; l = strchr(l, '\n')) {
+		l += *l == '\n';
+		if (!strncmp(l, "part ", 5) && !strncmp(l + 5, name, n) &&
+		    l[5 + n] == ' ') {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether a section of the lock other than the one checked places
+// part p: its round, not this one, tells of its place.
+static int placed_elsewhere(const struct pcb *b, const struct pcb_part *p)
+{
+	for (size_t i = 0; i < b->nsec; i++) {
+		if (sec_places(b->sec_text[i], p->name)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Every part placed by a current statement.
 static void check_lock(struct check *ck)
 {
@@ -2487,16 +2582,17 @@ static void check_lock(struct check *ck)
 			free(by);
 			continue;
 		}
-		if (!by) {
-			printf("%s: %s (%s) is placed by no statement\n",
+		if (!by && !ck->bare) {
+			tell(ck, "%s: %s (%s) is placed by no statement\n",
 			       ck->b.file, p->name, pcb_ref(p));
 			ck->faults = 1;
-		} else if (!p->placed) {
-			printf("%s: %s (%s) has no place: it is not placed, "
+		} else if ((ck->bare || !p->placed) &&
+			   !placed_elsewhere(&ck->b, p)) {
+			tell(ck, "%s: %s (%s) has no place: it is not placed, "
 			       "and no unplaced statement leaves it off\n",
 			       ck->b.file, p->name, pcb_ref(p));
 			ck->faults = 1;
-		} else if (strcmp(by, p->by ? p->by : "") != 0) {
+		} else if (!ck->bare && strcmp(by, p->by ? p->by : "") != 0) {
 			stale_part(ck, p, by, p->by ? p->by : "");
 		}
 		free(by);
@@ -2995,7 +3091,7 @@ static void against_ground(struct check *ck, const struct pcb_decap *dc)
 		pcb_spot(b, p, nt->end[i].pad, &s);
 		d = pcb_spot_dist(&gnd, s.x, s.y);
 		if (d < pcb_spot_dist(&sup, s.x, s.y) && d <= dc->len) {
-			printf("%s: note: %s stands against the ground pad of "
+			tell(ck, "%s: note: %s stands against the ground pad of "
 			       "%s; the supply node goes round it\n",
 			       b->file, label(ck, p),
 			       label(ck, &b->part[dc->part]));
@@ -3321,7 +3417,7 @@ static void decaps(struct check *ck)
 		}
 		if (!decap_far(ck, &dc, a)) {
 			if (dc.far > dc.len) {
-				printf("%s: note: %s decouples %s from %.1f mm "
+				tell(ck, "%s: note: %s decouples %s from %.1f mm "
 				       "away\n",
 				       ck->b.file, label(ck, &ck->b.part[q]),
 				       pin_label(ck, dc.pin), dc.far);
@@ -3329,7 +3425,7 @@ static void decaps(struct check *ck)
 			first = first_part(ck, &dc);
 			if (first >= 0 && (size_t)first != q &&
 			    in_series(&ck->b, &dc, (size_t)first)) {
-				printf("%s: note: %s decouples %s, but %s "
+				tell(ck, "%s: note: %s decouples %s, but %s "
 				       "comes before it\n",
 				       ck->b.file, label(ck, &ck->b.part[q]),
 				       pin_label(ck, dc.pin),
@@ -3526,7 +3622,7 @@ static void loose_in_block(struct check *ck, size_t s)
 	}
 	for (size_t i = 0; i < ng; i++) {
 		if (n[i] >= LOOSE_FEWEST) {
-			printf("%s:%d: note: %s has %zu parts loose in the "
+			tell(ck, "%s:%d: note: %s has %zu parts loose in the "
 			       "round of %s; lay it out as a block of its own "
 			       "(block %s)\n",
 			       ck->b.file, st->line, g[i], n[i], st->w[1], g[i]);
@@ -3547,7 +3643,7 @@ static void notes(struct check *ck)
 		    ck->b.stmt[s].n == 2 &&
 		    (!ck->group || in_group(ck->b.stmt[s].w[1], ck->group,
 					    strlen(ck->group)))) {
-			printf("%s:%d: note: %s is not placed yet\n",
+			tell(ck, "%s:%d: note: %s is not placed yet\n",
 			       ck->b.file, ck->b.stmt[s].line,
 			       ck->b.stmt[s].w[1]);
 		}
@@ -3555,7 +3651,7 @@ static void notes(struct check *ck)
 	for (size_t k = 0; k < ck->b.nnet; k++) {
 		if (ck->b.net[k].waits && ck->b.net[k].nend &&
 		    own_net(ck, (int)k)) {
-			printf("%s: note: net %s waits for parts not placed\n",
+			tell(ck, "%s: note: net %s waits for parts not placed\n",
 			       ck->b.file, ck->b.net[k].name);
 		}
 	}
@@ -3593,7 +3689,7 @@ static void doubled(const struct check *ck)
 			}
 			up = s.a.x > s.b.x + SLACK ||
 			     (fabs(s.a.x - s.b.x) <= SLACK && s.a.y > s.b.y);
-			printf("%s: note: net %s: two tracks run side by side "
+			tell(ck, "%s: note: net %s: two tracks run side by side "
 			       "from %.3f %.3f to %.3f %.3f\n",
 			       b->file, b->net[t->net].name, up ? s.b.x : s.a.x,
 			       up ? s.b.y : s.a.y, up ? s.a.x : s.b.x,
@@ -3694,11 +3790,11 @@ static void paired(const struct check *ck)
 			}
 		}
 		if (common <= 0) {
-			printf("%s:%d: note: the pair %s and %s run nowhere "
+			tell(ck, "%s:%d: note: the pair %s and %s run nowhere "
 			       "side by side\n",
 			       b->file, st->line, st->w[1], st->w[2]);
 		} else if (apart > common / PAIR_SHARE) {
-			printf("%s:%d: note: the pair %s and %s run apart for "
+			tell(ck, "%s:%d: note: the pair %s and %s run apart for "
 			       "%.1f mm of %.1f, first from %.3f %.3f\n",
 			       b->file, st->line, st->w[1], st->w[2], apart,
 			       common, at.x, at.y);
@@ -4465,7 +4561,7 @@ static void fill_note(const struct check *ck)
 	t = fill_cells(b, w, h, &court);
 	largest_free(t, w, h, r);
 	free(t);
-	printf("%s: note: the courtyards of the parts, both sides, cover %.0f%% "
+	tell(ck, "%s: note: the courtyards of the parts, both sides, cover %.0f%% "
 	       "of the board (%.0f of %.0f mm2); its largest empty rectangle "
 	       "is %.2f x %.2f mm, from %.3f %.3f to %.3f %.3f\n",
 	       b->file, 100 * court / area, court, area,
@@ -4527,25 +4623,123 @@ static void free_check(struct check *ck)
 	free((void *)ck->told);
 }
 
+// Whether the round round block g, the board's or its block's, has
+// placed none of its parts: then g is judged by its own section.
+static int judged_alone(const struct pcb *b, const char *g)
+{
+	long s = pcb_block_stmt(b, g);
+	const char *t = pcb_section(b, s >= 0 ? b->stmt[s].w[1] : NULL);
+
+	for (size_t q = 0; q < b->npart; q++) {
+		size_t n = strlen(g);
+
+		if (!strncmp(b->part[q].name, g, n) &&
+		    b->part[q].name[n] == '.' &&
+		    (s >= 0 ? t && sec_places(t, b->part[q].name) :
+			      b->part[q].placed)) {
+			return 0;
+		}
+	}
+	return pcb_section(b, g) != NULL;
+}
+
+// Checks the round of group (NULL, the board's) by its section of the
+// lock, from its start, if any (a board's section read); of the board
+// with none, only the parts that no section places.  Returns whether
+// it found a fault.
+static int check_round(const char *file, struct pcb_lib *lib, FILE *lock,
+		       const char *group, int any, int lengths, int room)
+{
+	struct check ctx;
+
+	memset(&ctx, 0, sizeof ctx);
+	ctx.group = group;
+	ctx.bare = !any;
+	if (!stream_rewind(lock)) {
+		pcb_die("cannot read the lock again");
+	}
+	pcb_read(&ctx.b, file, lib, lock, group);
+	if (!group) {
+		pcb_tell_copies(&ctx.b);
+	}
+	if (!ctx.bare) {
+		// A block alone does not tell the board's planes.
+		pcb_regions(&ctx.b, !group);
+		gather(&ctx);
+		check_copper(&ctx);
+		check_links(&ctx);
+		check_viagap(&ctx);
+		check_drillgap(&ctx);
+		check_keepouts(&ctx);
+		check_maskweb(&ctx);
+		check_thermal(&ctx);
+		check_ends(&ctx);
+		check_widths(&ctx);
+		check_closed(&ctx);
+		check_on(&ctx);
+		check_tracks(&ctx);
+		check_silk(&ctx);
+		check_parts(&ctx);
+		check_outline(&ctx);
+	}
+	check_lock(&ctx);
+	if (!ctx.bare) {
+		check_nets(&ctx);
+		check_rails(&ctx);
+		check_zonegap(&ctx);
+		decaps(&ctx);
+		check_probes(&ctx);
+		notes(&ctx);
+		doubled(&ctx);
+		paired(&ctx);
+	}
+	if (!group && !ctx.bare) {
+		fill_note(&ctx);
+		if (room) {
+			rooms(&ctx);
+		}
+		if (lengths) {
+			print_lengths(&ctx.b);
+			loops(&ctx);
+		}
+	}
+	// The blocks the round round them has not placed yet, by their own
+	// sections, the outer first.
+	for (size_t s = 0; !group && s < ctx.b.nown; s++) {
+		const struct pcb_stmt *st = &ctx.b.stmt[s];
+
+		if (!strcmp(st->w[0], "block") && st->n == 2 &&
+		    block_named(&ctx.b, st->w[1]) &&
+		    judged_alone(&ctx.b, st->w[1])) {
+			ctx.faults |= check_round(file, lib, lock, st->w[1],
+						  1, 0, 0);
+		}
+	}
+	free_check(&ctx);
+	ctx.faults |= ctx.b.failed;
+	pcb_free(&ctx.b);
+	return ctx.faults;
+}
+
 int main(int argc, char **argv)
 {
-	static const char usage[] =
-		"usage: pcbcheck [-l] [-r] [-g GROUP] [-L LIB]... board.pcb "
-		"< board.lock";
-	struct check ctx;
+	static const char usage[] = "usage: pcbcheck [-l] [-r] [-L LIB]... "
+				    "board.pcb < board.lock";
 	struct pcb_lib lib = { NULL, 0, NULL, 0, 0, 0 };
+	FILE *lock = tmpfile();
+	char line[BUFSIZ];
+	int any = 0; // Whether the lock has the board's section.
+	int head = 1;
 	int i = 1;
 	int lengths = 0;
 	int room = 0;
-	const char *group = NULL;
+	int failed = 0;
 
 	for (; i < argc && argv[i][0] == '-'; i++) {
 		if (!strcmp(argv[i], "-l")) {
 			lengths = 1;
 		} else if (!strcmp(argv[i], "-r")) {
 			room = 1;
-		} else if (!strcmp(argv[i], "-g") && i + 1 < argc) {
-			group = argv[++i];
 		} else if (!strcmp(argv[i], "-L") && i + 1 < argc) {
 			pcb_add_lib(&lib, argv[++i]);
 		} else {
@@ -4555,54 +4749,19 @@ int main(int argc, char **argv)
 	if (i != argc - 1) {
 		pcb_die("%s", usage);
 	}
-	memset(&ctx, 0, sizeof ctx);
-	ctx.group = group;
-	pcb_read(&ctx.b, argv[i], &lib, stdin, group);
-	if (group && !block_named(&ctx.b, group)) {
-		pcb_die("%s: -g %s: no block statement makes %s a block (a "
-			"copy is checked by its source); a group of no block "
-			"is checked with the board, without -g",
-			argv[i], group, group);
+	if (!lock) {
+		pcb_die("cannot write a temporary file");
 	}
-	pcb_tell_copies(&ctx.b);
-	// A block alone does not tell the board's planes.
-	pcb_regions(&ctx.b, !group);
-	gather(&ctx);
-	check_copper(&ctx);
-	check_links(&ctx);
-	check_viagap(&ctx);
-	check_drillgap(&ctx);
-	check_keepouts(&ctx);
-	check_maskweb(&ctx);
-	check_thermal(&ctx);
-	check_ends(&ctx);
-	check_widths(&ctx);
-	check_closed(&ctx);
-	check_on(&ctx);
-	check_tracks(&ctx);
-	check_silk(&ctx);
-	check_parts(&ctx);
-	check_outline(&ctx);
-	check_lock(&ctx);
-	check_nets(&ctx);
-	check_rails(&ctx);
-	check_zonegap(&ctx);
-	decaps(&ctx);
-	check_probes(&ctx);
-	notes(&ctx);
-	doubled(&ctx);
-	paired(&ctx);
-	if (!group) {
-		fill_note(&ctx);
+	// Each round reads the lock anew; the board's section comes first.
+	while (fgets(line, sizeof line, stdin)) {
+		head = head && strncmp(line, "group ", 6) != 0;
+		any = any || (head && line[0] != '#' && line[0] != '\n');
+		if (fputs(line, lock) == EOF) {
+			pcb_die("cannot write a temporary file");
+		}
 	}
-	if (room) {
-		rooms(&ctx);
-	}
-	if (lengths) {
-		print_lengths(&ctx.b);
-		loops(&ctx);
-	}
+	failed = check_round(argv[i], &lib, lock, NULL, any, lengths, room);
+	(void)fclose(lock);
 	pcb_free_lib(&lib);
-	free_check(&ctx);
-	return ctx.faults || ctx.b.failed;
+	return failed;
 }
