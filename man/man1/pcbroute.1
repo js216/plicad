@@ -401,15 +401,18 @@ A round past it stops: the copper it made is kept and written, as of
 any fault, the connections not yet tried are left unrouted, the
 lock's copper not yet judged is kept as the lock has it, and it is a
 fault, exit status 1, telling the stage it stopped in, the connections
-made, the nets not routed, and the one or two connections (or vias,
-or hop statements, each timed whole) that took the most time:
+made of those tried and the time those took in all (a stage whose
+slowest connections took little spent it on many), the nets not
+routed, and the one or two connections (or vias, or hop statements,
+each timed whole) that took the most time:
 .PP
 .RS
 .nf
 dsp_test.pcb: the round of dsp.board took over 2 s, in its stage
-    free connections; 8 connections made, 52 nets not routed: a round
-    is to take milliseconds: lay out smaller blocks, or say the way
-    (path, pass, on) of the connections that search long:
+    free connections; 8 connections made of 340 tried in 1.71 s, 52
+    nets not routed: a round is to take milliseconds: lay out smaller
+    blocks, or say the way (path, pass, on) of the connections that
+    search long:
     dsp.board.sc.A8 dsp.board.u.25 (U1005) to dsp.board.sc.9 (U1004)
     took 1.50 s; ...
 .fi
@@ -494,6 +497,7 @@ PAD on LAYER, W wide, is not laid: it comes D mm from WHAT at X Y,
 under rule RULE V (or is in the keep-out of a hole, or runs where a
 statement lets none); try: width PIN PIN W, or move the part or what
 is in the way; or the round of GROUP took over 2 s, in its stage
-STAGE; N connections made, K nets not routed: a round is to take milliseconds: lay out
-smaller blocks, or say the way (path, pass, on) of the connections that
-search long: NET PAD to PAD took T s; exit status 1.
+STAGE; N connections made of M tried in T s, K nets not routed: a
+round is to take milliseconds: lay out smaller blocks, or say the way
+(path, pass, on) of the connections that search long: NET PAD to PAD
+took T s; exit status 1.

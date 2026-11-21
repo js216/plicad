@@ -317,6 +317,9 @@ struct router {
 	const char *stage, *over_in;
 	unsigned pops;
 	size_t made;
+	// The connections and hops tried, and the time they took in all.
+	size_t tried;
+	double tried_t;
 	double slow_t[2];
 	char slow[2][STUCK_LEN / 4];
 };
@@ -2198,6 +2201,8 @@ static int connect(struct router *rt, const struct conn *cn,
 	}
 	ok = connect_once(rt, cn, a, b, at);
 	rt->made += (size_t)ok;
+	rt->tried++;
+	rt->tried_t += cpu() - t;
 	(void)snprintf(la, sizeof la, "%s", pad_label(rt, a));
 	note_slow(rt, cn->net, la, pad_label(rt, b), cpu() - t);
 	return ok;
@@ -2361,6 +2366,8 @@ static int connect_to(struct router *rt, const struct conn *cn,
 	}
 	ok = connect_to_once(rt, cn, a, am);
 	rt->made += (size_t)ok;
+	rt->tried++;
+	rt->tried_t += cpu() - t;
 	(void)snprintf(la, sizeof la, "%s", pad_label(rt, a));
 	(void)snprintf(to, sizeof to, "the copper of %s",
 		       pad_label(rt, am->to));
@@ -4029,6 +4036,8 @@ static void hop_net(struct router *rt, struct net_ends *ne,
 				       k ? " " : "", st->w[k]);
 		}
 		note_slow(rt, ne->net, words, NULL, cpu() - t0);
+		rt->tried++;
+		rt->tried_t += cpu() - t0;
 	}
 }
 
@@ -6067,11 +6076,12 @@ static void over_budget(struct router *rt, size_t left)
 	}
 	pcb_error(&rt->b, 0,
 		  "the round of %s took over %.0f s, in its stage %s; %zu "
-		  "connections made, %zu nets not routed: a round is to take "
-		  "milliseconds: lay out smaller blocks, or say the way (path, "
-		  "pass, on) of the connections that search long: %s",
+		  "connections made of %zu tried in %.2f s, %zu nets not "
+		  "routed: a round is to take milliseconds: lay out smaller "
+		  "blocks, or say the way (path, pass, on) of the connections "
+		  "that search long: %s",
 		  rt->scope ? rt->scope : "the board", ROUND_BUDGET,
-		  rt->over_in, rt->made, left,
+		  rt->over_in, rt->made, rt->tried, rt->tried_t, left,
 		  *slow ? slow : "none was slow alone");
 }
 
