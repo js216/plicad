@@ -72,7 +72,10 @@ along a long pad, of any other along x or y, as it stands farther out),
 statement says; with none clear there, the nearest along x or y, then
 of 16 ways round, a way out from the part before one over it.
 A via kept in the lock that now breaks any of these (a part moved, a
-rule changed) is made anew.
+rule changed), or comes nearer than the clearance to a pad, track or
+via of another net on any layer, is made anew: the router lays no via
+.IR pcbcheck (1)
+faults, and both take its ring as a disk.
 Two vias, of one net too, never stand nearer than rule drillgap: the
 later finds the next place clear, or, with none, is the fault no room
 for the via, naming the net of the via in the way.

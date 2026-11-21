@@ -1320,6 +1320,11 @@ struct pcb_drill *pcb_drills(const struct pcb *b, size_t *n)
 	return d;
 }
 
+double pcb_box_disk_gap(const double c[4], double x, double y, double r)
+{
+	return fmax(box_dist(c, x, y) - r, 0);
+}
+
 double pcb_drill_web(const struct pcb_drill *a, const struct pcb_drill *c)
 {
 	return hypot(a->x - c->x, a->y - c->y) - (a->d / 2) - (c->d / 2);

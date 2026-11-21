@@ -569,6 +569,9 @@ int pcb_pad_ends(const struct pcb_spot *s, double p[2][2]);
 // hole; a contact pad (nopaste) is not.  The via gap keeps vias off the
 // pads soldered, against solder wicking down them.
 int pcb_soldered(const struct pcb_part *q, size_t k);
+// The gap from the box c (x0 y0 x1 y1) to the disk at (x, y) of
+// radius r, a via's ring: 0 where they meet.
+double pcb_box_disk_gap(const double c[4], double x, double y, double r);
 // A drill of the board: a via's or a pad's hole, at (x, y) of diameter
 // d; of via (an index of b->via) or, for -1, of pad k of part q.
 struct pcb_drill {

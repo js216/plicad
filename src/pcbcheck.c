@@ -1288,17 +1288,16 @@ static void pad_webs(struct check *ck, int side, struct pcb_end at,
 }
 
 // The mask web between the opening a of pad at, soldered, and the vias,
-// which are tented.
+// which are tented: from the box of the opening to the disk of each
+// via's ring (pcb_box_disk_gap), as pcbroute(1) keeps it.
 static void via_webs(struct check *ck, struct pcb_end at, const double a[4])
 {
 	for (size_t i = 0;
 	     pcb_soldered(&ck->b.part[at.part], at.pad) && i < ck->b.nvia;
 	     i++) {
 		const struct pcb_via *v = &ck->b.via[i];
-		const double vb[4] = { v->x - (v->dia / 2), v->y - (v->dia / 2),
-				       v->x + (v->dia / 2),
-				       v->y + (v->dia / 2) };
-		double g = box_gap(a, vb);
+		// The ring a disk, as the router takes it.
+		double g = pcb_box_disk_gap(a, v->x, v->y, v->dia / 2);
 
 		if (g < ck->b.maskweb - SLACK) {
 			char msg[MSG_LEN];

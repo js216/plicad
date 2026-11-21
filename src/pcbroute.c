@@ -3448,11 +3448,8 @@ static int via_room(const struct router *rt, const struct disk_on *d,
 				double o[4];
 
 				if (pcb_opening(&rt->b, at, side, o) &&
-				    hypot(fmax(fmax(o[0] - d->x, d->x - o[2]),
-					       0),
-					  fmax(fmax(o[1] - d->y, d->y - o[3]),
-					       0)) <
-					    d->r + rt->b.maskweb - TOUCH) {
+				    pcb_box_disk_gap(o, d->x, d->y, d->r) <
+					    rt->b.maskweb - TOUCH) {
 					*who = part_label(p);
 					return 0;
 				}
@@ -4122,7 +4119,10 @@ static int link_clear(struct router *rt, long l)
 		const struct pcb_via *v = &rt->b.via[i];
 		struct disk_on d = { v->x, v->y, (v->dia / 2) - SAME, -1, n };
 
-		if (v->link == l && !pads_clear(rt, &d, &who)) {
+		// A via spans every layer: clear of the pads, tracks and vias
+		// of other nets on each, as pcbcheck(1) holds it.
+		if (v->link == l && (!pads_clear(rt, &d, &who) ||
+				     !copper_clear(rt, &d, &who))) {
 			return 0;
 		}
 	}

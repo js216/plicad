@@ -51,7 +51,13 @@ ps.pcb:140: note: area SMPS_GND on top over ps.ctl.u: a piece of it
 .RE
 .PP
 Each net must be one piece and no piece may hold two nets; copper of two
-nets keeps the clearance; copper keeps the edge rule from the outline
+nets keeps the clearance (a via, its ring a disk of its diameter,
+spans every layer: it keeps the clearance from every pad, track and
+via of another net on each, the top, the inner layers and the bottom,
+a plated or unplated hole too; a plane, a region or an area of another
+net is cleared round it by the clearance as it is drawn, and holds no
+copper to fault; the mask web from a via is measured to the same
+disk); copper keeps the edge rule from the outline
 and the cutouts, measured from the copper itself, a track as the
 segment it is, to a cutout's round corners as round, but for the parts
 the rule excepts, the fault at the point of the copper nearest the edge
