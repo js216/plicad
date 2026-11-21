@@ -4775,13 +4775,64 @@ static void rip_fresh(struct router *rt)
 	}
 }
 
+// The block statement, in scope and held by no other block, whose
+// group holds name (a part, a pad or a net of it); -1 for none.
+static long top_block_of(const struct router *rt, const char *name)
+{
+	for (size_t s = 0; s < rt->b.nstmt; s++) {
+		if (top_block(rt, s) && of_group(name, rt->b.stmt[s].w[1])) {
+			return (long)s;
+		}
+	}
+	return -1;
+}
+
+// Whether the copper of connection l, a block's, not legal as br says,
+// comes on another block's part or copper: then it stays, as all of a
+// block's copper does, and the fault, told once for the block, says to
+// move it.
+static int block_on_block(struct router *rt, size_t l,
+			  const struct pcb_breach *br)
+{
+	char who[sizeof br->who];
+	char words[2 * sizeof br->who];
+	char *cut = NULL;
+	long own = top_block_of(rt, rt->b.link[l].a);
+	long other = -1;
+
+	(void)snprintf(who, sizeof who, "%s", br->who);
+	cut = strstr(who, " (");
+	if (cut) {
+		*cut = '\0';
+	}
+	other = top_block_of(rt, who);
+	if (own < 0 || other < 0 || other == own) {
+		return 0;
+	}
+	if (!rt->told[own]) {
+		const struct pcb_stmt *st = &rt->b.stmt[own];
+
+		rt->told[own] = 1;
+		pcb_breach_text(br, words, sizeof words);
+		pcb_error(&rt->b, st->line,
+			  "block %s stands too near block %s: its copper of "
+			  "net %s, %s to %s, %s; a block's copper is kept as "
+			  "its lock has it: move the block",
+			  st->w[1], rt->b.stmt[other].w[1],
+			  rt->b.net[rt->b.link[l].net].name, rt->b.link[l].a,
+			  rt->b.link[l].b, words);
+	}
+	return 1;
+}
+
 // Drops each connection kept whose copper is not legal among the copper
 // kept (pcb_link_legal, as pcbcheck(1) holds it: a part placed since, a
 // rule changed, the copper of the board round a block), each in turn,
 // the blocks' first, so of two that come too near each other the later
 // stays, and the round's own over a block's; the copper
-// goes, and the connection is made anew.  Returns whether it dropped
-// any.
+// goes, and the connection is made anew.  A block's that comes on
+// another block's stays, a fault (block_on_block).  Returns whether it
+// dropped any.
 static int keep_legal(struct router *rt)
 {
 	int changed = 0;
@@ -4791,9 +4842,12 @@ static int keep_legal(struct router *rt)
 	for (size_t i = 0; i < rt->nkept; i++) {
 		size_t l = (i + rt->ours) % rt->nkept;
 		int n = rt->b.link[l].net;
+		struct pcb_breach br;
 
+		memset(&br, 0, sizeof br);
 		if (rt->kept[l] && n >= 0 &&
-		    !pcb_link_legal(&rt->b, (long)l, !alone(rt), NULL)) {
+		    !pcb_link_legal(&rt->b, (long)l, !alone(rt), &br) &&
+		    !(l >= rt->ours && block_on_block(rt, l, &br))) {
 			rt->kept[l] = 0;
 			rip(rt, n, (long)l);
 			// Its net stays, for the fork, pair and tee kept with it.
