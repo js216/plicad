@@ -5319,12 +5319,45 @@ static int block_track(const struct router *rt, const struct pcb_track *t)
 	return 0;
 }
 
+static int stmt_net(const struct router *rt, const struct pcb_stmt *st);
+
+// Whether connection l is one the round lays from pad to pad, never to
+// its net's copper: of two pins a statement names one after the other
+// (on LAYER PIN PIN, width PIN PIN, path, a fork's second connection),
+// or the track of a decoupling capacitor to its pin.
+static int pad_to_pad(const struct router *rt, size_t l)
+{
+	const struct pcb_link *k = &rt->b.link[l];
+	int found = !k->tee && decap_link(rt, l);
+
+	for (size_t s = 0; !k->tee && !found && s < rt->b.nstmt; s++) {
+		const struct pcb_stmt *st = &rt->b.stmt[s];
+		char *kp = NULL;
+
+		if (stmt_net(rt, st) != k->net) {
+			continue;
+		}
+		for (int i = 1; !found && i < st->n; i++) {
+			char *kq = pin_key(rt, st->w[i]);
+
+			found = kp && kq &&
+				((!strcmp(kp, k->a) && !strcmp(kq, k->b)) ||
+				 (!strcmp(kp, k->b) && !strcmp(kq, k->a)));
+			free(kp);
+			kp = kq;
+		}
+		free(kp);
+	}
+	return found;
+}
+
 // Marks fresh each net two of whose tracks the lock made (of its
 // connections before ours, not a block's, nor the lock's copy of a
 // block's) run side by side, the one doubling the other
 // (pcb_side_by_side): copper made before a connection could end on its
 // net's copper, made anew whole.  The round's track beside a block's is
-// no such copper: the block's was there first.
+// no such copper: the block's was there first; nor are two tracks the
+// round lays from pad to pad (pad_to_pad), as it lays them again.
 static void doubled_nets(const struct router *rt, int *fresh, size_t ours)
 {
 	for (size_t i = 0; i < rt->b.ntrack; i++) {
@@ -5342,7 +5375,9 @@ static void doubled_nets(const struct router *rt, int *fresh, size_t ours)
 					(size_t)u->link < ours &&
 					pcb_side_by_side(t, u, NULL) &&
 					!block_track(rt, t) &&
-					!block_track(rt, u);
+					!block_track(rt, u) &&
+					!(pad_to_pad(rt, (size_t)t->link) &&
+					  pad_to_pad(rt, (size_t)u->link));
 		}
 	}
 }
