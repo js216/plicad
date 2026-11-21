@@ -30,7 +30,9 @@ its layer, the corners of that cut round (pcb(5)); a via or hole joins
 it only where it stands whole
 in the region as cut, a pad where its middle does, a track where an
 end does, so a net whose regions no copper joins is in pieces.
-A statement naming no part, group, pin or net is a fault; a via of a plane's net that stands in no
+A statement naming no part, group, pin or net is a fault, and so is
+one naming a pin of a part the lock does not place yet (no place yet
+for the part of pin ps.pos.c2.2); a via of a plane's net that stands in no
 region of the net, with no track from it to copper that does, is a
 fault (a via of 6V_GND stands in no region of its plane, and no track
 joins it to one at 68.642 18.431).
@@ -252,6 +254,18 @@ Each fault and note begins with the name of what it is about, the
 first it names: a net (whose name holds the path of its group), a
 part, the part of a pin, or a group; so a grep of a group's name finds
 all of the group's.
+So does each fault of the source on the standard error, the name
+taken first from the fault's own words, past the statement it quotes:
+.PP
+.RS
+.nf
+ps.pos.c2: ps.pcb:18: layer in1 plane 19V_GND over ps.pos.c2.2 ps.pos.c1.2: no place yet for the part of pin ps.pos.c2.2
+.fi
+.RE
+.PP
+A line about the whole board, as the note of how full it is, or a
+fault naming nothing of it (a name it does not know, a form of a
+statement not followed), begins with the file.
 With
 .B \-l
 it prints, a net a line, the length of its tracks and its vias, and,

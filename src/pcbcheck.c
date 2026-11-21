@@ -217,38 +217,9 @@ static int is_except(struct check *ck, const char *name)
 	return 0;
 }
 
-// The length of the name of a thing of the board that word w, n long,
-// is or starts: a net, a part or a group of parts, or of a pin, its
-// part's; 0 for none.
-static size_t names_thing(const struct pcb *b, const char *w, size_t n)
-{
-	size_t d = n;
-
-	while (d && w[d - 1] != '.') {
-		d--;
-	}
-	for (size_t k = 0; k < b->nnet; k++) {
-		if (strlen(b->net[k].name) == n &&
-		    !strncmp(b->net[k].name, w, n)) {
-			return n;
-		}
-	}
-	for (size_t q = 0; q < b->npart; q++) {
-		const char *s = b->part[q].name;
-
-		if (!strncmp(s, w, n) && (!s[n] || s[n] == '.')) {
-			return n;
-		}
-		if (d > 1 && strlen(s) == d - 1 && !strncmp(s, w, d - 1)) {
-			return d - 1;
-		}
-	}
-	return 0;
-}
-
 // Prints a finding, its words as fmt says, after the name it is about
-// (names_thing, the first in it), so a grep of a net's or a group's
-// name finds all of its own.
+// (pcb_named, the first in it), so a grep of a net's or a group's name
+// finds all of its own.
 static void tell(const struct check *ck, const char *fmt, ...)
 {
 	char line[LONG_MSG_LEN];
@@ -260,23 +231,9 @@ static void tell(const struct check *ck, const char *fmt, ...)
 	va_end(ap);
 	// Past the file and line it begins with.
 	w = strstr(line, ": ");
-	w = w ? w + 2 : line;
-	for (size_t n = 0; *w; w += n) {
-		size_t m = 0;
-
-		w += strspn(w, " (");
-		n = strcspn(w, " ");
-		while (n && strchr(":,;)", w[n - 1])) {
-			n--;
-		}
-		m = n ? names_thing(&ck->b, w, n) : 0;
-		if (m) {
-			printf("%.*s: %s", (int)m, w, line);
-			return;
-		}
-		n += !n;
+	if (!pcb_named(stdout, &ck->b, line, w ? w + 2 : line)) {
+		printf("%s", line);
 	}
-	printf("%s", line);
 }
 
 // Prints a fault, made by the caller, the place it is at and a hint

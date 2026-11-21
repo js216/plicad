@@ -108,24 +108,82 @@ void pcb_warn(const char *fmt, ...)
 	(void)fputc('\n', stderr);
 }
 
+size_t pcb_names(const struct pcb *b, const char *w, size_t n)
+{
+	size_t d = n;
+
+	while (d && w[d - 1] != '.') {
+		d--;
+	}
+	for (size_t k = 0; k < b->nnet; k++) {
+		if (strlen(b->net[k].name) == n &&
+		    !strncmp(b->net[k].name, w, n)) {
+			return n;
+		}
+	}
+	for (size_t q = 0; q < b->npart; q++) {
+		const char *s = b->part[q].name;
+
+		if (!strncmp(s, w, n) && (!s[n] || s[n] == '.')) {
+			return n;
+		}
+		if (d > 1 && strlen(s) == d - 1 && !strncmp(s, w, d - 1)) {
+			return d - 1;
+		}
+	}
+	return 0;
+}
+
+int pcb_named(FILE *f, const struct pcb *b, const char *s, const char *w)
+{
+	for (size_t n = 0; *w; w += n) {
+		size_t m = 0;
+
+		w += strspn(w, " (");
+		n = strcspn(w, " ");
+		while (n && strchr(":,;)", w[n - 1])) {
+			n--;
+		}
+		m = n ? pcb_names(b, w, n) : 0;
+		if (m) {
+			(void)fprintf(f, "%.*s: %s", (int)m, w, s);
+			return 1;
+		}
+		n += !n;
+	}
+	return 0;
+}
+
 void pcb_error(struct pcb *b, int line, const char *fmt, ...)
 {
 	va_list ap;
+	char *s = NULL;
+	const char *own = NULL;
+	int n = 0;
 
 	b->failed = 1;
 	if (b->mute) {
 		return;
 	}
 	(void)fflush(stdout);
-	if (line) {
-		(void)fprintf(stderr, "%s:%d: ", b->file, line);
-	} else {
-		(void)fprintf(stderr, "%s: ", b->file);
-	}
+	n = line ? snprintf(NULL, 0, "%s:%d: ", b->file, line) :
+		   snprintf(NULL, 0, "%s: ", b->file);
 	va_start(ap, fmt);
-	(void)vfprintf(stderr, fmt, ap);
+	s = pcb_alloc((size_t)n + (size_t)vsnprintf(NULL, 0, fmt, ap) + 2);
 	va_end(ap);
-	(void)fputc('\n', stderr);
+	(void)(line ? sprintf(s, "%s:%d: ", b->file, line) :
+		      sprintf(s, "%s: ", b->file));
+	va_start(ap, fmt);
+	(void)vsprintf(s + n, fmt, ap);
+	va_end(ap);
+	(void)strcat(s, "\n");
+	// The fault's own words, past the statement it quotes.
+	own = strstr(s + n, ": ");
+	if (!(own && pcb_named(stderr, b, s, own + 2)) &&
+	    !pcb_named(stderr, b, s, s + n)) {
+		(void)fputs(s, stderr);
+	}
+	free(s);
 }
 
 // Splits a line into words at blanks, up to a #.
@@ -2872,6 +2930,15 @@ void pcb_strip(double box[4], int way)
 
 static int thing_box(const struct pcb *b, const char *thing, double box[4]);
 
+// Whether thing is a pin of a part the lock does not place yet.
+static int pin_unplaced(const struct pcb *b, const char *thing)
+{
+	struct pcb_end at = { 0, 0 };
+
+	return part_named(b, thing) < 0 && pcb_pin(b, thing, &at) &&
+	       !b->part[at.part].placed;
+}
+
 // The box of the thing of a pass statement at its word *i, cutout [N]
 // (a group alone knows none), a part, a group or a pin, into box (the
 // box of nothing, if it is not here), *i moved past it.  Returns 0 if
@@ -3008,6 +3075,19 @@ void pcb_closed(struct pcb *b)
 
 		int ps = strcmp(st->w[0], "pass") != 0 ? 1 : st_pass(b, st);
 
+		for (int k = PASS_WORDS - 1; ps == 0 && tell && k < st->n;
+		     k++) {
+			if (pin_unplaced(b, st->w[k])) {
+				char *all = pcb_words(st->w, st->n);
+
+				pcb_error(b, st->line,
+					  "%s: no place yet for the part of "
+					  "pin %s",
+					  all, st->w[k]);
+				free(all);
+				ps = 1;
+			}
+		}
 		if (ps == 0 && tell) {
 			pcb_error(b, st->line,
 				  "pass NET WAY of THING [to THING]: a net, "
@@ -3657,8 +3737,12 @@ void pcb_regions(struct pcb *b, int tell)
 		}
 		for (size_t k = 0; !open && !r->whole && k < r->nthing; k++) {
 			if (!thing_box(b, r->thing[k], r->box) && tell) {
-				pcb_error(b, r->line,
-					  "%s: no part, group or pin %s", r->by,
+				const char *why =
+					pin_unplaced(b, r->thing[k]) ?
+						"no place yet for the part of pin" :
+						"no part, group or pin";
+
+				pcb_error(b, r->line, "%s: %s %s", r->by, why,
 					  r->thing[k]);
 			}
 		}

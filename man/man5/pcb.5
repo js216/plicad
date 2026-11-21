@@ -337,7 +337,8 @@ layer in2 plane 19V_GND over ps.bridge ps.xfmr.t.13
 The pins of a net on a part are named one by one; no thing names them
 all.
 A statement naming a thing that is no part, group or pin, or a net not
-of the netlist, is a fault.
+of the netlist, is a fault; so is one naming a pin of a part the lock
+does not place yet, which says so.
 Each pad of the net gets its via by the rule of
 .IR pcbroute (1),
 as the pad of a whole plane's net does; the via joins the plane where
@@ -406,7 +407,7 @@ each side), or when a piece finds no way to its pad:
 .PP
 .nf
 pair ref10m.ocxo.ref ref10m.fctl.sel.s2 0.5
-outputs.pcb:167: pair: ref10m.fctl.sel.s2 beside ref10m.ocxo.ref:
+ref10m.fctl.sel.s2: outputs.pcb:167: pair: ref10m.fctl.sel.s2 beside ref10m.ocxo.ref:
     no room at 58.987 -40.960, in the way: ref10m.ocxo.screws.h2 (H102);
     on its other side: no room at 60.387 -89.030, in the way: the edge
 .fi
@@ -472,7 +473,7 @@ outputs.pcb: net ref10m.ocxo.ref: no way from ref10m.fctl.trim.tr.1
     (TP102) to ref10m.ocxo.j.8 (J101), stuck at 63.839 -108.892; its
     way was looked for in cells of 0.45 mm, and a gap with less room
     to spare is found only by chance
-outputs.pcb:167: pass ref10m.ocxo.ref up of cutout: the net finds no
+ref10m.ocxo.ref: outputs.pcb:167: pass ref10m.ocxo.ref up of cutout: the net finds no
     way with it
 .fi
 .PP
@@ -1008,7 +1009,7 @@ and
 leave the board's section of the lock as it was:
 .PP
 .EX
-outputs.pcb:126: ref10m.fctl.r (R106) is placed in the board's
+ref10m.fctl: outputs.pcb:126: ref10m.fctl.r (R106) is placed in the board's
     round, but its group ref10m.fctl is no block; a board is laid out
     block by block (pcb(5), Blocks): write "block ref10m.fctl" and lay
     it out first: pcbplace ref10m.fctl

@@ -350,7 +350,17 @@ char *pcb_strdup(const char *s);
 void pcb_warn(const char *fmt, ...);
 #define pcb_die(...) (pcb_warn(__VA_ARGS__), exit(EXIT_FAILURE))
 // Prints a fault of the source and goes on; the exit status will be 1.
+// It begins with the name it is about, as pcb_named finds it in the
+// fault's own words (past the statement it quotes), else in all of it.
 void pcb_error(struct pcb *b, int line, const char *fmt, ...);
+// The length of the name of a thing of the board that word w, n long,
+// is or starts: a net, a part or a group of parts, or of a pin, its
+// part's; 0 for none.
+size_t pcb_names(const struct pcb *b, const char *w, size_t n);
+// Prints the message s to f after the first name of a thing of the
+// board (pcb_names) in it from w on, so a grep of a net's or a group's
+// name finds it; returns 0, printing nothing, if there is none.
+int pcb_named(FILE *f, const struct pcb *b, const char *s, const char *w);
 
 // Reads the source, its netlist and footprints (from the directory
 // footprints next to the source, then those of lib), and the lock from
