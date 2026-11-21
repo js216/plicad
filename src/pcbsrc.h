@@ -269,6 +269,9 @@ struct pcb {
 	// The boxes closed to tracks, once pcb_closed has made them.
 	struct pcb_closed *closed;
 	size_t nclosed;
+	// The copper by place, while a program keeps one (pcbgeom.h), or
+	// NULL.
+	struct pcb_index *index;
 	// For each net, the words its copper was made from, and its pads as
 	// they stood then, a line each (pcb_net_pads).
 	char **netby, ***netpad;

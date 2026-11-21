@@ -89,4 +89,18 @@ int pcb_track_keepout(const struct pcb *b, const struct pcb_piece *p,
 // pcb_neck_width says and held to that alone.
 int pcb_is_neck(const struct pcb *b, long l);
 
+// The index of a board's copper by place, b->index: a grid of cells
+// over the board, each listing the pads, the segments of tracks and the
+// vias whose boxes reach into it, so pcb_piece_legal and
+// pcb_track_keepout look at the copper about a piece alone, not at the
+// whole board, and come to the same answer.  It holds while the parts
+// stand still and their pads keep their nets; copper added since is
+// indexed as it is first looked at; copper taken off or changed is
+// told by pcb_index_stale, and the index is then made anew.
+void pcb_index_build(struct pcb *b);
+// Tells the index of b, if any, that copper was taken off or changed.
+void pcb_index_stale(const struct pcb *b);
+// Frees the index of b, if any.
+void pcb_index_free(struct pcb *b);
+
 #endif

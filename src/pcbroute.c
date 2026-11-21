@@ -4602,6 +4602,7 @@ static void rip(struct router *rt, int n, long l)
 		}
 	}
 	rt->b.ntrack = k;
+	pcb_index_stale(&rt->b);
 	k = 0;
 	for (size_t i = 0; i < rt->b.nvia; i++) {
 		if (rt->b.via[i].net != n || rt->b.via[i].link != l) {
@@ -5754,6 +5755,7 @@ static int pass(const struct pcb_run *r)
 	}
 	pcb_closed(&rt->b);
 	pcb_regions(&rt->b, !rt->scope);
+	pcb_index_build(&rt->b);
 	rt->told = pcb_alloc((rt->b.nstmt + 1) * sizeof *rt->told);
 	memset(rt->told, 0, (rt->b.nstmt + 1) * sizeof *rt->told);
 	rt->done = pcb_alloc(rt->b.nnet + 1);
@@ -5820,6 +5822,7 @@ static int pass(const struct pcb_run *r)
 	free(rt->told);
 	free(rt->done);
 	free(rt->slost);
+	pcb_index_free(&rt->b);
 	pcb_free(&rt->b);
 	free(rt);
 	return status;
