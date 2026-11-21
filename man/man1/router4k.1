@@ -167,15 +167,37 @@ A plane region or area belongs to the group that names it: its vias
 are laid in the round that owns their pads, against the region where
 all its things stand in the round, anywhere where they do not.
 The router is dumb and deterministic.
-In this order it lays: the exact statements, via PIN at DX DY of PART
-and track ... poly ... of PART, each tested with the rules of
+It takes the nets in one order, the fewest pads first, then by name,
+and goes through them four times, each pass a net at a time in that
+order:
+.IP 1. 4
+the exact statements of the net: its track ... poly ... of PART, in
+the order of the source, then via PIN at DX DY of PART of the pads of
+the parts the round places, each tested with the rules of
 .IR pcbcheck (1)
-and not laid if it breaks one; the via of each pad of a plane net the
-round owns, by one rule; the connections of the statements path, on
-LAYER PIN PIN and width PIN PIN, pad to pad, in the order of the
-source; then, net by net (the fewest pads first, then by name), each
-pad not yet joined, the nearest to the first pad's copper first, to
-the nearest copper of its net that is not its own.
+and not laid if it breaks one;
+.IP 2. 4
+of a plane net, the via of each pad of the parts the round places, by
+one rule;
+.IP 3. 4
+the connections of the net's statements path, on LAYER PIN PIN and
+width PIN PIN, in the order of the source (a path's pins in its
+order), each pad to pad, a pair already joined or not the round's
+left out;
+.IP 4. 4
+of a net of no plane, the pairs left: of two pads of the net not yet
+joined whose connection is the round's, the nearest pair, center to center, first, again until none
+is left, each searched from one pad toward the other to the nearest
+copper of its net that is not its own.
+.PP
+So every connection of a statement is laid before any pair left, of
+any net, and before the statements of the nets after its own; the
+lines of one net are laid in the order of the source.
+The copper laid walls in what comes after it: a pin an earlier
+connection hems in finds no way.
+An agent orders a net's path, on and width lines to give a pin its
+way; across nets the order is that of the nets, which the lines do not
+change.
 .PP
 A pad's via goes straight out of the pad, away from its part's middle
 (along a long pad, else along x or y as it stands farther out), from
