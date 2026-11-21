@@ -1834,6 +1834,53 @@ static void center_block(struct placer *pl, size_t b, const struct pcb_stmt *st,
 	}
 }
 
+// Moves block b, its root placed by place ROOT WAY of THING [GAP], along
+// the way, so that the box of its courtyards, not the root's alone,
+// starts at the gap off the box of the thing.
+static void gap_block(struct placer *pl, size_t b, size_t r, int way)
+{
+	const struct placing pg = placing_of(pl, r);
+	const struct pcb_stmt *st = pg.st;
+	double gap = GAP;
+	double c[4];
+	double d[4];
+	double dx = 0;
+	double dy = 0;
+
+	if (way < 0 || pg.n < PLACE_OF_WORDS || strcmp(st->w[3], "of") != 0 ||
+	    !strcmp(st->w[4], pl->blocks[b].group) ||
+	    of_group(st->w[4], pl->blocks[b].group) ||
+	    of_group(pl->blocks[b].group, st->w[4])) {
+		return;
+	}
+	if (pg.n == PLACE_GAP_WORDS) {
+		gap = strtod(st->w[PLACE_GAP_WORDS - 1], NULL);
+	}
+	block_box(pl, b, c);
+	thing_box(pl, st->w[4], d);
+	if (c[0] > c[2] || d[0] > d[2]) {
+		return;
+	}
+	if (way == 0) {
+		dx = d[2] + gap - c[0];
+	} else if (way == 2) {
+		dx = d[0] - gap - c[2];
+	} else if (way == 1) {
+		dy = d[3] + gap - c[1];
+	} else {
+		dy = d[1] - gap - c[3];
+	}
+	// By whole steps of the lock's 0.1 um, as the block moves.
+	dx = round(dx * LOCK_UNITS) / LOCK_UNITS;
+	dy = round(dy * LOCK_UNITS) / LOCK_UNITS;
+	for (size_t i = 0; i < pl->b.npart; i++) {
+		if (pl->block_of[i] == (long)b) {
+			pl->b.part[i].x += dx;
+			pl->b.part[i].y += dy;
+		}
+	}
+}
+
 // Pushes block b out the way d until it stands clear, and tells if it
 // is pushed far; returns 0 if it leaves the board.
 static int push_block_told(struct placer *pl, size_t b, const struct dir *d)
@@ -1969,6 +2016,8 @@ static int place_block(struct placer *pl, size_t b)
 	}
 	if (bl->whole) {
 		center_block(pl, b, &pl->b.stmt[pl->stmt_of[r]], way);
+	} else {
+		gap_block(pl, b, r, way);
 	}
 	if (is_near(&pl->b.stmt[pl->stmt_of[r]])) {
 		const struct pcb_stmt *st = &pl->b.stmt[pl->stmt_of[r]];
