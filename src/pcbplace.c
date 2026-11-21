@@ -1088,8 +1088,20 @@ static int place_form_ok(struct placer *pl, const struct pcb_stmt *st, int n)
 	return 0;
 }
 
+// Whether part PART, at an offset of the part named of, is the root of
+// a movable block (one with no fixed part) that does not hold of.
+static int root_at_outside(const struct pcb *b, const char *part,
+			   const char *of)
+{
+	long s = pcb_block_stmt(b, part);
+	const char *g = s >= 0 ? b->stmt[s].w[1] : NULL;
+
+	return g && !of_group(of, g) && !pcb_fixed_in(b, g);
+}
+
 // Whether place PART at DX DY [rot R] of PART has its form, of two
-// parts of one block; if not, the word that is wrong is told.
+// parts of one block, or of the root of a movable block and a part
+// outside it; if not, the word that is wrong is told.
 static int at_form_ok(struct placer *pl, const struct pcb_stmt *st)
 {
 	int n = st->n;
@@ -1109,11 +1121,14 @@ static int at_form_ok(struct placer *pl, const struct pcb_stmt *st)
 		(void)snprintf(what, sizeof what, "'%s' is no part",
 			       st->w[n - 1]);
 		form_fault(pl, st, what);
-	} else if (k >= 0 && pcb_block_stmt(&pl->b, st->w[1]) !=
-				     pcb_block_stmt(&pl->b, st->w[n - 1])) {
+	} else if (k >= 0 &&
+		   pcb_block_stmt(&pl->b, st->w[1]) !=
+			   pcb_block_stmt(&pl->b, st->w[n - 1]) &&
+		   !root_at_outside(&pl->b, st->w[1], st->w[n - 1])) {
 		(void)snprintf(what, sizeof what,
 			       "'%s' is of another block: an offset is of two "
-			       "parts of one block",
+			       "parts of one block, or of the root of a movable "
+			       "block and a part outside it",
 			       st->w[n - 1]);
 		form_fault(pl, st, what);
 	} else {
@@ -1464,6 +1479,45 @@ struct placing {
 	const char *how;
 };
 
+// The turn part a stands at in every round, where this round places it
+// not: fixed, its fix statement's; of a block, its section's (a block
+// moves unturned); -1 if neither knows it.
+static int known_turn(struct placer *pl, size_t a)
+{
+	const char *name = pl->b.part[a].name;
+	long s = pcb_block_stmt(&pl->b, name);
+	char *text = NULL;
+	FILE *f = NULL;
+	struct pcb lk;
+	int rot = -1;
+
+	for (size_t i = 0; i < pl->b.nstmt; i++) {
+		const struct pcb_stmt *st = &pl->b.stmt[i];
+
+		if (!strcmp(st->w[0], "fix") && st->n >= 2 &&
+		    !strcmp(st->w[1], name)) {
+			rot = 0;
+			for (int j = 2; j + 1 < st->n; j++) {
+				rot = !strcmp(st->w[j], "rot") ?
+					      (int)strtol(st->w[j + 1], NULL,
+							  DECIMAL) :
+					      rot;
+			}
+			return rot;
+		}
+	}
+	text = s >= 0 ? pcb_section(&pl->b, pl->b.stmt[s].w[1]) : NULL;
+	f = text ? text_stream(text, strlen(text)) : NULL;
+	if (!f) {
+		return -1;
+	}
+	pcb_read(&lk, pl->b.file, pl->lib, f, NULL);
+	(void)fclose(f);
+	rot = a < lk.npart && lk.part[a].placed ? lk.part[a].rot : -1;
+	pcb_free(&lk);
+	return rot;
+}
+
 static void place_root(struct placer *pl, const struct placing *pg)
 {
 	const struct pcb_stmt *st = pg->st;
@@ -1473,6 +1527,13 @@ static void place_root(struct placer *pl, const struct placing *pg)
 
 	q->x = q->y = 0;
 	q->rot = rot < 0 ? 0 : rot;
+	// A root at an offset of a part outside: turned R from it, as it
+	// stands where this round does not place it.
+	if (is_at(st) && pl->anchor[pg->k] >= 0) {
+		int t = known_turn(pl, (size_t)pl->anchor[pg->k]);
+
+		q->rot = t >= 0 ? (q->rot + t) % TURN : q->rot;
+	}
 	q->bottom = !strcmp(st->w[0], "fix") &&
 		    !strcmp(st->w[st->n - 1], "bottom");
 	if (rot < 0 && pg->n >= PLACE_OF_WORDS && !strcmp(st->w[3], "from") &&
@@ -1667,6 +1728,28 @@ static int place_offset(struct placer *pl, struct placing *pg)
 	q->bottom = a->bottom;
 	pg->how = "at its offset";
 	q->placed = 1;
+	// A block's root: the block stands unturned, its root as its lock
+	// has it, which must be R from the anchor; the block is tested
+	// whole (place_block).
+	if (pl->block_of[pg->k] >= 0 &&
+	    pl->blocks[pl->block_of[pg->k]].root == (long)pg->k) {
+		const struct block *bl = &pl->blocks[pl->block_of[pg->k]];
+		int r = placing_of(pl, pg->k).rot;
+		int want = (a->rot + (r < 0 ? 0 : r)) % TURN;
+
+		q->rot = bl->lock.part[pg->k].rot;
+		if (q->rot != want) {
+			q->placed = 0;
+			pcb_error(&pl->b, st->line,
+				  "block %s: its root %s (%s) is turned %d in "
+				  "its section, but at its offset of %s (%s) it "
+				  "is turned %d: lay the block out again",
+				  bl->group, q->name, pcb_ref(q), q->rot,
+				  a->name, pcb_ref(a), want);
+			return 0;
+		}
+		return 1;
+	}
 	if (in_way(pl, pg->k, what, sizeof what)) {
 		q->placed = 0;
 		pcb_error(&pl->b, st->line,
@@ -2039,6 +2122,17 @@ static int place_block(struct placer *pl, size_t b)
 	// and what it comes on is a fault.
 	if (way >= 0) {
 		if (!push_block_told(pl, b, &dirs[way])) {
+			return unplace_block(pl, b);
+		}
+	} else if (is_at(&pl->b.stmt[pl->stmt_of[r]])) {
+		char why[NAME_LEN];
+
+		// Exact: no slide, no push.
+		if (!block_clear_on(pl, b, 1, why, sizeof why)) {
+			pcb_error(&pl->b, pl->b.stmt[pl->stmt_of[r]].line,
+				  "no room for block %s at its root's offset; "
+				  "in the way: %s; it is not placed",
+				  bl->group, why);
 			return unplace_block(pl, b);
 		}
 	} else {

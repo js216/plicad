@@ -413,7 +413,11 @@ offset turns with it and the pair turns together when the block's root
 turns; the first part is turned R more than the second (0 by default)
 and stands on its side.
 Both parts are of the same block, which stays movable by its one root
-as any block.
+as any block; or the first is the root of a movable block (one with no
+fixed part) and the second a part outside it, a part fixed or of a
+neighboring block: then the block is placed whole, in the round that
+holds both, its root at the offset from the second, turned R from it
+(Blocks).
 The offset is exact: no slide and no push; a spot that is not clear is
 a fault naming what is in the way, and the part is not placed.
 A layout of one's own is written in relations, of, from and near, the
@@ -704,6 +708,23 @@ Placed by
 the block stands next to THING as a part would: the box of its parts'
 courtyards, not the root's alone, GAP mm off THING's, the root on
 THING's middle across the way.
+A root placed by
+.B place
+.I ROOT
+.B at
+.I DX DY
+.RB [ rot
+.IR R ]
+.B of
+.I PART
+(PART outside the block) puts the block exactly where a reference has
+it, as a transformer's block 0.6 mm off a screw: in the block's own
+round the root is turned R from PART as PART stands (fixed, or as its
+block's section has it); in the round round it the root stands at the
+offset in PART's frame, the block unturned, with no slide and no push;
+a block not clear there is the fault no room for block, naming what is
+in the way, and it is not placed; a root its section turns otherwise
+than R from PART is a fault: lay the block out again.
 .PP
 A block with a fixed part (a fix statement of a part of it, at any
 depth) is laid out where it stands, on the board: its section is in
