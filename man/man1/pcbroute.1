@@ -40,7 +40,8 @@ routers may be stochastic.
 A net of a plane has a whole layer, or regions of layers (pcb(5):
 layer NAME plane NET over THING...).
 A via found for a pad by the rule below, as for any plane, joins the
-plane where it stands whole in a region of its net, on any layer; one
+plane where it stands whole in a region of its net, as the regions
+before it on its layer cut it (pcb(5)), on any layer; one
 that stands in none is laid where the rule put it and told as a fault,
 with the statement that is the usual answer; nothing is searched for
 in its place:

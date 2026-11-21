@@ -178,25 +178,24 @@ layer bottom signal
 .PP
 A region names no coordinates: it follows its parts when they move.
 A net may have regions on several layers.
-Two regions of two nets on one layer that overlap, or come nearer
-than rule clearance, are a fault that names both statements and how
-far apart they are; the answer is fewer things in one of them (a part
-in place of its group), or a smaller rule planemargin:
+.PP
+The regions of a layer are laid in the order of the source: a region
+is cut by rule clearance round the box of each region of another net
+before it on its layer, so no two of them ever overlap, and a
+statement may name generous things, a group, a wide rule planemargin,
+the later region filling up to its neighbor and no farther:
 .PP
 .nf
-ps.pcb:9: layer in1 plane 15V_GND over ps.pos ps.neg: its region
-    (of it ps.pos there) overlaps that of line 8 (layer in1 plane
-    SMPS_GND over ps.sw ps.ctl ps.xfmr) (of it ps.ctl there),
-    0.000 mm off; name fewer things in one of them, or set rule
-    planemargin (now 0.500), or an area's GAP
+layer in1 plane SMPS_GND over ps.sw ps.ctl
+layer in1 plane 15V_GND over ps.pos ps.neg ps.ctl.u
 .fi
 .PP
-(on one line).
-After each statement stand its things that alone reach the other
-region, the ones to leave out or name by fewer parts; (the box between
-its things) says that none does, only the box that spans them.
-The regions of one net on one layer are one copper where their boxes
-overlap; two that only stand side by side are joined by a statement
+lays SMPS_GND over the switcher and its control, and 15V_GND over the
+regulators and up to the clearance from SMPS_GND, though its box
+reaches over the controller ps.ctl.u; to give the controller's ground
+to 15V_GND, write the 15V_GND statement first.
+The regions of one net on one layer are one copper where they overlap
+as cut; two that only stand side by side are joined by a statement
 naming a thing of each.
 A pin names the place of one pad where its part's courtyard spans
 the circuits of two grounds, as a transformer's center tap does:
@@ -212,7 +211,7 @@ of the netlist, is a fault.
 Each pad of the net gets its via by the rule of
 .IR pcbroute (1),
 as the pad of a whole plane's net does; the via joins the plane where
-it stands whole in a region of its net, on any layer.
+it stands whole in a region of its net as cut, on any layer.
 A via that stands in no region of its net is a fault of
 .IR pcbroute (1)
 and of
@@ -482,10 +481,26 @@ counts it so; the router does not know it, and joins the pads of the
 net by tracks as before, so an area is copper more, never the only
 way.
 It makes its net no plane's: no pad gets a via for it.
-Two areas of two nets on one layer nearer than rule clearance are a
-fault naming both statements, as two regions of a plane are; so is an
-area naming no signal layer, no net, or a thing that is no pin, part
-or group.
+The areas of a layer are laid in the order of the source, as the
+regions of a plane are: an area is cut by rule clearance round the
+copper of each area of another net before it on its layer, as round
+pads, tracks and vias, so two areas never overlap and no box is a
+fault; a piece of the later area left with no pad, hole or via of its
+net is dropped as any other:
+.PP
+.nf
+area 19V_GND on bottom over ps.pos.c1.2 ps.fan.j.2 1
+area +19VDC on bottom over ps.fan.j.1 ps.pos.u.1 1.2
+.fi
+.PP
+fills the ground round the fan connector's ground pin and the
+capacitor's, and +19VDC the rest of its box, round them; the earlier
+statement has the copper both boxes reach.
+An area is copper in whole cells of 0.05 mm, each at least rule
+clearance from copper of another net (and rule edge from the edge),
+so its edges step by a cell.
+An area naming no signal layer, no net, or a thing that is no pin,
+part or group is a fault.
 A block's round, and pcbvec -g of it, lays an area whose things all
 stand in that round; one naming a thing of another block is laid on
 the board alone.

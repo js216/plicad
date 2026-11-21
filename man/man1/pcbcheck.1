@@ -24,20 +24,19 @@ via or hole of a plane's net, or a pad or track of it on the plane's
 layer, joins the plane (but a pad the plane relieves joins by its neck
 alone).
 A plane laid over things (pcb(5): layer NAME plane NET over THING...)
-is a region, and each region is copper of its own: a via or hole joins
-it only where it stands whole in the region's box, a pad where its
-middle does, a track where an end does, so a net whose regions no
-copper joins is in pieces.
-Two regions of two nets on one layer that overlap or come nearer than
-the clearance are a fault naming both statements, as is a statement
-naming no part, group, pin or net; a via of a plane's net that stands in no
+is a region, and each region is copper of its own: its box, cut by
+the clearance round the box of each region of another net before it on
+its layer (pcb(5)); a via or hole joins it only where it stands whole
+in the region as cut, a pad where its middle does, a track where an
+end does, so a net whose regions no copper joins is in pieces.
+A statement naming no part, group, pin or net is a fault; a via of a plane's net that stands in no
 region of the net, with no track from it to copper that does, is a
 fault (a via of 6V_GND stands in no region of its plane, and no track
 joins it to one at 68.642 18.431).
 An area (pcb(5): area NET on LAYER over THING...) joins the pads,
 holes, vias and tracks of its net on its layer that stand on one piece
 of it, a pad by its middle and a track by an end; the area is cut round
-the copper of other nets as
+the copper of other nets, and of the areas of other nets before it, as
 .IR pcbgerber (1)
 draws it, told in cells of 0.05 mm, and each piece of it that holds no
 pad, hole or via of its net is dropped and noted, at a point of the

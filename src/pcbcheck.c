@@ -728,23 +728,20 @@ static void pair_gap(struct check *ck, size_t i, size_t j)
 	}
 }
 
-// Whether piece a of copper stands in region r: a pad's middle, an end
-// of a track, or a via or hole whole.
-static int in_region(const struct item *a, const struct pcb_region *r)
+// Whether piece a of copper stands in region r, as it is cut round the
+// regions before it (pcb_region_holds): a pad's middle, an end of a
+// track, or a via or hole whole.
+static int in_region(const struct check *ck, const struct item *a,
+		     const struct pcb_region *r)
 {
-	const double *c = r->box;
 	double g = a->rect ? 0 : a->r - SLACK;
-	double mx = (a->ax + a->bx) / 2;
-	double my = (a->ay + a->by) / 2;
 
 	if (a->rect || a->layer < 0) {
-		return mx - g >= c[0] && mx + g <= c[2] && my - g >= c[1] &&
-		       my + g <= c[3];
+		return pcb_region_holds(&ck->b, r, (a->ax + a->bx) / 2,
+					(a->ay + a->by) / 2, g);
 	}
-	return (a->ax >= c[0] && a->ax <= c[2] && a->ay >= c[1] &&
-		a->ay <= c[3]) ||
-	       (a->bx >= c[0] && a->bx <= c[2] && a->by >= c[1] &&
-		a->by <= c[3]);
+	return pcb_region_holds(&ck->b, r, a->ax, a->ay, 0) ||
+	       pcb_region_holds(&ck->b, r, a->bx, a->by, 0);
 }
 
 // Joins piece i of copper to the regions of the planes it joins (their
@@ -760,7 +757,7 @@ static void join_planes(struct check *ck, size_t i, size_t base)
 
 		if (a->net >= 0 && r->net == a->net && !r->area &&
 		    (a->layer < 0 || a->layer == r->layer) &&
-		    in_region(a, r) &&
+		    in_region(ck, a, r) &&
 		    !(a->part >= 0 &&
 		      pcb_relieved(&ck->b, (size_t)a->part, (size_t)a->pad))) {
 			ck->up[find(ck, i)] = find(ck, base + l);
@@ -1008,6 +1005,35 @@ static void check_shorts(struct check *ck)
 	}
 }
 
+// Whether regions o and r, of one net on one layer, overlap, as they
+// are cut round the regions before them (pcb_region_rects).
+static int regions_meet(const struct check *ck, const struct pcb_region *o,
+			const struct pcb_region *r)
+{
+	size_t m = 0;
+	size_t n = 0;
+	double(*a)[4] = NULL;
+	double(*c)[4] = NULL;
+	int meet = 0;
+
+	if (o->net != r->net || o->layer != r->layer || o->area || r->area ||
+	    o->box[0] >= r->box[2] || r->box[0] >= o->box[2] ||
+	    o->box[1] >= r->box[3] || r->box[1] >= o->box[3]) {
+		return 0;
+	}
+	a = pcb_region_rects(&ck->b, o, &m);
+	c = pcb_region_rects(&ck->b, r, &n);
+	for (size_t i = 0; !meet && i < m; i++) {
+		for (size_t j = 0; !meet && j < n; j++) {
+			meet = a[i][0] < c[j][2] && c[j][0] < a[i][2] &&
+			       a[i][1] < c[j][3] && c[j][1] < a[i][3];
+		}
+	}
+	free(a);
+	free(c);
+	return meet;
+}
+
 static void check_copper(struct check *ck)
 {
 	size_t nplane = ck->b.nregion;
@@ -1018,16 +1044,12 @@ static void check_copper(struct check *ck)
 	for (size_t i = 0; i < ck->nitems + nplane; i++) {
 		ck->up[i] = i;
 	}
-	// The regions of one net on one layer that overlap are one copper.
+	// The regions of one net on one layer whose copper overlaps are one
+	// copper.
 	for (size_t i = 0; i < nplane; i++) {
-		const struct pcb_region *r = &ck->b.region[i];
-
 		for (size_t j = 0; j < i; j++) {
-			const struct pcb_region *o = &ck->b.region[j];
-
-			if (o->net == r->net && o->layer == r->layer &&
-			    o->box[0] < r->box[2] && r->box[0] < o->box[2] &&
-			    o->box[1] < r->box[3] && r->box[1] < o->box[3]) {
+			if (regions_meet(ck, &ck->b.region[j],
+					 &ck->b.region[i])) {
 				ck->up[find(ck, base + i)] =
 					find(ck, base + j);
 			}

@@ -49,8 +49,10 @@ struct pcb_plot {
 };
 
 // Draws each copper layer (a signal layer its pads, tracks and vias; of
-// a plane each region, pcb_regions, cut to the outline 0.3 mm in and
-// cleared by the clearance round what is not of its net), the outline,
+// a plane each region, pcb_regions, less the regions before it of
+// other nets, cut to the outline 0.3 mm in and cleared by the clearance
+// round what is not of its net; each area as its cells kept, pcb_area),
+// the outline,
 // and the mask, the paste, the courtyards and the silkscreen of each
 // side, by the primitives of p with ctx.
 void pcb_plot(const struct pcb *b, const struct pcb_plot *p, void *ctx);

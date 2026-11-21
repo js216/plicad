@@ -13,6 +13,7 @@
 
 #define PI 3.14159265358979323846
 #define PLANE_INSET 0.3 // How far a plane keeps in from the outline, in mm.
+#define SAME_PLOT 1e-6 // Edges closer than this are one, in mm.
 #define MASK_GROW 0.05 // How far the mask opens round a pad, in mm.
 enum {
 	RECT_PTS = 5, // The points of the outline of a rectangle, closed.
@@ -128,20 +129,35 @@ static const char *copper_pos(const struct pcb *b, int l)
 	return l == (int)b->nlayer - 1 ? "Bot" : "Inr";
 }
 
-// Whether the box c of a piece of copper, grown by g, comes into the box
-// of region r: only such a piece is cleared from it, so no clearance of
-// one region is cut from the next.
-static int in_region(const struct pcb_region *r, const double c[4], double g)
+// The copper of a region of a plane: its boxes (pcb_region_rects).
+struct reg {
+	const struct pcb_region *r;
+	double (*rect)[4];
+	size_t n;
+};
+
+// Whether the box c of a piece of copper, grown by g, comes into the
+// copper of region g: only such a piece is cleared from it, so no
+// clearance of one region is cut from the next.
+static int in_region(const struct reg *rg, const double c[4], double g)
 {
-	return c[0] - g < r->box[2] && c[2] + g > r->box[0] &&
-	       c[1] - g < r->box[3] && c[3] + g > r->box[1];
+	for (size_t i = 0; i < rg->n; i++) {
+		const double *t = rg->rect[i];
+
+		if (c[0] - g < t[2] && c[2] + g > t[0] && c[1] - g < t[3] &&
+		    c[3] + g > t[1]) {
+			return 1;
+		}
+	}
+	return 0;
 }
 
-// Clears the region r round the pads of other nets, and round its own
+// Clears the region round the pads of other nets, and round its own
 // pads that join it by a neck (a thermal relief).
-static void plane_pads(const struct plotter *pl, const struct pcb_region *r)
+static void plane_pads(const struct plotter *pl, const struct reg *rg)
 {
 	const struct pcb *b = pl->b;
+	const struct pcb_region *r = rg->r;
 
 	for (size_t q = 0; q < b->npart; q++) {
 		for (size_t k = 0; b->part[q].placed && k < b->part[q].fp->npad;
@@ -158,15 +174,15 @@ static void plane_pads(const struct plotter *pl, const struct pcb_region *r)
 			if ((s.layer == r->layer || s.layer < 0) &&
 			    (n < 0 || strcmp(b->net[n].name, r->name) != 0 ||
 			     pcb_relieved(b, q, k)) &&
-			    in_region(r, c, b->clearance)) {
+			    in_region(rg, c, b->clearance)) {
 				pad(pl, &s, b->clearance);
 			}
 		}
 	}
 }
 
-// Clears the region r round the tracks of its layer not of its net.
-static void plane_tracks(const struct plotter *pl, const struct pcb_region *r)
+// Clears the region round the tracks of its layer not of its net.
+static void plane_tracks(const struct plotter *pl, const struct reg *rg)
 {
 	const struct pcb *b = pl->b;
 
@@ -175,8 +191,8 @@ static void plane_tracks(const struct plotter *pl, const struct pcb_region *r)
 		double g = b->clearance + (t->w / 2);
 		int in = 0;
 
-		if (t->layer != r->layer ||
-		    !strcmp(b->net[t->net].name, r->name)) {
+		if (t->layer != rg->r->layer ||
+		    !strcmp(b->net[t->net].name, rg->r->name)) {
 			continue;
 		}
 		for (size_t j = 1; !in && j < t->n; j++) {
@@ -186,7 +202,7 @@ static void plane_tracks(const struct plotter *pl, const struct pcb_region *r)
 					      fmax(e[0], e[2]),
 					      fmax(e[1], e[3]) };
 
-			in = in_region(r, c, g);
+			in = in_region(rg, c, g);
 		}
 		if (in) {
 			track(pl, t, t->w + (2 * b->clearance));
@@ -194,59 +210,90 @@ static void plane_tracks(const struct plotter *pl, const struct pcb_region *r)
 	}
 }
 
-// Clears the pieces of area r that hold no pad, hole or via of its net
-// (pcb_area): each run of their cells along x, a rectangle.
-static void dropped(const struct plotter *pl, const struct pcb_region *r)
+// Area r as the copper of its pieces kept (pcb_area), which never
+// comes within the clearance of copper of another net, so nothing is
+// cleared from it: each run of its cells along x, a rectangle, one run
+// grown by those of the rows above it that are as long.
+static void area(const struct plotter *pl, const struct pcb_region *r)
 {
 	struct pcb_area a = pcb_area(pl->b, r);
+	double(*run)[4] = pcb_alloc((((size_t)a.nx * (size_t)a.ny) + 1) *
+				    sizeof *run);
+	size_t n = 0;
 
 	for (int j = 0; j < a.ny; j++) {
-		for (int i = 0; i < a.nx; i++) {
-			const int *row = a.piece + ((size_t)j * (size_t)a.nx);
-			int i0 = i;
-			double c[4];
-			double xy[2 * RECT_PTS];
+		const int *cell = a.piece + ((size_t)j * (size_t)a.nx);
 
-			if (row[i] <= 0 || a.kept[row[i]]) {
+		for (int i = 0; i < a.nx; i++) {
+			int i0 = i;
+			double t[4];
+			size_t k = 0;
+
+			if (cell[i] <= 0 || !a.kept[cell[i]]) {
 				continue;
 			}
-			while (i + 1 < a.nx && row[i + 1] == row[i0]) {
+			while (i + 1 < a.nx && cell[i + 1] > 0 &&
+			       a.kept[cell[i + 1]]) {
 				i++;
 			}
-			// Out to the cells cut round the piece, on each side.
-			c[0] = a.x0 + ((i0 - 1) * a.cell);
-			c[1] = a.y0 + ((j - 1) * a.cell);
-			c[2] = a.x0 + ((i + 1) * a.cell);
-			c[3] = a.y0 + ((j + 1) * a.cell);
-			box_outline(c, xy);
-			pl->p->region(pl->ctx, xy, RECT_PTS);
+			pcb_area_run(&a, j, i0, i, t);
+			while (k < n && (fabs(run[k][0] - t[0]) > SAME_PLOT ||
+					 fabs(run[k][2] - t[2]) > SAME_PLOT ||
+					 fabs(run[k][3] - t[1]) > SAME_PLOT)) {
+				k++;
+			}
+			if (k < n) {
+				run[k][3] = t[3];
+			} else {
+				memcpy(run[n++], t, sizeof *run);
+			}
 		}
 	}
+	pl->p->net(pl->ctx, r->name);
+	for (size_t k = 0; k < n; k++) {
+		double xy[2 * RECT_PTS];
+
+		box_outline(run[k], xy);
+		pl->p->region(pl->ctx, xy, RECT_PTS);
+	}
+	pl->p->net(pl->ctx, NULL);
+	free(run);
 	free(a.piece);
 	free(a.kept);
 }
 
-// The region r of a plane, of its net: its box, cut to the outline
-// PLANE_INSET in, cleared round the cutouts by as much and round what
-// is not of its net.  An area is drawn the same, the edge rule in, less
-// its pieces dropped.
+// The region r of a plane, of its net: its box less the boxes cut from
+// it (pcb_region_rects), cut to the outline PLANE_INSET in, cleared
+// round the cutouts by as much and round what is not of its net.
 static void plane(const struct plotter *pl, const struct pcb_region *r)
 {
 	const struct pcb *b = pl->b;
 	const struct pcb_plot *p = pl->p;
-	const double in = r->area ? b->edge : PLANE_INSET;
-	const double inset[4] = { fmax(b->board[0] + in, r->box[0]),
-				  fmax(b->board[1] + in, r->box[1]),
-				  fmin(b->board[2] - in, r->box[2]),
-				  fmin(b->board[3] - in, r->box[3]) };
-	double xy[2 * RECT_PTS];
+	const double in = PLANE_INSET;
+	struct reg rg = { r, NULL, 0 };
+	size_t n = 0;
 
-	if (inset[2] <= inset[0] || inset[3] <= inset[1]) {
+	rg.rect = pcb_region_rects(b, r, &n);
+	for (size_t i = 0; i < n; i++) {
+		double *t = rg.rect[rg.n];
+
+		t[0] = fmax(b->board[0] + in, rg.rect[i][0]);
+		t[1] = fmax(b->board[1] + in, rg.rect[i][1]);
+		t[2] = fmin(b->board[2] - in, rg.rect[i][2]);
+		t[3] = fmin(b->board[3] - in, rg.rect[i][3]);
+		rg.n += t[2] > t[0] && t[3] > t[1];
+	}
+	if (!rg.n) {
+		free(rg.rect);
 		return;
 	}
-	box_outline(inset, xy);
 	p->net(pl->ctx, r->name);
-	p->region(pl->ctx, xy, RECT_PTS);
+	for (size_t i = 0; i < rg.n; i++) {
+		double xy[2 * RECT_PTS];
+
+		box_outline(rg.rect[i], xy);
+		p->region(pl->ctx, xy, RECT_PTS);
+	}
 	p->dark(pl->ctx, 0);
 	// The cutouts cleared, the gap round them as round the board.
 	for (size_t i = 0; i < b->ncut; i++) {
@@ -255,27 +302,25 @@ static void plane(const struct plotter *pl, const struct pcb_region *r)
 					  c[3] + in };
 		double cx[2 * RECT_PTS];
 
-		if (in_region(r, grown, 0)) {
+		if (in_region(&rg, grown, 0)) {
 			box_outline(grown, cx);
 			p->region(pl->ctx, cx, RECT_PTS);
 		}
 	}
-	plane_pads(pl, r);
+	plane_pads(pl, &rg);
 	for (size_t i = 0; i < b->nvia; i++) {
 		const struct pcb_via *v = &b->via[i];
 		const double c[4] = { v->x, v->y, v->x, v->y };
 
 		if (strcmp(b->net[v->net].name, r->name) != 0 &&
-		    in_region(r, c, (v->dia / 2) + b->clearance)) {
+		    in_region(&rg, c, (v->dia / 2) + b->clearance)) {
 			via_disk(pl, v, v->dia + (2 * b->clearance));
 		}
 	}
-	plane_tracks(pl, r);
-	if (r->area) {
-		dropped(pl, r);
-	}
+	plane_tracks(pl, &rg);
 	p->net(pl->ctx, NULL);
 	p->dark(pl->ctx, 1);
+	free(rg.rect);
 }
 
 // Names pad k of part p at s, for a writer that names pins.
@@ -336,7 +381,11 @@ static void copper(const struct plotter *pl, int l)
 	p->begin(pl->ctx, (struct plot_file){ b->layer[l].name, fn });
 	for (size_t i = 0; i < b->nregion; i++) {
 		if (b->region[i].layer == l && !b->region[i].open) {
-			plane(pl, &b->region[i]);
+			if (b->region[i].area) {
+				area(pl, &b->region[i]);
+			} else {
+				plane(pl, &b->region[i]);
+			}
 		}
 	}
 	layer_pads(pl, l);

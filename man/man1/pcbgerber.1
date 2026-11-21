@@ -46,13 +46,19 @@ every hole, via, pad and track not of its net, and round each pad of
 its net that it relieves (a small part's of two pins), which joins it by
 its neck.
 A plane laid over things (pcb(5): layer NAME plane NET over THING...)
-is its region alone: the box of the things, grown by rule planemargin
-and cut to the outline 0.3 mm in, cleared the same way; a layer of
-several regions draws each, under its net.
+is its region alone: the box of the things, grown by rule planemargin,
+less the clearance round each region of another net before it on the
+layer, and cut to the outline 0.3 mm in, cleared the same way; a layer
+of several regions draws each, under its net, as boxes that together
+are it.
 An area (pcb(5): area NET on LAYER over THING...) is drawn on its
-signal layer the same way, before the pads and tracks: its box, cut to
-the outline by rule edge, cleared by the clearance round what is not of
-its net, and cleared of each piece that holds no pad of its net.
+signal layer before the pads and tracks as the copper
+.IR pcbcheck (1)
+counts: its cells of 0.05 mm kept, each run of them along a row a
+box, the runs as long in the rows above it one box; a cell is copper
+whole, the clearance from copper of other nets and of the areas of
+other nets before it, and rule edge from the edge, so nothing is
+cleared from an area and nothing of one is cleared by another.
 Each pad carries its part's name (TO.C) and each object its net (TO.N);
 a plane, or each region of one, is one region under its net.
 .SH EXAMPLES

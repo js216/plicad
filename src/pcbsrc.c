@@ -2878,6 +2878,9 @@ char *pcb_section(const struct pcb *b, const char *group)
 #define MASKWEB 0.1
 #define PLANEMARGIN 0.5
 #define AREA_CELL 0.05 // The cells an area's pieces are told by, in mm.
+// How far a cell reaches from its middle, its half diagonal: the cell
+// is copper whole, so its middle keeps this much farther off.
+#define AREA_REACH (AREA_CELL * 0.7072)
 enum { AREA_WAYS = 9 }; // A cell and the eight round it.
 
 // Reads the statements of the source f, the footprints from fs and the
@@ -3007,60 +3010,6 @@ static double boxes_apart(const double a[4], const double c[4])
 	return hypot(dx, dy);
 }
 
-// The things of region r that alone come nearer the box of region o
-// than the clearance, as words into s of room n: " (of it THING THING
-// there)", or that none does: the box between its things does.
-static void things_near(const struct pcb *b, const struct pcb_region *r,
-			const struct pcb_region *o, char *s, size_t n)
-{
-	size_t len = 0;
-
-	s[0] = 0;
-	for (size_t k = 0; k < r->nthing && len + 1 < n; k++) {
-		double t[4] = { FAR, FAR, -FAR, -FAR };
-		double g = margin(b, r);
-
-		thing_box(b, r->thing[k], t);
-		t[0] -= g;
-		t[1] -= g;
-		t[2] += g;
-		t[3] += g;
-		if (t[2] >= t[0] && boxes_apart(t, o->box) < b->clearance) {
-			len += (size_t)snprintf(s + len, n - len, "%s%s",
-						len ? " " : " (of it ",
-						r->thing[k]);
-		}
-	}
-	(void)snprintf(len < n ? s + len : s, len < n ? n - len : 1, "%s",
-		       len ? " there)" : " (the box between its things)");
-}
-
-// Tells each region of another net on the layer of region r, before it,
-// that comes nearer it than the clearance, and which things of each
-// reach the other.
-static void regions_apart(struct pcb *b, const struct pcb_region *r)
-{
-	char mine[WHY_LEN];
-	char its[WHY_LEN];
-
-	for (const struct pcb_region *o = b->region; o < r; o++) {
-		double d = boxes_apart(o->box, r->box);
-
-		if (o->layer != r->layer || !strcmp(o->name, r->name) ||
-		    o->box[2] < o->box[0] || d >= b->clearance - EPS) {
-			continue;
-		}
-		things_near(b, r, o, mine, sizeof mine);
-		things_near(b, o, r, its, sizeof its);
-		pcb_error(b, r->line,
-			  "%s: its region%s %s that of line %d (%s)%s, %.3f "
-			  "mm off; name fewer things in one of them, or set "
-			  "rule planemargin (now %.3f), or an area's GAP",
-			  r->by, mine, d > 0 ? "comes near" : "overlaps",
-			  o->line, o->by, its, d, b->planemargin);
-	}
-}
-
 void pcb_regions(struct pcb *b, int tell)
 {
 	for (size_t i = 0; i < b->nregion; i++) {
@@ -3096,10 +3045,160 @@ void pcb_regions(struct pcb *b, int tell)
 		r->box[1] -= margin(b, r);
 		r->box[2] += margin(b, r);
 		r->box[3] += margin(b, r);
-		if (tell) {
-			regions_apart(b, r);
+	}
+}
+
+// Whether region o, before region r, cuts it: a region of a plane
+// laid, of another net on its layer.
+static int cuts(const struct pcb_region *o, const struct pcb_region *r)
+{
+	return !o->area && !r->area && !o->whole && !r->whole && !o->open &&
+	       !r->open && o->layer == r->layer &&
+	       strcmp(o->name, r->name) != 0 && o->box[2] >= o->box[0];
+}
+
+// The box of region o grown by the clearance, cut from those after it.
+static void cut_box(const struct pcb *b, const struct pcb_region *o,
+		    double c[4])
+{
+	c[0] = o->box[0] - b->clearance;
+	c[1] = o->box[1] - b->clearance;
+	c[2] = o->box[2] + b->clearance;
+	c[3] = o->box[3] + b->clearance;
+}
+
+int pcb_region_holds(const struct pcb *b, const struct pcb_region *g,
+		     double x, double y, double r)
+{
+	if (x - r < g->box[0] || x + r > g->box[2] || y - r < g->box[1] ||
+	    y + r > g->box[3]) {
+		return 0;
+	}
+	for (const struct pcb_region *o = b->region; o < g; o++) {
+		double c[4];
+
+		cut_box(b, o, c);
+		if (cuts(o, g) && box_dist(c, x, y) < r + EPS) {
+			return 0;
 		}
 	}
+	return 1;
+}
+
+// Whether (xm, ym), the middle of a cell between the edges of
+// cut_edges, is in a box cut from region g.
+static int cell_cut(const struct pcb *b, const struct pcb_region *g,
+		    double xm, double ym)
+{
+	for (const struct pcb_region *o = b->region; o < g; o++) {
+		double c[4];
+
+		cut_box(b, o, c);
+		if (cuts(o, g) && xm > c[0] && xm < c[2] && ym > c[1] &&
+		    ym < c[3]) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Takes into v (of *n so far) the x (or, with k 1, the y) edges of the
+// boxes cut from region g that fall inside its box.
+static size_t cut_edges(const struct pcb *b, const struct pcb_region *g,
+			int k, double *v)
+{
+	size_t n = 0;
+
+	v[n++] = g->box[k];
+	v[n++] = g->box[k + 2];
+	for (const struct pcb_region *o = b->region; o < g; o++) {
+		double c[4];
+
+		cut_box(b, o, c);
+		for (int e = 0; cuts(o, g) && e < 2; e++) {
+			if (c[k + (2 * e)] > g->box[k] &&
+			    c[k + (2 * e)] < g->box[k + 2]) {
+				v[n++] = c[k + (2 * e)];
+			}
+		}
+	}
+	return n;
+}
+
+static int by_value(const void *a, const void *c)
+{
+	double x = *(const double *)a;
+	double y = *(const double *)c;
+
+	return (x > y) - (x < y);
+}
+
+// Sorts the n values v, each once; returns how many are left.
+static size_t sort_once(double *v, size_t n)
+{
+	size_t m = 0;
+
+	qsort(v, n, sizeof *v, by_value);
+	for (size_t i = 0; i < n; i++) {
+		if (!m || v[i] - v[m - 1] > EPS) {
+			v[m++] = v[i];
+		}
+	}
+	return m;
+}
+
+double (*pcb_region_rects(const struct pcb *b, const struct pcb_region *g,
+			  size_t *n))[4]
+{
+	size_t m = (2 * (size_t)(g - b->region)) + 2;
+	double *xs = pcb_alloc(m * sizeof *xs);
+	double *ys = pcb_alloc(m * sizeof *ys);
+	size_t nx = cut_edges(b, g, 0, xs);
+	size_t ny = cut_edges(b, g, 1, ys);
+	double(*rect)[4] = pcb_alloc((nx * ny + 1) * sizeof *rect);
+
+	*n = 0;
+	nx = sort_once(xs, nx);
+	ny = sort_once(ys, ny);
+	// Each band between two y edges, in runs of the cells between two
+	// x edges that no box cuts; a run as the one under it grows it.
+	for (size_t j = 0; g->box[2] >= g->box[0] && j + 1 < ny; j++) {
+		for (size_t i = 0; i + 1 < nx; i++) {
+			size_t i0 = i;
+			int grown = 0;
+
+			if (cell_cut(b, g, (xs[i] + xs[i + 1]) / 2,
+				     (ys[j] + ys[j + 1]) / 2)) {
+				continue;
+			}
+			while (i + 2 < nx &&
+			       !cell_cut(b, g, (xs[i + 1] + xs[i + 2]) / 2,
+					 (ys[j] + ys[j + 1]) / 2)) {
+				i++;
+			}
+			for (size_t k = 0; !grown && k < *n; k++) {
+				double *t = rect[k];
+
+				if (fabs(t[0] - xs[i0]) < EPS &&
+				    fabs(t[2] - xs[i + 1]) < EPS &&
+				    fabs(t[3] - ys[j]) < EPS) {
+					t[3] = ys[j + 1];
+					grown = 1;
+				}
+			}
+			if (!grown) {
+				double *t = rect[(*n)++];
+
+				t[0] = xs[i0];
+				t[1] = ys[j];
+				t[2] = xs[i + 1];
+				t[3] = ys[j + 1];
+			}
+		}
+	}
+	free(xs);
+	free(ys);
+	return rect;
 }
 
 const struct pcb_region *pcb_region_at(const struct pcb *b, int n, int l,
@@ -3109,9 +3208,8 @@ const struct pcb_region *pcb_region_at(const struct pcb *b, int n, int l,
 		const struct pcb_region *g = &b->region[i];
 
 		if (g->net == n && n >= 0 && !g->area &&
-		    (l < 0 || g->layer == l) && x - r >= g->box[0] &&
-		    x + r <= g->box[2] && y - r >= g->box[1] &&
-		    y + r <= g->box[3]) {
+		    (l < 0 || g->layer == l) &&
+		    pcb_region_holds(b, g, x, y, r)) {
 			return g;
 		}
 	}
@@ -3312,7 +3410,8 @@ static void area_cut(struct pcb_area *a, const double s[4], double d, int box)
 
 // Cuts from area a of region r the copper of the other nets on its
 // layer, by the clearance: pads, holes, tracks and vias; and the edge,
-// by the edge rule.
+// by the edge rule; each from the whole of a cell, which is all copper
+// or none.
 static void area_cuts(const struct pcb *b, const struct pcb_region *r,
 		      struct pcb_area *a)
 {
@@ -3332,14 +3431,14 @@ static void area_cuts(const struct pcb *b, const struct pcb_region *r,
 			if (s.shape == PAD_CIRCLE) {
 				const double at[4] = { s.x, s.y, s.x, s.y };
 
-				area_cut(a, at, (s.w / 2) + c, 0);
+				area_cut(a, at, (s.w / 2) + c + AREA_REACH, 0);
 			} else {
 				const double bx[4] = { s.x - (s.w / 2),
 						       s.y - (s.h / 2),
 						       s.x + (s.w / 2),
 						       s.y + (s.h / 2) };
 
-				area_cut(a, bx, c, 1);
+				area_cut(a, bx, c + (AREA_CELL / 2), 1);
 			}
 		}
 	}
@@ -3349,7 +3448,8 @@ static void area_cuts(const struct pcb *b, const struct pcb_region *r,
 		for (size_t j = 1;
 		     t->net != r->net && t->layer == r->layer && j < t->n;
 		     j++) {
-			area_cut(a, &t->xy[(2 * j) - 2], (t->w / 2) + c, 0);
+			area_cut(a, &t->xy[(2 * j) - 2],
+				 (t->w / 2) + c + AREA_REACH, 0);
 		}
 	}
 	for (size_t i = 0; i < b->nvia; i++) {
@@ -3357,7 +3457,7 @@ static void area_cuts(const struct pcb *b, const struct pcb_region *r,
 		const double at[4] = { v->x, v->y, v->x, v->y };
 
 		if (v->net != r->net) {
-			area_cut(a, at, (v->dia / 2) + c, 0);
+			area_cut(a, at, (v->dia / 2) + c + AREA_REACH, 0);
 		}
 	}
 	for (long k = 0; k < (long)a->nx * a->ny; k++) {
@@ -3365,7 +3465,7 @@ static void area_cuts(const struct pcb *b, const struct pcb_region *r,
 		double y = a->y0 + ((double)(k / a->nx) * a->cell);
 		const double at[4] = { x, y, x, y };
 
-		if (pcb_edge_dist(b, 0, at, 0, NULL) < b->edge) {
+		if (pcb_edge_dist(b, 0, at, 0, NULL) < b->edge + AREA_REACH) {
 			a->piece[k] = -1;
 		}
 	}
@@ -3417,7 +3517,46 @@ int pcb_area_at(const struct pcb_area *a, double x, double y)
 	return a->piece[(j * a->nx) + i];
 }
 
-struct pcb_area pcb_area(const struct pcb *b, const struct pcb_region *r)
+// Cuts from area a the copper of area o, before it, of another net, by
+// the clearance: each run of its cells kept along x, a box, from the
+// whole of each cell of a.
+static void area_cut_area(struct pcb_area *a, const struct pcb_area *o,
+			  double c)
+{
+	for (int j = 0; j < o->ny; j++) {
+		const int *row = o->piece + ((size_t)j * (size_t)o->nx);
+
+		for (int i = 0; i < o->nx; i++) {
+			int i0 = i;
+			double t[4];
+
+			if (row[i] <= 0 || !o->kept[row[i]]) {
+				continue;
+			}
+			while (i + 1 < o->nx && row[i + 1] > 0 &&
+			       o->kept[row[i + 1]]) {
+				i++;
+			}
+			pcb_area_run(o, j, i0, i, t);
+			area_cut(a, t, c + (AREA_CELL / 2), 1);
+		}
+	}
+}
+
+void pcb_area_run(const struct pcb_area *a, int j, int i0, int i1,
+		  double t[4])
+{
+	t[0] = a->x0 + ((double)i0 * a->cell) - (a->cell / 2);
+	t[1] = a->y0 + ((double)j * a->cell) - (a->cell / 2);
+	t[2] = a->x0 + ((double)i1 * a->cell) + (a->cell / 2);
+	t[3] = a->y0 + ((double)j * a->cell) + (a->cell / 2);
+}
+
+// The cells of area r, cut round the copper of the other nets and the
+// earlier areas of other nets, done[i] for the region i before it (nx
+// 0 for none), and in pieces, each kept or dropped.
+static struct pcb_area area_of(const struct pcb *b, const struct pcb_region *r,
+			       const struct pcb_area *done)
 {
 	struct pcb_area a = { 0, 0, AREA_CELL, 0, 0, 0, NULL, NULL };
 	const double c[4] = { fmax(r->box[0], b->board[0]),
@@ -3436,6 +3575,15 @@ struct pcb_area pcb_area(const struct pcb *b, const struct pcb_region *r)
 	memset(a.piece, 0,
 	       (((size_t)a.nx * (size_t)a.ny) + 1) * sizeof *a.piece);
 	area_cuts(b, r, &a);
+	for (const struct pcb_region *o = b->region; o < r; o++) {
+		const struct pcb_area *d = &done[o - b->region];
+
+		if (d->nx && strcmp(o->name, r->name) != 0 &&
+		    boxes_apart(o->box, r->box) <
+			    b->clearance + (2 * AREA_CELL)) {
+			area_cut_area(&a, d, b->clearance);
+		}
+	}
 	area_pieces(&a);
 	a.kept = pcb_alloc((size_t)a.npiece + 1);
 	memset(a.kept, 0, (size_t)a.npiece + 1);
@@ -3458,6 +3606,31 @@ struct pcb_area pcb_area(const struct pcb *b, const struct pcb_region *r)
 		}
 	}
 	a.kept[0] = 0;
+	return a;
+}
+
+struct pcb_area pcb_area(const struct pcb *b, const struct pcb_region *r)
+{
+	size_t n = (size_t)(r - b->region);
+	struct pcb_area *done = pcb_alloc((n + 1) * sizeof *done);
+	struct pcb_area a;
+
+	// The areas before it on its layer, in order, each cut round those
+	// before it.
+	memset(done, 0, (n + 1) * sizeof *done);
+	for (size_t i = 0; i < n; i++) {
+		const struct pcb_region *o = &b->region[i];
+
+		if (o->area && o->layer == r->layer) {
+			done[i] = area_of(b, o, done);
+		}
+	}
+	a = area_of(b, r, done);
+	for (size_t i = 0; i < n; i++) {
+		free(done[i].piece);
+		free(done[i].kept);
+	}
+	free(done);
 	return a;
 }
 
