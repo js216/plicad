@@ -4663,12 +4663,43 @@ static int along_line(const struct router *rt, const struct via_pad *vp,
 	return 0;
 }
 
+// Takes into rt->line the pair of a decoupling capacitor that stands
+// at its supply pin (as decap_at_pin) and that pin, one of them a part
+// of this round and the other outside it: the round round both lays
+// their track, after this round's vias, so no neck here doubles it.
+static void decap_lines(struct router *rt)
+{
+	for (size_t q = 0; q < rt->b.npart; q++) {
+		struct pcb_decap dc;
+		struct pcb_spot s[2];
+		const struct pcb_part *p = &rt->b.part[q];
+
+		memset(&dc, 0, sizeof dc);
+		if (!p->placed || !pcb_decap(&rt->b, q, &dc) ||
+		    dc.far > dc.len || rt->b.net[dc.net].plane < 0 ||
+		    !p->outside == !rt->b.part[dc.pin.part].outside) {
+			continue;
+		}
+		pcb_spot(&rt->b, p, dc.pad, &s[0]);
+		pcb_spot(&rt->b, &rt->b.part[dc.pin.part], dc.pin.pad, &s[1]);
+		if (s[0].layer >= 0 && s[1].layer >= 0 &&
+		    s[0].layer != s[1].layer) {
+			continue;
+		}
+		rt->line[2 * rt->nline].part = q;
+		rt->line[2 * rt->nline].pad = dc.pad;
+		rt->line[(2 * rt->nline) + 1] = dc.pin;
+		rt->nline++;
+	}
+}
+
 // Takes into rt->line the pairs of pins joined by a track a statement
 // lays from pad to pad after the vias: on LAYER PIN PIN, path (each pin
-// and the next), via PIN by PIN2; rt->by the via PIN by PIN2.
+// and the next), via PIN by PIN2; rt->by the via PIN by PIN2; and the
+// decoupling joins a round round lays (decap_lines).
 static void stmt_lines(struct router *rt)
 {
-	size_t room = 1;
+	size_t room = 1 + rt->b.npart;
 
 	for (size_t i = 0; i < rt->b.nstmt; i++) {
 		room += (size_t)rt->b.stmt[i].n;
@@ -4703,6 +4734,7 @@ static void stmt_lines(struct router *rt)
 			}
 		}
 	}
+	decap_lines(rt);
 }
 
 static int neck_clear(const struct router *rt, const struct via_pad *vp,

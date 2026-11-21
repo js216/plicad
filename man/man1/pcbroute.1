@@ -152,6 +152,15 @@ for its via has its way to the plane through the other.
 One that finds no way to its pin goes without the track, which
 .IR pcbcheck (1)
 notes.
+The track is laid in the round that holds both: a capacitor in a
+decoupling group of its own, a block beside the block of the part it
+decouples
+.RI ( pcb-howto (7)),
+is joined to its pin by the round round both, as inside one block.
+The rounds of the two blocks lay the pads' vias first, each clear of the
+line from its pad to the other, so no neck doubles the track that comes
+after; an on or path statement joining the same two pins lays no second
+track.
 A part of two pins must heat alike at its pads: its pad on a plane joins
 by a neck no wider than the copper that joins its other pad (the widest
 of its tracks, or its own neck if it is on a plane too); a small part
