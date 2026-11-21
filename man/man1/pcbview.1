@@ -126,6 +126,12 @@ record there, a dark polygon, disk or line of the zone, and not in a
 clear one after it (a clearance, a hole), however many polygons the
 zone has; the zones drawn filled or outlined, a click picks by the
 copper.
+Each polygon of a zone, filled or not, is drawn with its outline and,
+as KiCad draws one, short marks along the inside of each edge, 12
+pixels apart and 6 long at 45 degrees to it, at every zoom, in its
+layer's color (brightened over the fill), so a zone reads as a zone
+and not as the pad of a part; the marks are the viewer's alone, not
+in the vec files nor the Gerbers.
 What is selected is one
 .B zone
 bracket of the file (a region of a plane, or an area, all its pieces):

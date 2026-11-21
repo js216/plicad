@@ -26,7 +26,8 @@
 // a shows all and A hides all; a layer key with Shift (T, B, S, K, M,
 // P, Y, E, D, and ! to ( for 1 to 9) moves that layer on top of the others,
 // shown, the others keeping their order; z draws the zones filled or as
-// outlines (outlines at first); Esc clears the part and the track
+// outlines (outlines at first), each zone polygon edged either way by
+// its outline and short hatch marks inside it, as KiCad's; Esc clears the part and the track
 // selected; l shows or hides the bar of the layers at the top left, whose keys do
 // as clicked and are named as the pointer passes; c, C, Space, ? and q
 // are vecgl's.  The window's title is the directory of the files.  Commands come on stdin, a line each: those of vecgl, and
@@ -129,6 +130,8 @@ enum {
 // layer's.
 #define SEL_WITHIN 1.25
 #define NAMES_WITHIN 1.5
+#define HATCH_GAP 12.0 // Pixels between the hatch marks of a zone's edge,
+#define HATCH_LEN 6.0  // and the length of each, inward at 45 degrees.
 #define NAME_GROUND 0.1 // The gray of the box of a key's name.
 // KiCad's names of a pad: upright if this much taller than wide; the
 // heights of its number and net as a share of the side across, and of a
@@ -523,6 +526,77 @@ static int top_key(struct pcbv *pv)
 	return k;
 }
 
+// The outline of zone polygon z, n numbers, and its hatch, as KiCad
+// draws a zone: short marks HATCH_GAP pixels apart along the inside of
+// each edge, at 45 degrees to it, so a zone reads as one at any zoom.
+static void hatch(const double *v, int n, double zoom)
+{
+	double area = 0;
+	double gap = HATCH_GAP / zoom;
+	double len = HATCH_LEN / zoom / sqrt(2);
+
+	for (int k = 0; k < n; k += 2) {
+		area += (v[k] * v[(k + 3) % n]) - (v[(k + 2) % n] * v[k + 1]);
+	}
+	glBegin(GL_LINES);
+	for (int k = 0; k < n; k += 2) {
+		double x0 = v[k];
+		double y0 = v[k + 1];
+		double dx = v[(k + 2) % n] - x0;
+		double dy = v[(k + 3) % n] - y0;
+		double l = hypot(dx, dy);
+		// The edge's way, and its normal into the polygon.
+		double ex = l > 0 ? dx / l : 0;
+		double ey = l > 0 ? dy / l : 0;
+		double nx = area > 0 ? -ey : ey;
+		double ny = area > 0 ? ex : -ex;
+
+		glVertex2d(x0, y0);
+		glVertex2d(x0 + dx, y0 + dy);
+		for (double t = gap / 2; t < l; t += gap) {
+			glVertex2d(x0 + (ex * t), y0 + (ey * t));
+			glVertex2d(x0 + (ex * t) + ((nx + ex) * len),
+				   y0 + (ey * t) + ((ny + ey) * len));
+		}
+	}
+	glEnd();
+}
+
+// The hatched outlines of the zones of each copper layer shown, at its
+// depth, under the copper of the layers above, in its color (brightened
+// over the fill); the viewer's alone: the files hold the zones'
+// polygons, not the marks.
+static void zone_edges(struct pcbv *pv)
+{
+	glDisable(GL_STENCIL_TEST);
+	glDepthMask(GL_FALSE);
+	for (size_t i = 0; i < pv->nls; i++) {
+		const struct layer *l = &pv->ls[i];
+
+		if (!l->shown || !l->names) {
+			continue;
+		}
+		double c[3];
+
+		// Over a fill, brightened, so the edge shows on it.
+		memcpy(c, l->rgba, sizeof c);
+		if (!pv->outline) {
+			brighten(l->rgba, c);
+		}
+		glDepthRange(depth_of(pv, i, NAMES_WITHIN),
+			     depth_of(pv, i, NAMES_WITHIN));
+		glColor3dv(c);
+		for (size_t z = 0; z < l->names->nzrecs; z++) {
+			const struct zrec *r = &l->names->zrecs[z];
+
+			if (r->zone >= 0 && r->kind == 'p') {
+				hatch(r->v, r->n - (r->n % 2), pv->vg.zoom);
+			}
+		}
+	}
+	glEnable(GL_STENCIL_TEST);
+}
+
 static void draw(struct vg *vg)
 {
 	struct pcbv *pv = vg->user;
@@ -564,6 +638,7 @@ static void draw(struct vg *vg)
 		vg_draw(&pv->vg, &pv->sel_file, dark, bright);
 		glEnable(GL_STENCIL_TEST);
 	}
+	zone_edges(pv);
 	for (size_t i = 0; i < pv->nls; i++) {
 		if (pv->ls[i].shown && pv->ls[i].names) {
 			names_of(pv, &pv->ls[i], depth_of(pv, i, NAMES_WITHIN));
