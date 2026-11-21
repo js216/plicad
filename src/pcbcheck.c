@@ -3960,15 +3960,6 @@ static void check_zonegap(struct check *ck)
 	pcb_free_areas(b, a);
 }
 
-// The gap between boxes a and c, 0 where they meet.
-static double box_gap(const double a[4], const double c[4])
-{
-	double dx = fmax(0, fmax(c[0] - a[2], a[0] - c[2]));
-	double dy = fmax(0, fmax(c[1] - a[3], a[1] - c[3]));
-
-	return hypot(dx, dy);
-}
-
 // Faults test point q against part o of the top: its pad under o's
 // courtyard, or nearer it than rule probe.
 static void probe_room(struct check *ck, size_t q, size_t o)
@@ -3982,15 +3973,20 @@ static void probe_room(struct check *ck, size_t q, size_t o)
 	pcb_court(op, c);
 	for (size_t k = 0; k < p->fp->npad; k++) {
 		struct pcb_spot s;
-		double box[4];
+		// The pad by its shape, a round one a disk, as the rules
+		// measure copper (pcbgeom.h); the courtyard a box.
+		struct pcb_piece pad = pcb_pad_piece(b, q, k);
+		struct pcb_piece yard = pad;
 		double gap = 0;
 
 		pcb_spot(b, p, k, &s);
-		box[0] = s.x - (s.w / 2);
-		box[1] = s.y - (s.h / 2);
-		box[2] = s.x + (s.w / 2);
-		box[3] = s.y + (s.h / 2);
-		gap = box_gap(box, c);
+		yard.rect = 1;
+		yard.ax = c[0];
+		yard.ay = c[1];
+		yard.bx = c[2];
+		yard.by = c[3];
+		yard.r = 0;
+		gap = pcb_gap(&pad, &yard);
 		if (s.x > c[0] && s.x < c[2] && s.y > c[1] && s.y < c[3]) {
 			(void)snprintf(msg, sizeof msg,
 				       "test point %s lies under the courtyard "
