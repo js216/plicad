@@ -1211,9 +1211,9 @@ view_play() {
 		{ echo "FAIL view steps keys at once"; return 1; }
 }
 
-# ] raises the level no higher than the first name of the picked part,
-# so that [ after any number of ] lowers it at once: with u1/a picked,
-# four ] and one [ leave level 0, so h, the pointer on nothing, hides
+# [ raises the level no higher than the first name of the picked part,
+# so that ] after any number of [ lowers it at once: with u1/a picked,
+# four [ and one ] leave level 0, so h, the pointer on nothing, hides
 # u1/a alone and not u1/b, the rest of its unit.
 view_level() {
 	rm -f build/level.fifo
@@ -1229,8 +1229,8 @@ view_level() {
 	done
 	printf '%s\n' 'view front' fit 'select u1/a' >&3
 	sleep 1
-	build/xkey view move 1 1 bracketright bracketright bracketright \
-		bracketright bracketleft h
+	build/xkey view move 1 1 bracketleft bracketleft bracketleft \
+		bracketleft bracketright h
 	sleep 1
 	printf '%s\n' list quit >&3
 	exec 3>&-

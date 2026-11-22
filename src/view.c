@@ -28,8 +28,8 @@
 // Escape deselects and hides the help; q quits.  The window's title is
 // the path of the scene file as given.
 // The keys h, o and s act on the unit of the part under the pointer, or
-// of the picked part with none under it, the level of units up that ]
-// raises and [ lowers, 1 at first, 0 the part alone, as it is lit: h
+// of the picked part with none under it, the level of units up that [
+// raises and ] lowers, 1 at first, 0 the part alone, as it is lit: h
 // hides it, o shows it alone (or, with one unit alone, all again,
 // wherever the pointer is) and s turns it see-through or back.  The key a shows all, solid, and brings every part home (as the
 // command reset).  The parts show assembled; minus takes the last motion
@@ -863,7 +863,8 @@ static int show_key(struct gui *g, const char *buf, struct px at)
 	} else if (buf[0] && !buf[1] && strchr("hos", buf[0])) {
 		(void)scene_show_at(s, buf[0], at);
 	} else if (!strcmp(buf, "]") || !strcmp(buf, "[")) {
-		scene_level_step(s, buf[0] == ']' ? 1 : -1);
+		// [ moves the bracket of the name left, to a larger unit.
+		scene_level_step(s, buf[0] == '[' ? 1 : -1);
 		relabel(g);
 	} else {
 		return -1;

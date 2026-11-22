@@ -16,7 +16,7 @@ h               hide what is lit under the cursor
 o               show only what is lit under the cursor, or all again
 s               see through what is lit under the cursor, or not
                 with the cursor on nothing, what is lit now
-[ ]             the level of the unit down, up; 0 the part alone
+[ ]             a larger unit, a smaller one, down to the part
 a               show all, solid, all in place, no moves
 = -             the next part in along its path, the last out,
                 its note in the upper left corner
