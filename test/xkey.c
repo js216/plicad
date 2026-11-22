@@ -16,6 +16,8 @@
 //                   from the user) if N > 0, out if N < 0
 //   drag DX DY      presses the left button where the pointer is, moves
 //                   it by (DX, DY) and lets it go
+//   down B, up B    presses or lets go of button B, as a drag that
+//                   another program acts within
 // With -t it measures the viewer from outside: after each action it
 // waits for the window to be drawn again (its next damage, by the Damage
 // extension) and prints "frame MS", the time from the action to the
@@ -157,8 +159,9 @@ static int act(int argc, char **argv, int i)
 	int n = !strcmp(a, "move") || !strcmp(a, "click") ||
 				!strcmp(a, "drag") ?
 			3 :
-		!strcmp(a, "wheel") ? 4 :
-				      1;
+		!strcmp(a, "wheel")				 ? 4 :
+		!strcmp(a, "down") || !strcmp(a, "up") ? 2 :
+							 1;
 	int v[3] = { 0, 0, 0 };
 
 	if (i + n > argc) {
@@ -182,6 +185,8 @@ static int act(int argc, char **argv, int i)
 		for (int k = 0; k < abs(v[0]); k++) {
 			button(v[0] > 0 ? 4 : 5);
 		}
+	} else if (!strcmp(a, "down") || !strcmp(a, "up")) {
+		XTestFakeButtonEvent(d, (unsigned)v[0], a[0] == 'd', 0);
 	} else if (!strcmp(a, "drag")) {
 		XTestFakeButtonEvent(d, 1, True, 0);
 		move(px + v[0], py + v[1]);

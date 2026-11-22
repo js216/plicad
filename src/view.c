@@ -718,12 +718,16 @@ static void read_stdin(struct gui *g)
 	}
 }
 
-// Forgets the pick and the drag, whose parts may have gone.
+// Forgets the pick and the drag, whose parts may have gone; a drag of a
+// part goes on as the drag of its button, a turn, and a drag of the view
+// as it was.
 static void unpick(struct gui *g)
 {
 	scene_select(&g->s, NONE);
 	g->dotted[0] = g->unit[0] = g->drag[0] = 0;
-	g->mode = TURN;
+	if (g->mode == DRAG) {
+		g->mode = TURN;
+	}
 	g->draw = 1;
 }
 

@@ -1087,7 +1087,7 @@ mesh a ../test/cube.obj with c group g'; do
 	! cmp -s build/grain_textured.ppm build/grain_plain.ppm ||
 		{ echo "FAIL view grain"; return 1; }
 	command -v xprop > /dev/null || return 0
-	view_names && view_fit && view_play
+	view_names && view_fit && view_play && view_pan_reload
 }
 
 # Each key moves its part to the end of its motion at once, in the next
@@ -1158,6 +1158,41 @@ view_play() {
 		{ echo "FAIL view steps keys at once"; return 1; }
 }
 
+# A file that reads again in the middle of a drag of the right button
+# leaves it a move of the view: the picture is that of the same drag
+# with no reading between.
+view_pan_reload() {
+	cp test/cube.obj build/pan_cube.obj || return 1
+	printf '%s\n' 'mesh c pan_cube.obj' \
+		'mesh p ../test/point.obj move 60 0 0' > build/pan.scene
+	rm -f build/pan.fifo
+	mkfifo build/pan.fifo || return 1
+	timeout 60 $S/view build/pan.scene < build/pan.fifo > /dev/null &
+	runner=$!
+	exec 3> build/pan.fifo
+	k=0
+	while test $k -lt 100 && ! build/xkey view space 2> /dev/null; do
+		sleep 0.1
+		k=$((k + 1))
+	done
+	for f in plain reread; do
+		printf '%s\n' 'view iso' fit >&3
+		sleep 1
+		build/xkey view move 100 100 down 3
+		sleep 0.5
+		test $f = reread && cp test/cube.obj build/pan_cube.obj
+		sleep 1
+		build/xkey view move 140 120 up 3
+		sleep 1
+		echo "shot build/pan_$f.ppm" >&3
+		sleep 1
+	done
+	echo quit >&3
+	exec 3>&-
+	wait $runner
+	rm -f build/pan.fifo
+	cmp -s build/pan_plain.ppm build/pan_reread.ppm ||
+		{ echo "FAIL view right drag over a reading"; return 1; }
 }
 
 # view opens fitted to all at the size the window manager gives its
