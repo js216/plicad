@@ -1008,8 +1008,9 @@ mesh a ../test/cube.obj with c group g'; do
 	# fit picked (the key F) fits the view to the unit of the picked part
 	# and what is round it: closer in than fit with other parts beside
 	# it, the same as fit with the part alone, as it keeps within all,
-	# and the same for either part of a unit; with none picked, it
-	# leaves the view.
+	# and the same for either part of a unit, on the middle that center
+	# (the key c) centers on, so c after it moves nothing; at level 0, of
+	# the part alone; with none picked, it leaves the view.
 	printf '%s\n' 'mesh c ../test/cube.obj' > build/one.scene
 	printf '%s\n' 'view iso' fit 'shot build/fit_all.ppm' 'select c' \
 		'fit picked' 'shot build/fit_one.ppm' |
@@ -1020,9 +1021,14 @@ mesh a ../test/cube.obj with c group g'; do
 		$S/view -b -s 80x60 test/view.scene &&
 		printf '%s\n' 'view front' 'select u1/a' 'fit picked' \
 			'shot build/fit_ua.ppm' 'select u1/b' 'fit picked' \
-			'shot build/fit_ub.ppm' |
+			'shot build/fit_ub.ppm' center 'shot build/fit_uc.ppm' \
+			'level 0' 'fit picked' 'shot build/fit_p0.ppm' center \
+			'shot build/fit_c0.ppm' |
 		$S/view -b -s 80x60 test/steps.scene &&
 		cmp -s build/fit_ua.ppm build/fit_ub.ppm &&
+		cmp -s build/fit_ub.ppm build/fit_uc.ppm &&
+		cmp -s build/fit_p0.ppm build/fit_c0.ppm &&
+		! cmp -s build/fit_ub.ppm build/fit_p0.ppm &&
 		cmp -s build/fit_all.ppm build/fit_one.ppm &&
 		cmp -s build/fit_scene.ppm build/fit_none.ppm &&
 		! cmp -s build/fit_scene.ppm build/fit_cube.ppm ||
@@ -1059,7 +1065,7 @@ mesh a ../test/cube.obj with c group g'; do
 		'label 40 43' 'key H 40 39' 'list' 'reset' 'level 2' \
 		'key O 40 63' 'list' 'key O 1 1' 'list' 'reset' 'level 1' \
 		'key S 40 43' 'list' 'reset' 'move p2 0 0 50' 'list' 'undo' \
-		'pick 40 43' 'hide p1/knob' 'list' 'level 0' |
+		'pick 40 43' 'hide p1/knob' 'list' 'level -1' |
 		$S/view -b -s 80x80 build/nested.scene > build/units.out 2>&1 &&
 		cmp -s build/units.out test/units.expected ||
 		{ echo "FAIL view units"; return 1; }

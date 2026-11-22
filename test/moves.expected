@@ -6,9 +6,9 @@ shift drag      move the unit of the part in the view plane
 space           fit all
 F5              read the scene again
 Esc             pick nothing, hide this help
-c               center on the picked part; again, zoom in
+c               center on what is lit; again, zoom in
 C               zoom out
-F               fit the unit of the picked part, a margin round it
+F               fit what is lit, with a margin round it
 /               find a part by its name: type, Return, Esc
 n N             the next, the last part found
 i f b l r t u   iso front back left right top under
@@ -16,7 +16,7 @@ h               hide the part under the cursor
 o               show only the part under the cursor, or all again
 s               see through the part under the cursor, or not
 H O S           the same for its unit, the level up
-[ ]             the level of the unit down, up
+[ ]             the level of the unit down, up; 0 the part alone
 a               show all, solid, all in place, no moves
 = -             the next part in along its path, the last out,
                 its note in the upper left corner

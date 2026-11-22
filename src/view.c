@@ -15,8 +15,9 @@
 // gives the window, in the view of the scene file if it names one, iso
 // else.  Space fits
 // all in the view, and the keys i, f, b, l, r, t and u (iso, front,
-// back, left, right, top, underside) set it; c centers the view on the
-// picked part, and c again, with no change of the view or the pick
+// back, left, right, top, underside) set it; c centers the view on what
+// is lit, the unit of the picked part at the level of ] and [, 0 the
+// part alone, and c again, with no change of the view or the pick
 // between, zooms in two times about it; C zooms out two times about the
 // middle, centering nothing; F fits the view to the unit of the picked
 // part as it is lit and what is round it, kept within all
@@ -857,7 +858,7 @@ static int show_key(struct gui *g, const char *buf, struct px at)
 		scene_commit(s);
 	} else if (buf[0] && !buf[1] && strchr("hosHOS", buf[0])) {
 		(void)scene_show_at(s, buf[0], at);
-	} else if (!strcmp(buf, "]") || (!strcmp(buf, "[") && s->level > 1)) {
+	} else if (!strcmp(buf, "]") || (!strcmp(buf, "[") && s->level > 0)) {
 		s->level += buf[0] == ']' ? 1 : -1;
 		relabel(g);
 	} else {

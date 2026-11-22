@@ -46,7 +46,7 @@ that holds it (the units of
 .IR scene (5)),
 .I level
 units up: 1 at first, so that the unit of front/knob/cap is
-front/knob, and of 2, front.
+front/knob, and of 2, front; of 0, the part alone.
 A shift and left drag on a part moves its unit in the plane of the
 view, as
 .B H
@@ -73,7 +73,12 @@ Esc
 Pick nothing, and hide the help.
 .TP
 .B c
-Center the view on the picked part, its zoom and direction kept; c
+Center the view on what is lit, the unit of the picked part at the level
+of
+.B "] ["
+(the part alone at level 0), as
+.B F
+fits it, its zoom and direction kept; c
 again, with no drag, zoom, view key or pick between, zooms in two times
 about it.
 With no part picked, nothing.
@@ -122,8 +127,8 @@ The same for the unit of the part under the pointer;
 shows again what showed before when that unit alone is in view.
 .TP
 .B "] ["
-Raise the level of the unit by one, or lower it, down to 1; it stays
-until changed.
+Raise the level of the unit by one, or lower it, down to 0, the part
+alone; it stays until changed.
 .TP
 .B a
 Show all, all solid, all in place, with no moves.
@@ -180,7 +185,7 @@ selects the part of that name, and a name of a unit all its parts
 hide|show|only|see|solid NAME
 all, reset, home, undo, redo
 key h|o|s|H|O|S X Y    the key with the pointer at pixel X Y
-level K                the level of the unit, 1 to 64
+level K                the level of the unit, 0 to 64
 play K                 K steps in, 0 to all; a fraction is partway
 msg [TEXT...]          show the note TEXT in the upper left, msg \- none;
                        alone, print the note showing, or \-

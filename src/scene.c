@@ -113,9 +113,9 @@ const char *const view_help[] = {
 	"space           fit all",
 	"F5              read the scene again",
 	"Esc             pick nothing, hide this help",
-	"c               center on the picked part; again, zoom in",
+	"c               center on what is lit; again, zoom in",
 	"C               zoom out",
-	"F               fit the unit of the picked part, a margin round it",
+	"F               fit what is lit, with a margin round it",
 	"/               find a part by its name: type, Return, Esc",
 	"n N             the next, the last part found",
 	"i f b l r t u   iso front back left right top under",
@@ -123,7 +123,7 @@ const char *const view_help[] = {
 	"o               show only the part under the cursor, or all again",
 	"s               see through the part under the cursor, or not",
 	"H O S           the same for its unit, the level up",
-	"[ ]             the level of the unit down, up",
+	"[ ]             the level of the unit down, up; 0 the part alone",
 	"a               show all, solid, all in place, no moves",
 	"= -             the next part in along its path, the last out,",
 	"                its note in the upper left corner",
@@ -942,19 +942,14 @@ int cam_view(struct cam *c, const char *name)
 	return -1;
 }
 
-// Fits the camera to box b, or to the origin if b is empty.
-static void fit_box(struct cam *c, struct box b)
+// Centers the camera on m and zooms it so that box b shows.
+static void fit_about(struct cam *c, struct box b, struct vec m)
 {
 	double aspect = (double)c->sz.w / (double)c->sz.h;
 	double rx = 0;
 	double ry = 0;
 
-	if (b.lo.x > b.hi.x) {
-		c->c = v3(0, 0, 0);
-		c->half = 1;
-		return;
-	}
-	c->c = mul(add(b.lo, b.hi), 1.0 / 2);
+	c->c = m;
 	for (unsigned k = 0; k < BOX_CORNERS; k++) {
 		struct vec d = sub(box_corner(b, k), c->c);
 
@@ -966,7 +961,14 @@ static void fit_box(struct cam *c, struct box b)
 
 void cam_fit(struct cam *c, const struct scene *s)
 {
-	fit_box(c, scene_box(s));
+	struct box b = scene_box(s);
+
+	if (b.lo.x > b.hi.x) {
+		c->c = v3(0, 0, 0);
+		c->half = 1;
+		return;
+	}
+	fit_about(c, b, mul(add(b.lo, b.hi), 1.0 / 2));
 }
 
 // The box of the unit of the picked part, s->level units up, as it is
@@ -993,6 +995,7 @@ int scene_fit_picked(struct scene *s)
 {
 	struct box b;
 	struct box all = scene_box(s);
+	struct vec m;
 	double lo[3];
 	double hi[3];
 
@@ -1000,6 +1003,7 @@ int scene_fit_picked(struct scene *s)
 		return -1;
 	}
 	b = unit_box(s);
+	m = mul(add(b.lo, b.hi), 1.0 / 2);
 	for (int k = 0; k < 3; k++) {
 		double r = fmax((comp(b.hi, k) - comp(b.lo, k)) * PICK_ROOM,
 				PICK_ROOM_MIN);
@@ -1014,7 +1018,7 @@ int scene_fit_picked(struct scene *s)
 	b.lo = v3(lo[0], lo[1], lo[2]);
 	b.hi = v3(hi[0], hi[1], hi[2]);
 	scene_cam_moved(s);
-	fit_box(&s->cam, b);
+	fit_about(&s->cam, b, m);
 	return 0;
 }
 
@@ -1439,7 +1443,7 @@ void scene_center(struct scene *s)
 			 (struct px){ (double)s->cam.sz.w / 2,
 				      (double)s->cam.sz.h / 2 });
 	} else {
-		struct box b = part_box_at(&s->p[s->picked]);
+		struct box b = unit_box(s);
 
 		s->cam.c = mul(add(b.lo, b.hi), 1.0 / 2);
 		s->centered = 1;
@@ -1732,7 +1736,7 @@ static int arrange_command(struct scene *s, char **w, size_t n, struct cmd *r)
 		   !command_numbers(w + 2, d, 3) &&
 		   scene_move(s, w[1], v3(d[0], d[1], d[2]))) {
 		scene_commit(s);
-	} else if (!strcmp(w[0], "level") && !args(w, n, x, 1) && x[0] >= 1 &&
+	} else if (!strcmp(w[0], "level") && !args(w, n, x, 1) && x[0] >= 0 &&
 		   x[0] <= LEVEL_MAX) {
 		s->level = (int)lround(x[0]);
 	} else if (!strcmp(w[0], "home") && n == 1) {

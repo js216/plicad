@@ -41,7 +41,7 @@
 //   pick X Y        prints the name of the part at the pixel, or -
 //   select [NAME]   picks the part NAME, or the first part of the unit
 //                   NAME, as a click does, or none (scene_select_name)
-//   center          centers the view on the picked part, as the key c
+//   center          centers the view on what is lit, as the key c
 //                   (scene_center)
 //   fit picked      fits the view to the unit of the picked part and
 //                   what is round it, as the key F (scene_fit_picked)
@@ -60,7 +60,7 @@
 //   key h|o|s X Y   hides the part at the pixel, shows it alone, or
 //                   turns it see-through or back
 //   key H|O|S X Y   the same for its unit, level levels up
-//   level K         sets level, 1 at least
+//   level K         sets level, 0 at least, the part alone
 //   label X Y       prints the name of the part at the pixel with its
 //                   unit in brackets, or -
 //   see NAME, solid NAME
@@ -189,7 +189,8 @@ struct scene {
 	int steps; // Whether the note of the step played shows.
 	char *msg; // The note of the command msg, or NULL.
 	struct vec *drag; // The move of each item from its home, in mm.
-	int level; // The units up that H, O, S and a drag act on, 1 or more.
+	int level; // The units up that H, O, S, c, F and a drag act on, 0
+		// for the part alone.
 	size_t picked; // The picked part, or NONE.
 	int centered; // Whether center centered the view, with no change of
 		// the view or the pick since.
@@ -214,8 +215,9 @@ void cam_fit(struct cam *c, const struct scene *s);
 // is lit (scene_unit): the box of the picked part and the parts of the
 // unit that show, where they stand, grown by PICK_ROOM of its size along
 // each axis, at least PICK_ROOM_MIN mm, so what is round it shows, and
-// kept within the box of the parts that show; returns -1, the view as
-// it was, if none is picked.
+// kept within the box of the parts that show, centered on the middle of
+// what is lit, as c centers; returns -1, the view as it was, if none is
+// picked.
 int scene_fit_picked(struct scene *s);
 // The parts whose names hold query, in lower case either, a dot as a
 // slash, into found (room for s->np), the best first: the whole name,
@@ -296,8 +298,9 @@ void scene_select(struct scene *s, size_t i);
 // Picks the part of the name, or the first part of the unit of the name,
 // or none for NULL or a name of none.
 void scene_select_name(struct scene *s, const char *name);
-// Turns the view about, and centers it on, the middle of the box of the
-// picked part where it stands, at the same zoom and direction, or, if it
+// Centers the view on the middle of the box of what is lit, the unit of
+// the picked part s->level units up (0 the part alone), as F fits it,
+// where it stands, at the same zoom and direction, or, if it
 // did so last with no change of the view or the pick since, zooms in
 // two times about it; does nothing with no part picked.
 void scene_center(struct scene *s);
