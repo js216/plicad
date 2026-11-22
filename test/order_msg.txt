@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# order_msg.txt -- The notes and the groups of place -s
+# Copyright (c) 2026 Jakob Kastelic
+
+# Two plates of one file, each with a path and a note.
+part a ../build/plate.st path move 0 0 -10 msg put  a  in
+part b ../build/plate.st move 10 0 0 path move 0 0 -10

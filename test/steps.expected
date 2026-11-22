@@ -1,0 +1,27 @@
+-
+-
+put the cube on the bench
+cube 380 shown solid at 25.000 25.000 25.000
+point 94 shown solid at 70.000 5.000 22.500
+fc 268 shown solid at 25.000 95.000 45.000
+u1/a 380 shown solid at 25.000 25.000 135.000
+u2/a 380 shown solid at 85.000 25.000 135.000
+cube 380 shown solid at 25.000 25.000 25.000
+point 94 shown solid at 70.000 5.000 12.500
+fc 268 shown solid at 25.000 95.000 35.000
+u1/a 380 shown solid at 25.000 25.000 135.000
+u2/a 380 shown solid at 85.000 25.000 135.000
+drop both in
+drop both in
+a note of the pipe
+drop both units in
+view: bad command play
+drop both units in
+put the cube on the bench
+put the cube on the bench
+cube 380 shown solid at 25.000 25.000 25.000
+point 94 shown solid at 70.000 5.000 2.500
+fc 268 shown solid at 25.000 95.000 25.000
+u1/a 380 shown solid at 25.000 25.000 130.000
+u2/a 380 shown solid at 85.000 25.000 130.000
+-

@@ -278,6 +278,13 @@ place() {
 		grep -q '^place 0 -1 0 1 0 0 0 0 1 0 10 0$' build/order.st ||
 		return 1
 	$S/tostep test/quote.st | grep -q "BREP('it''s'" || return 1
+	# place -s writes the file of a part of a path as its group, and its
+	# msg, the words of the note joined by a space.
+	$S/place -s m test/order_msg.txt > build/order_msg.scene &&
+		grep -qx 'mesh a m/a.obj path move 0 0 -10 group test/../build/plate.st msg put a in' \
+			build/order_msg.scene &&
+		grep -qx 'mesh b m/b.obj move 10 0 0 path move 0 0 -10 group test/../build/plate.st' \
+			build/order_msg.scene || return 1
 	$S/place -s m test/pictured.txt | grep -v '^#' > build/pictured &&
 		grep -qx 'mesh a m/a.obj turn z 90 about 0 0 0 move 50 0 0' \
 			build/pictured &&
@@ -933,7 +940,12 @@ viewer() {
 		'image a ../test/cube.obj 0' 'mesh a bad.obj' \
 		'image a ../test/cube.obj on a 0 0 0 1 0 0 0 1 0' \
 		'mesh c ../test/cube.obj
-image a ../test/cube.obj on c 0 0 0 1 0 0 0 1 0'; do
+image a ../test/cube.obj on c 0 0 0 1 0 0 0 1 0' \
+		'mesh a ../test/cube.obj msg' \
+		'mesh c ../test/cube.obj
+mesh a ../test/cube.obj with c msg a note' \
+		'mesh c ../test/cube.obj
+mesh a ../test/cube.obj with c group g'; do
 		printf '%s\n' 'f 1 2 3' > build/bad.obj
 		printf '%s\n' "$bad" > build/bad.scene
 		$S/view -c build/bad.scene > /dev/null 2> build/bad.err
@@ -974,6 +986,17 @@ image a ../test/cube.obj on c 0 0 0 1 0 0 0 1 0'; do
 			cksum < build/play.shot.ppm
 	} > build/play.out && cmp -s build/play.out test/play.expected ||
 		{ echo "FAIL view play"; return 1; }
+	# The meshes of one group of test/steps.scene go in as one step, and
+	# so do its two units of one group, their meshes of no path no steps;
+	# msg prints the note of the step last in, or of the command msg,
+	# as test/steps.expected has them.
+	printf '%s\n' 'msg' 'play 0' 'msg' 'play 1' 'msg' 'list' 'play 1.5' \
+		'list' 'msg' 'play 2' 'msg' 'msg a note of the pipe' 'msg' \
+		'play 3' 'msg' 'play 4' 'msg' 'play 1' 'msg' 'msg -' 'msg' \
+		'play 2.5' 'list' 'home' 'msg' |
+		$S/view -b -s 80x60 test/steps.scene > build/steps.out 2>&1 &&
+		cmp -s build/steps.out test/steps.expected ||
+		{ echo "FAIL view steps"; return 1; }
 	# select picks a part and center turns the view onto it, and again
 	# zooms in two times, as zoom 0.5 does; a bare select picks none,
 	# so center does nothing.
@@ -1070,8 +1093,10 @@ image a ../test/cube.obj on c 0 0 0 1 0 0 0 1 0'; do
 # Each key moves its part to the end of its motion at once, in the next
 # frame, however slow a frame is to draw: with a mesh of 180000
 # triangles beside them, the three cubes that three quick minus keys
-# take out stand at their starts, 40 up, 0.2 s later; three plus keys
-# put them back, and A takes all of them out at once.
+# take out stand at their starts, 40 up, 0.2 s later; three = keys put
+# them back, and A takes all of them out at once; then one = puts the
+# first cube in, passing over the mesh of no path, which is no step for
+# a key.
 view_play() {
 	cc -o build/xkey test/xkey.c -lXtst -lXdamage -lXext -lX11 ||
 		return 1
@@ -1108,10 +1133,13 @@ view_play() {
 	build/xkey view minus minus minus
 	sleep 0.2
 	echo list >&3
-	build/xkey view plus plus plus
+	build/xkey view equal equal equal
 	sleep 0.2
 	echo list >&3
 	build/xkey view A
+	sleep 0.2
+	echo list >&3
+	build/xkey view equal
 	sleep 0.2
 	printf '%s\n' list quit >&3
 	exec 3>&-
@@ -1120,14 +1148,16 @@ view_play() {
 	awk '$1 ~ /^c[123]$/ { z[$1, n[$1]++] = $NF }
 		END { ok = 1
 			for (c = 1; c <= 3; c++)
-				for (k = 1; k <= 3; k++) {
+				for (k = 1; k <= 4; k++) {
 					d = z["c" c, k] - z["c" c, 0]
-					w = k == 2 ? 0 : 40
-					ok = ok && n["c" c] == 4 &&
+					w = k == 2 || (k == 4 && c == 1) ? 0 : 40
+					ok = ok && n["c" c] == 5 &&
 						d > w - 0.01 && d < w + 0.01
 				}
 			exit !ok }' build/play_key.out ||
 		{ echo "FAIL view steps keys at once"; return 1; }
+}
+
 }
 
 # view opens fitted to all at the size the window manager gives its

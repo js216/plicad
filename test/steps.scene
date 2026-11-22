@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# steps.scene -- The tests of the notes and the groups of the sequence
+# Copyright (c) 2026 Jakob Kastelic
+
+# The meshes of test/view.scene with insertion paths: the cube comes 40
+# down, a step of its own with a note; the pit and the FreeCAD cube, of
+# one group, come 20 down together, one step, the note of the group the
+# first among them, that of the FreeCAD cube.
+mesh cube cube.obj path move 0 0 -40 msg put the cube on the bench
+mesh point point.obj move 60 0 0 path move 0 0 -20 group pair
+mesh fc freecad.obj move 0 70 0 path move 0 0 -20 group pair msg drop both in
+view front
+# Two units of one group, each a mesh of no path and no note, which is no
+# step: the two units come 10 down as the third step.
+unit u1 move 0 0 100 path move 0 0 -10 group u msg drop both units in
+	mesh a cube.obj
+end
+unit u2 move 60 0 100 path move 0 0 -10 group u
+	mesh a cube.obj
+end

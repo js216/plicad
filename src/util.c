@@ -264,6 +264,40 @@ char *join_names(const char *a, const char *b)
 	return s;
 }
 
+char *words_joined(char *const *w, size_t n)
+{
+	size_t len = 1;
+	char *s = NULL;
+	char *at = NULL;
+
+	for (size_t i = 0; i < n; i++) {
+		len += strlen(w[i]) + 1;
+	}
+	s = xmalloc(len);
+	at = s;
+	for (size_t i = 0; i < n; i++) {
+		size_t k = strlen(w[i]);
+
+		if (i) {
+			*at++ = ' ';
+		}
+		memcpy(at, w[i], k);
+		at += k;
+	}
+	*at = 0;
+	return s;
+}
+
+size_t msg_word(char *const *w, size_t first, size_t n)
+{
+	for (size_t i = first; i < n; i++) {
+		if (!strcmp(w[i], "msg")) {
+			return i;
+		}
+	}
+	return n;
+}
+
 char *sibling_path(struct sibling s)
 {
 	const char *path = s.of;

@@ -517,14 +517,36 @@ static struct asm_line new_line(struct reading *r, int kind, const char *name)
 	return l;
 }
 
+// Gives line l the note of the words of part line all from msg at word m
+// on, if m is one of them.
+static void read_msg(struct reading *r, const struct words *all, size_t m,
+		     struct asm_line *l)
+{
+	if (m >= all->n) {
+		return;
+	}
+	if (l->with) {
+		expr_fail(&r->nm,
+			  "a part that travels with another takes no msg",
+			  NULL);
+	}
+	l->msg = words_joined(all->w + m + 1, all->n - m - 1);
+}
+
 // Reads a statement part NAME FILE ...
-static void part_statement(struct reading *r, const struct words *ws)
+static void part_statement(struct reading *r, const struct words *all)
 {
 	struct assembly *a = r->a;
-	struct sibling sib = { r->path, ws->n > 2 ? ws->w[2] : "" };
+	struct sibling sib = { r->path, all->n > 2 ? all->w[2] : "" };
 	struct asm_line l;
 	size_t k = 0;
+	size_t m = all->n > 3 ? msg_word(all->w, 3, all->n) : all->n;
+	struct words cut = { all->w, m };
+	const struct words *ws = &cut;
 
+	if (m + 1 == all->n) {
+		expr_fail(&r->nm, "msg TEXT...", NULL);
+	}
 	if (ws->n < 3) {
 		expr_fail(&r->nm, "part NAME FILE ...", NULL);
 	}
@@ -533,6 +555,7 @@ static void part_statement(struct reading *r, const struct words *ws)
 	}
 	l = new_line(r, ASM_PART, ws->w[1]);
 	read_tail(r, ws, &l);
+	read_msg(r, all, m, &l);
 	l.m = place_rig(&l.place);
 	l.world = r->unit == NONE ? l.m : rig_mul(a->ln[r->unit].world, l.m);
 	l.file = sibling_path(sib);
@@ -710,6 +733,7 @@ void asm_free(struct assembly *a)
 		free(l->place.s);
 		free(l->path.s);
 		free(l->with);
+		free(l->msg);
 		free(l->where);
 		free(l->on);
 	}

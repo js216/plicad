@@ -8,7 +8,7 @@
 //   step DIST DEG
 //   clearance MM
 //   part NAME FILE [PLACE] [material MATERIAL]
-//        [path STEP... [step DIST DEG] | with NAME]
+//        [path STEP... [step DIST DEG] | with NAME] [msg TEXT...]
 //   image NAME FILE on PART X0 Y0 Z0 X1 Y1 Z1 X2 Y2 Z2
 // where PLACE and each STEP is one of
 //   move DX DY DZ
@@ -24,6 +24,13 @@
 // of the part at its place unless they name a point.  step and clearance
 // hold for the paths of their file (assemble(1)).  A file that holds
 // itself, through any chain of subassemblies, is refused with the chain.
+// The words of msg, to the end of the line, are a note of the step of
+// the part in the sequence, as view(1) shows it when the step plays; a
+// part that travels with another, of no step of its own, takes none.
+// Part lines of one file next to each other, each with a path, such as
+// the screws of a fastening or two like knobs, go in as one step
+// (place -s); a part of a subassembly with neither a path nor a note
+// goes in with its unit.
 
 #ifndef ASM_H
 #define ASM_H
@@ -69,6 +76,7 @@ struct asm_line {
 	int has_step; // from its own path or its file, if given.
 	double clearance; // That of its file, or 0 for none.
 	char *with; // The name of the line in its unit, or NULL.
+	char *msg; // The note of its step, or NULL.
 	size_t first, n; // Its parts, out[first .. first + n).
 	size_t unit; // The unit it lies in, or NONE.
 	char *where;

@@ -31,13 +31,14 @@ With the mouse, a left drag turns the view, a middle or right drag
 moves it, and the wheel zooms about the pointer.
 A click picks a part:
 .BI select " name"
-is printed, and the name shown in the lower left with its unit in
-brackets, as front/[knob]/cap; the part is lit, and the rest of its
-unit less.
+is printed, and the name shown in the upper right with its units in
+dots under the base name of the scene file, as sr792.front.knob.cap;
+the part is lit, and the rest of its unit less.
 A click on nothing clears the pick and prints nothing;
 .B select
 alone on the input clears it too.
 The window's title is the path of the scene file as given.
+All the text of the window is in the stroke font of plieda's viewers.
 So viewers cross-probe through FIFOs, the output of each the input of
 another.
 The unit of a part is the subassembly or the mesh of several parts
@@ -106,10 +107,25 @@ until changed.
 .B a
 Show all, all solid, all in place, with no moves.
 .TP
-.B "+ \-"
-Step the assembly sequence: minus takes the last part in out, to the
-start of its insertion path, and plus puts the next one in, so the parts
+.B "= \-"
+Step the assembly sequence: minus takes the last step out, to the
+start of its insertion paths, and = puts the next one in, so the parts
 not yet in stand at their starts.
+A step is one part or unit, or the lines of one
+.B group
+next to each other in the sequence, together; a key passes over the
+steps that neither move nor have a
+.BR msg ,
+such as a mesh of no path, so that each press moves something or shows
+a note.
+After each, the
+.B msg
+of the step last in shows in the upper left corner,
+until
+.BR a ,
+.B reset
+or
+.BR home .
 Each press, or each repeat of a held key, moves its part to the end of
 its motion at once, in the next frame.
 The order is that of
@@ -127,7 +143,7 @@ does.
 Undo, redo (of what is shown, see-through and moved; not the camera).
 .TP
 .B ?
-Help, on or off.
+Help, on or off, in the lower left corner.
 .TP
 .B q
 Quit.
@@ -144,7 +160,9 @@ hide|show|only|see|solid NAME
 all, reset, home, undo, redo
 key h|o|s|H|O|S X Y    the key with the pointer at pixel X Y
 level K                the level of the unit, 1 to 64
-play K                 K motions in, 0 to all; a fraction is partway
+play K                 K steps in, 0 to all; a fraction is partway
+msg [TEXT...]          show the note TEXT in the upper left, msg \- none;
+                       alone, print the note showing, or \-
 move NAME DX DY DZ     move the part or unit NAME on, as a drag
 view iso|front|back|left|right|top|bottom
 fit, turn DX DY, zoom F

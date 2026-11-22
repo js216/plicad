@@ -8,8 +8,9 @@
 // OpenGL, and reads commands (scene.h) from stdin.  The left button
 // turns the view, the middle or right one moves it, and the wheel zooms
 // round the pointer.  A click on a part picks it: prints "select NAME" on
-// stdout and shows it in the corner, the last part of its unit in
-// brackets (scene_label), and lights it and, less, its unit.  The view
+// stdout, shows it in the upper right corner as SCENE.UNIT.PART, its
+// units in dots under the base name of the scene file, and lights it
+// and, less, its unit.  The view
 // opens fitted to all, as Space fits it, at the size the window manager
 // gives the window, in the view of the scene file if it names one, iso
 // else.  Space fits
@@ -28,12 +29,19 @@
 // first.  The key a shows all, solid, and brings every part home (as the
 // command reset).  The parts show assembled; minus takes the last motion
 // of the sequence out, its parts back to the start of their path at
-// once, and plus puts the next one in (scene_play), so that the parts
-// not yet in stand at their starts; A takes every part out at once.
+// once, and = puts the next one in (scene_step), so that the parts
+// not yet in stand at their starts, each passing over the steps that
+// neither move nor have a note (scene_key_step); A takes every part out
+// at once.
+// After each, the note of the step last in (scene_msg), as the msg of
+// its line has it, shows in the upper left corner, and so does that of
+// the command msg; a and reset hide the note of a step.
+// The key + does nothing.
 // The left button with shift moves the unit of the part under the
 // pointer, as H would take it, in the plane of the view.  Ctrl-Z undoes
 // what shows and the moves, a key or a drag a step, and Ctrl-Y redoes
-// them.  The key ? shows or hides a help of the keys and the buttons,
+// them.  The key ? shows or hides a help of the keys and the buttons in
+// the lower left corner,
 // and nothing else hides it.
 // A mesh or picture file that changes reads again, and so does the scene
 // file.
@@ -45,6 +53,7 @@
 #include "geom.h"
 #include "obj.h"
 #include "scene.h"
+#include "stroke.h"
 #include "util.h"
 #define GL_GLEXT_PROTOTYPES
 #include <GL/gl.h>
@@ -73,14 +82,19 @@
 #define HIGHLIGHT 0.35F // The share of the light color on a picked part.
 #define UNIT_LIGHT 0.15F // The share of it on the rest of its unit.
 #define CLICK_SLOP 3.0 // The most drag of a click, in pixels.
+// The text over the parts, in pixels, as plieda's viewers write it: its
+// capitals, the width of its pen by them, the lead of its lines, and its
+// margins.
+#define TEXT_CAP 14.4
+#define TEXT_PEN 0.11
+#define TEXT_LEAD (TEXT_CAP * 5 / 3)
+#define TEXT_PAD_X 8.0
+#define TEXT_PAD_Y 6.0
 
 enum {
 	LINE_MAX = 8192, // The longest command.
 	EVENTS_LEN = 16384, // Room for the events of inotify.
 	LABEL_LEN = 512, // Room for the name in the corner.
-	FONT_FIRST = 32, // The first and the number of glyphs of the font.
-	FONT_COUNT = 96,
-	LABEL_AT = 8, // The place of the name in the corner, in pixels.
 	BUTTON_WHEEL_UP = 4,
 	BUTTON_WHEEL_DOWN = 5,
 	KEY_LEN = 8,
@@ -109,16 +123,14 @@ struct gui {
 	Window w;
 	Atom close;
 	GLXContext ctx;
-	GLuint font;
 	GLuint grain; // The texture of the grain of textured faces.
-	int font_w, font_h; // The size of a letter of the font.
 	int help; // Whether the help shows.
 	struct scene s;
 	int button, moved;
 	int mode; // What a drag does: TURN, PAN or DRAG.
 	unsigned draw, quit;
 	struct px press, last;
-	char label[LABEL_LEN];
+	char dotted[LABEL_LEN]; // The picked part, assembly.unit.part.
 	int loading; // F5 reads the scene: Loading... in the corner.
 	char unit[LABEL_LEN]; // The unit of the picked part, or empty.
 	char drag[LABEL_LEN]; // The part or unit that a drag moves.
@@ -211,7 +223,6 @@ enum { GRAIN = 64, GRAIN_CELL = 8, GRAIN_PTS = GRAIN / GRAIN_CELL };
 enum {
 	XYZ = 3, // The floats of a point,
 	UV_FLOATS = 3 * 2, // and the grain coordinates of a triangle.
-	LOADING_PAD = 8, // The room around the loading note, in pixels.
 	BYTE_MAX = 255 // The brightest of a byte.
 };
 
@@ -463,39 +474,67 @@ static void draw_pictures(struct gui *g)
 	free(order);
 }
 
-// Draws text at pixel x, y from the lower left of the window.
-static void text_at(const struct gui *g, int x, int y, const char *text)
+// Draws text in the stroke font (stroke.h), as plieda's viewers do, with
+// the left end of its base line at pixel x, y from the lower left of the
+// window, in the color set: its capitals TEXT_CAP high, its strokes
+// lines TEXT_PEN of them wide.
+static void text_at(double x, double y, const char *text)
 {
-	glRasterPos2i(x, y);
-	glListBase(g->font - FONT_FIRST);
-	glCallLists((GLsizei)strlen(text), GL_UNSIGNED_BYTE, text);
+	double *seg = NULL;
+	size_t n = stroke_text(text, TEXT_CAP, &seg);
+
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	glEnable(GL_LINE_SMOOTH);
+	glLineWidth((GLfloat)(TEXT_PEN * TEXT_CAP));
+	glBegin(GL_LINES);
+	for (size_t k = 0; k < n; k++) {
+		glVertex2d(x + seg[4 * k], y + seg[(4 * k) + 1]);
+		glVertex2d(x + seg[(4 * k) + 2], y + seg[(4 * k) + 3]);
+	}
+	glEnd();
+	glLineWidth(1);
+	glDisable(GL_LINE_SMOOTH);
+	glDisable(GL_BLEND);
+	free(seg);
 }
 
-// Darkens the ground of the help, so that it reads over the parts.
-static void help_box(const struct gui *g)
+// Draws the help in the lower left corner on a dark ground, so that it
+// reads over the parts.
+static void draw_help(void)
 {
 	size_t n = 0;
-	size_t w = 0;
-	int h = g->s.cam.sz.h;
+	double w = 0;
 
 	for (; view_help[n]; n++) {
-		w = strlen(view_help[n]) > w ? strlen(view_help[n]) : w;
+		w = fmax(w, stroke_width(view_help[n], TEXT_CAP));
 	}
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	glColor4f(0, 0, 0, HELP_SHADE);
-	glRecti(0, h, (2 * LABEL_AT) + ((int)w * g->font_w),
-		h - (2 * LABEL_AT) - ((int)n * g->font_h));
+	glRectd(0, ((double)n * TEXT_LEAD) + (2 * TEXT_PAD_Y),
+		w + (2 * TEXT_PAD_X), 0);
 	glDisable(GL_BLEND);
+	glColor3f(1, 1, 1);
+	for (size_t k = 0; k < n; k++) {
+		text_at(TEXT_PAD_X,
+			TEXT_PAD_Y + ((double)(n - 1 - k) * TEXT_LEAD) +
+				(TEXT_LEAD - TEXT_CAP),
+			view_help[k]);
+	}
 }
 
-// Draws the name of the picked part in the lower left corner, and the
-// help (view_help) from the upper left down if it shows.
+// Draws the name of the picked part, its units in dots, in the upper
+// right corner, the note (scene_msg) in the upper left, and the help
+// (view_help) in the lower left if it shows, all in the stroke font;
+// Loading... in a black box in the upper right while F5 reads.
 static void draw_label(const struct gui *g)
 {
 	const struct cam *c = &g->s.cam;
+	const char *m = scene_msg(&g->s);
+	double top = c->sz.h - TEXT_PAD_Y - TEXT_CAP;
 
-	if ((!g->label[0] && !g->help && !g->loading) || !g->font) {
+	if (!g->dotted[0] && !g->help && !g->loading && !m) {
 		return;
 	}
 	glDisable(GL_LIGHTING);
@@ -506,23 +545,27 @@ static void draw_label(const struct gui *g)
 	glMatrixMode(GL_MODELVIEW);
 	glLoadIdentity();
 	if (g->help) {
-		help_box(g);
+		draw_help();
 	}
 	if (g->loading) {
-		int w = ((int)strlen("Loading...") * g->font_w) + LOADING_PAD;
-		int h = g->font_h + 4;
+		double w =
+			stroke_width("Loading...", TEXT_CAP) + (2 * TEXT_PAD_X);
 
 		glColor3f(0, 0, 0);
-		glRecti(c->sz.w - w - 4, c->sz.h, c->sz.w, c->sz.h - h);
+		glRectd(c->sz.w - w, c->sz.h, c->sz.w,
+			c->sz.h - TEXT_LEAD - (2 * TEXT_PAD_Y));
 		glColor3f(1, 1, 1);
-		text_at(g, c->sz.w - w, c->sz.h - h + 4, "Loading...");
+		text_at(c->sz.w - w + TEXT_PAD_X, top, "Loading...");
 	}
 	glColor3f(1, 1, 1);
-	text_at(g, LABEL_AT, LABEL_AT, g->label);
-	for (size_t k = 0; g->help && view_help[k]; k++) {
-		text_at(g, LABEL_AT,
-			c->sz.h - LABEL_AT - ((int)(k + 1) * g->font_h),
-			view_help[k]);
+	if (m && m[0]) {
+		text_at(TEXT_PAD_X, top, m);
+	}
+	if (g->dotted[0]) {
+		text_at(c->sz.w - TEXT_PAD_X -
+				stroke_width(g->dotted, TEXT_CAP),
+			top - (g->loading ? TEXT_LEAD + (2 * TEXT_PAD_Y) : 0),
+			g->dotted);
 	}
 	glEnable(GL_DEPTH_TEST);
 	glEnable(GL_LIGHTING);
@@ -679,7 +722,7 @@ static void read_stdin(struct gui *g)
 static void unpick(struct gui *g)
 {
 	scene_select(&g->s, NONE);
-	g->label[0] = g->unit[0] = g->drag[0] = 0;
+	g->dotted[0] = g->unit[0] = g->drag[0] = 0;
 	g->mode = TURN;
 	g->draw = 1;
 }
@@ -748,17 +791,23 @@ static void read_watch(struct gui *g)
 	}
 }
 
-// Sets the label and the unit of the picked part, at the level now.
+// Sets the name in dots and the unit of the picked part, at the level
+// now.
 static void relabel(struct gui *g)
 {
-	g->label[0] = g->unit[0] = 0;
+	g->unit[0] = g->dotted[0] = 0;
 	if (g->s.picked < g->s.np) {
-		char *l = scene_label(&g->s, g->s.picked);
 		char *u = scene_unit(&g->s, g->s.picked);
+		char *top = base_name(g->s.path);
 
-		xsnprintf(g->label, "%s", l);
 		xsnprintf(g->unit, "%s", u);
-		free(l);
+		xsnprintf(g->dotted, "%s.%s", top, g->s.p[g->s.picked].name);
+		for (char *c = g->dotted + strlen(top); *c; c++) {
+			if (*c == '/') {
+				*c = '.';
+			}
+		}
+		free(top);
 		free(u);
 	}
 	g->draw = 1;
@@ -829,17 +878,17 @@ static int arrange_key(struct gui *g, const char *buf, KeySym ks, int ctrl,
 		return 0;
 	}
 	if (!strcmp(buf, "A")) {
-		scene_play(s, 0);
+		scene_step(s, 0);
 		scene_commit(s);
 		return 0;
 	}
-	if (strcmp(buf, "+") != 0 && strcmp(buf, "=") != 0 &&
-	    strcmp(buf, "-") != 0) {
+	// + is kept free for another key.
+	if (strcmp(buf, "=") != 0 && strcmp(buf, "-") != 0) {
 		return -1;
 	}
 	// Each press, or each repeat of a held key, puts its motion at its
 	// end at once.
-	scene_play(s, buf[0] == '-' ? ceil(s->play) - 1 : floor(s->play) + 1);
+	scene_step(s, scene_key_step(s, buf[0] == '-' ? -1 : 1));
 	scene_commit(s);
 	return 0;
 }
@@ -1034,7 +1083,6 @@ static void open_window(struct gui *g, const char *path)
 		       None };
 	XVisualInfo *vi = NULL;
 	XSetWindowAttributes wa;
-	XFontStruct *font = NULL;
 	Window root = 0;
 	XEvent e;
 
@@ -1067,14 +1115,6 @@ static void open_window(struct gui *g, const char *path)
 	XFree(vi);
 	if (!g->ctx || !glXMakeCurrent(g->d, g->w, g->ctx)) {
 		die("view: no OpenGL context");
-	}
-	font = XLoadQueryFont(g->d, "fixed");
-	if (font) {
-		g->font = glGenLists(FONT_COUNT);
-		g->font_h = font->ascent + font->descent;
-		g->font_w = font->max_bounds.width;
-		glXUseXFont(font->fid, FONT_FIRST, FONT_COUNT, (int)g->font);
-		XFreeFont(g->d, font);
 	}
 	set_lights();
 	make_grain(g);

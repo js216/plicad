@@ -62,6 +62,8 @@ static void free_item(struct item *it)
 	free(it->path);
 	free(it->steps);
 	free(it->with);
+	free(it->msg);
+	free(it->group);
 }
 
 void scene_free(struct scene *s)
@@ -79,12 +81,18 @@ void scene_free(struct scene *s)
 	free(s->hist);
 	free(s->drag);
 	free(s->seq);
+	free(s->grp);
+	free(s->msg);
 	free(s->p);
 	free(s->it);
 	free(s->view);
 	s->hist = NULL;
 	s->drag = NULL;
 	s->seq = NULL;
+	s->grp = NULL;
+	s->ngrp = 0;
+	s->msg = NULL;
+	s->steps = 0;
 	s->nseq = s->capseq = 0;
 	s->nhist = s->caphist = s->at = 0;
 	s->p = NULL;
@@ -111,7 +119,8 @@ const char *const view_help[] = {
 	"H O S           the same for its unit, the level up",
 	"[ ]             the level of the unit down, up",
 	"a               show all, solid, all in place, no moves",
-	"+ -             the next part in along its path, the last out",
+	"= -             the next part in along its path, the last out,",
+	"                its note in the upper left corner",
 	"A               all out, at the starts of their paths",
 	"ctrl-z ctrl-y   undo, redo",
 	"?               this help, on and off",
@@ -710,6 +719,34 @@ static int define_words(struct reading *rd, char **w, size_t n)
 	return 1;
 }
 
+// Reads one line as scene_line, a mesh or unit line with its msg TEXT...
+// and its group KEY at its end taken off first and given to the item;
+// a msg of no text, or either on a line of with, is refused (-1).
+static int noted_line(struct reading *rd, struct scene *s, char **w, size_t n,
+		      struct item *it)
+{
+	int noted = n >= 2 && (!strcmp(w[0], "mesh") || !strcmp(w[0], "unit"));
+	size_t k = noted ? msg_word(w, w[0][0] == 'm' ? 3 : 2, n) : n;
+	char *msg = k + 1 < n ? words_joined(w + k + 1, n - k - 1) : NULL;
+	char *group = NULL;
+	int r = k + 1 == n ? -1 : 0;
+
+	n = k;
+	if (noted && n >= 2 && !strcmp(w[n - 2], "group")) {
+		group = xstrdup(w[n - 1]);
+		n -= 2;
+	}
+	r = r < 0 ? -1 : scene_line(rd, s, w, n, it);
+	if (r >= 0) {
+		it->msg = msg;
+		it->group = group;
+		return it->with && (msg || group) ? -1 : r;
+	}
+	free(msg);
+	free(group);
+	return r;
+}
+
 // Reads the line l, numbered no, of the scene file into s.
 static int read_line(struct reading *rd, struct scene *s, char *l, unsigned no,
 		     struct fault *e)
@@ -722,7 +759,7 @@ static int read_line(struct reading *rd, struct scene *s, char *l, unsigned no,
 	memset(&it, 0, sizeof(it));
 	if (n && n <= WORDS_MAX && !define_words(rd, w, n)) {
 		rd->it = &it;
-		r = scene_line(rd, s, w, n, &it);
+		r = noted_line(rd, s, w, n, &it);
 		rd->it = NULL;
 	}
 	if (r < 0) {
@@ -1262,6 +1299,8 @@ static void print_list(const struct scene *s)
 	}
 }
 
+static char *scene_label(const struct scene *s, size_t i);
+
 // Prints the name of the part at the pixel at, with its unit in
 // brackets if label, or - for none.
 static void print_pick(const struct scene *s, struct px at, int label)
@@ -1373,7 +1412,9 @@ char *scene_unit(const struct scene *s, size_t i)
 	}
 }
 
-char *scene_label(const struct scene *s, size_t i)
+// The name of part i with the last part of its unit in brackets, as
+// front/[knob]/cap; a new string.
+static char *scene_label(const struct scene *s, size_t i)
 {
 	const char *name = s->p[i].name;
 	char *u = scene_unit(s, i);
@@ -1467,6 +1508,28 @@ int scene_show_at(struct scene *s, int key, struct px at)
 	return 0;
 }
 
+// Runs a command msg into r: shows its note, none for -, or prints the
+// note showing, or - for none.
+static void msg_command(struct scene *s, char **w, size_t n, struct cmd *r)
+{
+	if (n == 1) {
+		const char *m = scene_msg(s);
+
+		printf("%s\n", m ? m : "-");
+		(void)fflush(stdout);
+		return;
+	}
+	if (n == 2 && !strcmp(w[1], "-")) {
+		scene_set_msg(s, NULL);
+	} else {
+		char *m = words_joined(w + 1, n - 1);
+
+		scene_set_msg(s, m);
+		free(m);
+	}
+	r->ask = CMD_DRAW;
+}
+
 // Runs a command of the sequence, the moves or the history into r;
 // returns 1 if it is none.
 static int arrange_command(struct scene *s, char **w, size_t n, struct cmd *r)
@@ -1477,8 +1540,8 @@ static int arrange_command(struct scene *s, char **w, size_t n, struct cmd *r)
 
 	r->ask = CMD_DRAW;
 	if (!strcmp(w[0], "play") && !args(w, n, x, 1) && x[0] >= 0 &&
-	    x[0] <= (double)s->nseq) {
-		scene_play(s, x[0]);
+	    x[0] <= (double)s->ngrp) {
+		scene_step(s, x[0]);
 		scene_commit(s);
 	} else if (!strcmp(w[0], "move") && n == MOVE_WORDS + 1 &&
 		   !command_numbers(w + 2, d, 3) &&
@@ -1500,6 +1563,9 @@ static int arrange_command(struct scene *s, char **w, size_t n, struct cmd *r)
 		(void)scene_undo(s);
 	} else if (!strcmp(w[0], "redo") && n == 1) {
 		(void)scene_redo(s);
+	} else if (!strcmp(w[0], "msg")) {
+		r->ask = 0;
+		msg_command(s, w, n, r);
 	} else {
 		r->ask = 0;
 		return 1;

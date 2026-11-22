@@ -5,8 +5,10 @@
 // A scene file (scene(5), in the language of plicad(7)) names the
 // meshes and pictures to show, one a line:
 //   mesh NAME FILE.obj [color R G B] [PLACE] [path STEP... | with NAME]
+//        [group KEY] [msg TEXT...]
 //   image NAME FILE.ppm on MESH X0 Y0 Z0 X1 Y1 Z1 X2 Y2 Z2
-//   unit NAME [PLACE] [path STEP... | with NAME]
+//   unit NAME [PLACE] [path STEP... | with NAME] [group KEY]
+//        [msg TEXT...]
 //   end
 //   view iso|front|back|left|right|top|bottom
 //   background R G B        each 0 to 1; FreeCAD's gray by default
@@ -24,7 +26,14 @@
 // The lines between unit and end, a subassembly, lie in the frame of the
 // unit at its place, and their names under its name: a mesh NAME is
 // UNIT/NAME, and so are the names of with and on.  Units nest.  Files
-// lie relative to the scene file.
+// lie relative to the scene file.  The words of msg, to the end of the
+// line, are the note of the step of the mesh or unit in the sequence,
+// which shows while the step is the last one in (scene_msg).  A mesh in
+// a unit with neither a path nor a note is no step: it goes in with its
+// unit.  Items
+// next to each other in the sequence of one group KEY go in as one step,
+// together; the note of the step is the first note among them.  A line
+// of with, of no step, takes neither.
 //
 // The commands, from stdin:
 //   hide NAME, show NAME, only NAME, all
@@ -55,6 +64,9 @@
 //                   space key; undo, redo walk the history of what shows
 //                   and of the moves
 //   spin N          draws N frames of a turn about the z axis
+//   msg [TEXT...]   shows the note TEXT in the upper left corner, or
+//                   with no words prints the note showing, or -; msg -
+//                   shows none
 //   help            prints the help of the key ? (view_help)
 //   quit
 // A NAME names a part, or every part of a unit: a mesh of several
@@ -93,6 +105,8 @@ struct item {
 	struct pstep *steps; // The insertion path, ending at the place m.
 	size_t nsteps, capsteps;
 	char *with; // The item it travels with, or NULL.
+	char *msg; // The note of its step, or NULL.
+	char *group; // The key of its group, or NULL.
 	size_t on; // The mesh a picture lies on, or NONE.
 };
 
@@ -164,7 +178,11 @@ struct scene {
 	int fitted;
 	size_t *seq; // The items that move, in the order they go in,
 	size_t nseq, capseq; // as assemble(1) has them,
-	double play; // and how many have, the rest at their starts.
+	size_t *grp; // The step of each, items of a group one step,
+	size_t ngrp; // and the number of steps;
+	double play; // how many steps have gone in, the rest at their starts.
+	int steps; // Whether the note of the step played shows.
+	char *msg; // The note of the command msg, or NULL.
 	struct vec *drag; // The move of each item from its home, in mm.
 	int level; // The units up that H, O, S and a drag act on, 1 or more.
 	size_t picked; // The picked part, or NONE.
@@ -212,9 +230,6 @@ int scene_show_at(struct scene *s, int key, struct px at);
 // The name of the unit of part i, s->level units up: its name less as
 // many of its last parts, but not its first; a new string.
 char *scene_unit(const struct scene *s, size_t i);
-// The name of part i with the last part of its unit in brackets, as
-// front/[knob]/cap; a new string.
-char *scene_label(const struct scene *s, size_t i);
 // Whether part or item name lies in unit, or is it.
 int scene_in_unit(const char *unit, const char *name);
 
@@ -277,9 +292,21 @@ void scene_cam_moved(struct scene *s);
 void scene_resize(struct scene *s, struct size sz);
 // Builds the sequence of the items, all of it done.
 void scene_sequence(struct scene *s);
-// Sets the motions of the sequence done to k, a fraction part of the
-// way along the next path, and the motions of the parts.
-void scene_play(struct scene *s, double k);
+// Sets the steps of the sequence done to k, a fraction part of the way
+// along the paths of the next, and the motions of the parts, and shows
+// the note of the step then.
+void scene_step(struct scene *s, double k);
+// The steps in after a press of = (dir 1) or - (dir -1) from where
+// the sequence stands: the next step in, or the last out, and with it
+// each step next to it that neither moves nor has a note, so that each
+// press moves something or shows a note.
+double scene_key_step(const struct scene *s, int dir);
+// Shows the note msg (scene_msg), or none if NULL.
+void scene_set_msg(struct scene *s, const char *msg);
+// The note that shows: that of the command msg if one does, else, after
+// a step played (scene_step) and until home or reset, the note of the
+// step last in, or of the step partway in, none with all out; or NULL.
+const char *scene_msg(const struct scene *s);
 // Sets every part home: the whole sequence done, no drags.
 void scene_home(struct scene *s);
 // Shows every part, solid, and sets every part home.

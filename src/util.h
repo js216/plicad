@@ -87,6 +87,10 @@ struct sibling {
 char *sibling_path(struct sibling s);
 // The name a/b, a new string.
 char *join_names(const char *a, const char *b);
+// The words w[0 .. n - 1] with a space between each two, a new string.
+char *words_joined(char *const *w, size_t n);
+// The index of the first word msg of w[first .. n - 1], or n.
+size_t msg_word(char *const *w, size_t first, size_t n);
 // The file of s, as sibling_path gives it, if there is one; else the
 // file of that name in the directory dir of the library, plicad-lib(7):
 // lib beside the directory of the running program, as build/ has

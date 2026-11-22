@@ -24,7 +24,7 @@ materials FILE
 material NAME R G B ROUGHNESS DENSITY
 step DIST DEG
 clearance MM
-part NAME FILE [STEP]... [material MATERIAL] [TAIL]
+part NAME FILE [STEP]... [material MATERIAL] [TAIL] [msg TEXT...]
 image NAME FILE on PART X0 Y0 Z0 X1 Y1 Z1 X2 Y2 Z2
 .fi
 .RE
@@ -127,6 +127,28 @@ makes the part travel with the part NAME of a line above it, fixed to
 it: the two go in together along the path of NAME, as a screw goes in
 with the bracket that holds it.
 A part with neither goes in at its place, with no path.
+.SS Notes and steps
+.B msg
+.IR TEXT ...,
+the words to the end of the line, is the note of the step of the part
+in the sequence, which
+.IR view (1)
+shows when the step plays, as
+.PP
+.RS
+.nf
+part knob knob.st path move 0 \-40 0 msg attach the knob to the encoder
+.fi
+.RE
+.PP
+A part with
+.BR with ,
+of no step of its own, takes none.
+Part lines of one file next to each other, each with a path, such as
+the screws of a fastening or two like knobs, are one step: they go in
+together, each along its own path, under the first note among them.
+A part of a subassembly with neither a path nor a note is no step of its
+own: it goes in with its unit.
 .PP
 .IR place (1)
 places every part at its place and takes no notice of paths and of
