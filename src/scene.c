@@ -1600,6 +1600,24 @@ char *scene_unit(const struct scene *s, size_t i)
 	}
 }
 
+void scene_level_step(struct scene *s, int dir)
+{
+	int top = (int)LEVEL_MAX;
+
+	if (s->picked < s->np) {
+		top = 0;
+		for (const char *c = s->p[s->picked].name; *c; c++) {
+			top += *c == '/';
+		}
+	}
+	s->level = (s->level > top ? top : s->level) + dir;
+	if (s->level < 0) {
+		s->level = 0;
+	} else if (s->level > top) {
+		s->level = top;
+	}
+}
+
 char *scene_label(const struct scene *s, size_t i)
 {
 	const char *name = s->p[i].name;

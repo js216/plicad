@@ -863,8 +863,8 @@ static int show_key(struct gui *g, const char *buf, struct px at)
 		scene_commit(s);
 	} else if (buf[0] && !buf[1] && strchr("hosHOS", buf[0])) {
 		(void)scene_show_at(s, buf[0], at);
-	} else if (!strcmp(buf, "]") || (!strcmp(buf, "[") && s->level > 0)) {
-		s->level += buf[0] == ']' ? 1 : -1;
+	} else if (!strcmp(buf, "]") || !strcmp(buf, "[")) {
+		scene_level_step(s, buf[0] == ']' ? 1 : -1);
 		relabel(g);
 	} else {
 		return -1;

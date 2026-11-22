@@ -253,6 +253,11 @@ int scene_show_at(struct scene *s, int key, struct px at);
 // The name of the unit of part i, s->level units up: its name less as
 // many of its last parts, but not its first; a new string.
 char *scene_unit(const struct scene *s, size_t i);
+// Steps the level up (dir 1) or down (-1), between 0 and the top unit of
+// the picked part, its first name, so that each step changes its unit;
+// a level above that first comes down to it.  With none picked, up to
+// LEVEL_MAX.
+void scene_level_step(struct scene *s, int dir);
 // The name of part i with the last part of its unit, s->level units up,
 // in brackets, as front/[knob]/cap, or front/knob/[cap] at level 0; a
 // new string.

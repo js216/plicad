@@ -1131,7 +1131,8 @@ mesh a ../test/cube.obj with c group g'; do
 	! cmp -s build/grain_textured.ppm build/grain_plain.ppm ||
 		{ echo "FAIL view grain"; return 1; }
 	command -v xprop > /dev/null || return 0
-	view_names && view_fit && view_play && view_pan_reload && view_search
+	view_names && view_fit && view_play && view_pan_reload && view_search &&
+		view_level
 }
 
 # Each key moves its part to the end of its motion at once, in the next
@@ -1200,6 +1201,36 @@ view_play() {
 				}
 			exit !ok }' build/play_key.out ||
 		{ echo "FAIL view steps keys at once"; return 1; }
+}
+
+# ] raises the level no higher than the first name of the picked part,
+# so that [ after any number of ] lowers it at once: with u1/a picked,
+# four ] and one [ leave level 0, so H, the pointer on nothing, hides
+# u1/a alone and not u1/b, the rest of its unit.
+view_level() {
+	rm -f build/level.fifo
+	mkfifo build/level.fifo || return 1
+	timeout 60 $S/view test/steps.scene < build/level.fifo \
+		> build/level.out &
+	runner=$!
+	exec 3> build/level.fifo
+	k=0
+	while test $k -lt 100 && ! build/xkey view space 2> /dev/null; do
+		sleep 0.1
+		k=$((k + 1))
+	done
+	printf '%s\n' 'view front' fit 'select u1/a' >&3
+	sleep 1
+	build/xkey view move 1 1 bracketright bracketright bracketright \
+		bracketright bracketleft H
+	sleep 1
+	printf '%s\n' list quit >&3
+	exec 3>&-
+	wait $runner
+	rm -f build/level.fifo
+	grep -q '^u1/a [0-9]* hidden' build/level.out &&
+		grep -q '^u1/b [0-9]* shown' build/level.out ||
+		{ echo "FAIL view level keys"; return 1; }
 }
 
 # / reads a search, each key picking the best match: Return keeps it, n
