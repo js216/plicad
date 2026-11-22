@@ -53,7 +53,7 @@ units up: 1 at first, so that the unit of front/knob/cap is
 front/knob, and of 2, front; of 0, the part alone.
 A shift and left drag on a part moves its unit in the plane of the
 view, as
-.B H
+.B h
 would take it.
 The faces of a texture, the groups of a mesh with a
 .B "# texture"
@@ -115,22 +115,18 @@ order, wrapping round.
 Iso, front, back, left, right, top, bottom.
 .TP
 .B h
-Hide the part under the pointer.
+Hide the unit of the part under the pointer, at the level of
+.B "] ["
+(the part alone at level 0), as a pick lights it; with the pointer on
+no part, what is lit.
 .TP
 .B o
-Show only the part under the pointer; with one part alone in view,
-show again the parts that showed before, wherever the pointer is
-(their see-through and their moves stay as they are).
+Show only that unit; with one unit alone in view, show again the parts
+that showed before, wherever the pointer is (their see-through and
+their moves stay as they are).
 .TP
 .B s
-Make the part under the pointer see-through, or solid again.
-.TP
-.B "H O S"
-The same for the unit of the part under the pointer;
-.B O
-shows again what showed before when that unit alone is in view.
-With the pointer on no part, these six keys act on the picked part, or
-its unit.
+Make that unit see-through, or solid again.
 .TP
 .B "] ["
 Raise the level of the unit by one, up to the first name of the picked
@@ -190,7 +186,7 @@ selects the part of that name, and a name of a unit all its parts
 .nf
 hide|show|only|see|solid NAME
 all, reset, home, undo, redo
-key h|o|s|H|O|S X Y    the key with the pointer at pixel X Y
+key h|o|s X Y          the key with the pointer at pixel X Y
 level K                the level of the unit, 0 to 64
 play K                 K steps in, 0 to all; a fraction is partway
 msg [TEXT...]          show the note TEXT in the upper left, msg \- none;

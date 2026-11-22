@@ -57,9 +57,9 @@
 //                   the way along the next path (moves.c)
 //   move NAME DX DY DZ
 //                   moves a part or a unit on by DX DY DZ, as a drag
-//   key h|o|s X Y   hides the part at the pixel, shows it alone, or
-//                   turns it see-through or back
-//   key H|O|S X Y   the same for its unit, level levels up
+//   key h|o|s X Y   hides the unit of the part at the pixel, level
+//                   levels up, shows it alone, or turns it see-through
+//                   or back
 //   level K         sets level, 0 at least, the part alone
 //   label X Y       prints the name of the part at the pixel with its
 //                   unit in brackets, or -
@@ -189,7 +189,7 @@ struct scene {
 	int steps; // Whether the note of the step played shows.
 	char *msg; // The note of the command msg, or NULL.
 	struct vec *drag; // The move of each item from its home, in mm.
-	int level; // The units up that H, O, S, c, F and a drag act on, 0
+	int level; // The units up that h, o, s, c, F and a drag act on, 0
 		// for the part alone.
 	size_t picked; // The picked part, or NONE.
 	int centered; // Whether center centered the view, with no change of
@@ -242,13 +242,12 @@ double cam_depth(const struct cam *c, const struct scene *s);
 
 // The part under pixel at, or NONE.
 size_t scene_pick(const struct scene *s, struct px at);
-// Runs the key h, o or s on the part under pixel at, or on the picked
-// part if none is there: hides it, shows it alone, or turns it
-// see-through or back; returns -1 if there is neither.
-// With one part alone in view, o shows all the parts again, wherever the
-// pointer is, their see-through and their moves as they are.  The keys
-// H, O and S do the same for the unit of the part, s->level units up,
-// and O shows all again when that unit alone is in view.
+// Runs the key h, o or s on the unit, s->level units up (0 the part
+// alone), of the part under pixel at, or of the picked part if none is
+// there, as it is lit: hides it, shows it alone, or turns it see-through
+// or back; returns -1 if there is neither.  With one unit alone in view,
+// o shows all the parts again, wherever the pointer is, their
+// see-through and their moves as they are.
 int scene_show_at(struct scene *s, int key, struct px at);
 // The name of the unit of part i, s->level units up: its name less as
 // many of its last parts, but not its first; a new string.

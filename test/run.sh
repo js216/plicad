@@ -908,7 +908,7 @@ pixel() {
 # under the pointer, show it alone, or turn it see-through, and see and
 # solid do so by name.  In the scene of the subassemblies of
 # test/nested.txt, the label brackets the unit of a part at each level,
-# the keys H, O and S act on that unit, a move moves it, and a name
+# the keys h, o and s act on that unit, a move moves it, and a name
 # hides a unit, as test/units.expected has them.
 # A background line sets the color round the parts, FreeCAD's gray by
 # default.  The picks of a grid of pixels in three views find the parts
@@ -1013,6 +1013,14 @@ mesh a ../test/cube.obj with c group g'; do
 		$S/view -b -s 80x60 test/view.scene > build/showpick.out 2>&1 &&
 		cmp -s build/showpick.out test/showpick.expected ||
 		{ echo "FAIL view keys on the picked part"; return 1; }
+	# h acts on what is lit: at level 1 all of unit u1, at level 0 the
+	# part alone.
+	printf '%s\n' 'select u1/a' 'key h 2 2' list reset 'level 0' \
+		'key h 2 2' list |
+		$S/view -b -s 80x60 test/steps.scene > build/hlevel.out 2>&1 &&
+		test "$(grep -c '^u1/. .* hidden' build/hlevel.out)" -eq 3 &&
+		test "$(grep -c '^u1/a .* hidden' build/hlevel.out)" -eq 2 ||
+		{ echo "FAIL view h at the level"; return 1; }
 	# fit picked (the key F) fits the view to the unit of the picked part
 	# and what is round it: closer in than fit with other parts beside
 	# it, the same as fit with the part alone, as it keeps within all,
@@ -1070,9 +1078,9 @@ mesh a ../test/cube.obj with c group g'; do
 	done
 	printf '%s\n' 'view front' 'fit' 'zoom 0.3' \
 		'label 40 39' 'level 2' 'label 40 39' 'label 40 43' 'level 1' \
-		'label 40 43' 'key H 40 39' 'list' 'reset' 'level 2' \
-		'key O 40 63' 'list' 'key O 1 1' 'list' 'reset' 'level 1' \
-		'key S 40 43' 'list' 'reset' 'move p2 0 0 50' 'list' 'undo' \
+		'label 40 43' 'key h 40 39' 'list' 'reset' 'level 2' \
+		'key o 40 63' 'list' 'key o 1 1' 'list' 'reset' 'level 1' \
+		'key s 40 43' 'list' 'reset' 'move p2 0 0 50' 'list' 'undo' \
 		'pick 40 43' 'hide p1/knob' 'list' 'level -1' |
 		$S/view -b -s 80x80 build/nested.scene > build/units.out 2>&1 &&
 		cmp -s build/units.out test/units.expected ||
@@ -1205,7 +1213,7 @@ view_play() {
 
 # ] raises the level no higher than the first name of the picked part,
 # so that [ after any number of ] lowers it at once: with u1/a picked,
-# four ] and one [ leave level 0, so H, the pointer on nothing, hides
+# four ] and one [ leave level 0, so h, the pointer on nothing, hides
 # u1/a alone and not u1/b, the rest of its unit.
 view_level() {
 	rm -f build/level.fifo
@@ -1222,7 +1230,7 @@ view_level() {
 	printf '%s\n' 'view front' fit 'select u1/a' >&3
 	sleep 1
 	build/xkey view move 1 1 bracketright bracketright bracketright \
-		bracketright bracketleft H
+		bracketright bracketleft h
 	sleep 1
 	printf '%s\n' list quit >&3
 	exec 3>&-

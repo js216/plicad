@@ -43,7 +43,7 @@ enum {
 };
 
 #define FRAMES_MAX 100000.0 // The most frames of a spin.
-#define LEVEL_MAX 64.0 // The most units up for H, O, S and a drag.
+#define LEVEL_MAX 64.0 // The most units up for h, o, s, c, F and a drag.
 #define CENTER_ZOOM 2.0 // The zoom of a center again, and of a zoom out.
 
 static void free_part(struct part *p)
@@ -119,11 +119,10 @@ const char *const view_help[] = {
 	"/               find a part by its name: type, Return, Esc",
 	"n N             the next, the last part found",
 	"i f b l r t u   iso front back left right top under",
-	"h               hide the part under the cursor",
-	"o               show only the part under the cursor, or all again",
-	"s               see through the part under the cursor, or not",
-	"H O S           the same for its unit, the level up",
-	"                with the cursor on nothing, on the picked part",
+	"h               hide what is lit under the cursor",
+	"o               show only what is lit under the cursor, or all again",
+	"s               see through what is lit under the cursor, or not",
+	"                with the cursor on nothing, what is lit now",
 	"[ ]             the level of the unit down, up; 0 the part alone",
 	"a               show all, solid, all in place, no moves",
 	"= -             the next part in along its path, the last out,",
@@ -1649,26 +1648,24 @@ static int alone(const struct scene *s, const char *u)
 	return 1;
 }
 
-// Shows again the parts that showed before o, if one part alone shows,
-// or with up, one unit alone; returns whether it did.
-static int all_again(struct scene *s, int up)
+// Shows again the parts that showed before o, if one unit alone shows,
+// at the level now (one part at level 0); returns whether it did.
+static int all_again(struct scene *s)
 {
-	size_t shown = 0;
 	size_t first = NONE;
 	char *v = NULL;
 	int all = 0;
 
-	for (size_t i = 0; i < s->np; i++) {
-		shown += (size_t)(s->p[i].shown != 0);
-		if (first == NONE && s->p[i].shown) {
+	for (size_t i = 0; i < s->np && first == NONE; i++) {
+		if (s->p[i].shown) {
 			first = i;
 		}
 	}
 	if (first == NONE) {
 		return 0;
 	}
-	v = up ? scene_unit(s, first) : NULL;
-	all = up ? alone(s, v) : shown == 1;
+	v = scene_unit(s, first);
+	all = alone(s, v);
 	free(v);
 	for (size_t i = 0; all && i < s->np; i++) {
 		s->p[i].shown = s->p[i].before;
@@ -1679,13 +1676,11 @@ static int all_again(struct scene *s, int up)
 int scene_show_at(struct scene *s, int key, struct px at)
 {
 	size_t k = NONE;
-	int up = key == 'H' || key == 'O' || key == 'S';
-	int low = up ? key - 'A' + 'a' : key;
 	char *u = NULL;
 	int see = 0;
 
-	// Out of the view of one part or unit, o shows all again.
-	if (low == 'o' && all_again(s, up)) {
+	// Out of the view of one unit alone, o shows all again.
+	if (key == 'o' && all_again(s)) {
 		scene_commit(s);
 		return 0;
 	}
@@ -1696,17 +1691,17 @@ int scene_show_at(struct scene *s, int key, struct px at)
 	if (k >= s->np) {
 		return -1;
 	}
-	u = up ? scene_unit(s, k) : xstrdup(s->p[k].name);
+	u = scene_unit(s, k);
 	see = !s->p[k].see;
 	for (size_t i = 0; i < s->np; i++) {
-		int in = up ? scene_in_unit(u, s->p[i].name) : i == k;
+		int in = scene_in_unit(u, s->p[i].name);
 
-		if (low == 's' && in) {
+		if (key == 's' && in) {
 			s->p[i].see = see;
-		} else if (low == 'o') {
+		} else if (key == 'o') {
 			s->p[i].before = s->p[i].shown;
 			s->p[i].shown = in;
-		} else if (low == 'h' && in) {
+		} else if (key == 'h' && in) {
 			s->p[i].shown = 0;
 		}
 	}
@@ -1761,7 +1756,7 @@ static int arrange_command(struct scene *s, char **w, size_t n, struct cmd *r)
 		scene_home(s);
 		scene_commit(s);
 	} else if (!strcmp(w[0], "key") && n == 4 && w[1][0] && !w[1][1] &&
-		   strchr("hosHOS", w[1][0]) && !command_numbers(w + 2, y, 2)) {
+		   strchr("hos", w[1][0]) && !command_numbers(w + 2, y, 2)) {
 		(void)scene_show_at(s, w[1][0], (struct px){ y[0], y[1] });
 	} else if (!strcmp(w[0], "reset") && n == 1) {
 		scene_reset(s);
