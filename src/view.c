@@ -9,7 +9,9 @@
 // turns the view, the middle or right one moves it, and the wheel zooms
 // round the pointer.  A click on a part picks it: prints "select NAME" on
 // stdout, shows it in the upper right corner as SCENE.UNIT.PART, its
-// units in dots under the base name of the scene file, and lights it
+// units in dots under the base name of the scene file, the last part of
+// its unit at the level of ] and [ in brackets (scene_label), as
+// sr792.[in1].bnc_lo, or sr792.in1.[bnc_lo] at level 0, and lights it
 // and, less, its unit.  The view
 // opens fitted to all, as Space fits it, at the size the window manager
 // gives the window, in the view of the scene file if it names one, iso
@@ -138,7 +140,7 @@ struct gui {
 	int mode; // What a drag does: TURN, PAN or DRAG.
 	unsigned draw, quit;
 	struct px press, last;
-	char dotted[LABEL_LEN]; // The picked part, assembly.unit.part.
+	char dotted[LABEL_LEN]; // The picked part, assembly.[unit].part.
 	int loading; // F5 reads the scene: Loading... in the corner.
 	char unit[LABEL_LEN]; // The unit of the picked part, or empty.
 	char drag[LABEL_LEN]; // The part or unit that a drag moves.
@@ -818,16 +820,18 @@ static void relabel(struct gui *g)
 	g->unit[0] = g->dotted[0] = 0;
 	if (g->s.picked < g->s.np) {
 		char *u = scene_unit(&g->s, g->s.picked);
+		char *l = scene_label(&g->s, g->s.picked);
 		char *top = base_name(g->s.path);
 
 		xsnprintf(g->unit, "%s", u);
-		xsnprintf(g->dotted, "%s.%s", top, g->s.p[g->s.picked].name);
+		xsnprintf(g->dotted, "%s.%s", top, l);
 		for (char *c = g->dotted + strlen(top); *c; c++) {
 			if (*c == '/') {
 				*c = '.';
 			}
 		}
 		free(top);
+		free(l);
 		free(u);
 	}
 	g->draw = 1;

@@ -1489,8 +1489,6 @@ static void print_list(const struct scene *s)
 	}
 }
 
-static char *scene_label(const struct scene *s, size_t i);
-
 // Prints the name of the part at the pixel at, with its unit in
 // brackets if label, or - for none.
 static void print_pick(const struct scene *s, struct px at, int label)
@@ -1602,9 +1600,7 @@ char *scene_unit(const struct scene *s, size_t i)
 	}
 }
 
-// The name of part i with the last part of its unit in brackets, as
-// front/[knob]/cap; a new string.
-static char *scene_label(const struct scene *s, size_t i)
+char *scene_label(const struct scene *s, size_t i)
 {
 	const char *name = s->p[i].name;
 	char *u = scene_unit(s, i);
