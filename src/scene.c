@@ -17,6 +17,8 @@
 #define FIT_MARGIN 1.1 // The room round the parts in a fitted view.
 #define ISO_UP 2.0 // The z of the up (-1, 1, ISO_UP) of the iso view.
 #define HALF_MIN 1e-6 // The least half height of a view, in mm.
+#define PICK_ROOM 0.25 // The room round a picked part that F fits, by its
+#define PICK_ROOM_MIN 5.0 // size along each axis, and at least this, mm.
 #define HALF_MAX 1e7 // The most half height of a view, in mm.
 #define BACK_GRAY \
 	(81.0 / 255) // The gray of a background by default, as FreeCAD's.
@@ -112,6 +114,7 @@ const char *const view_help[] = {
 	"Esc             pick nothing, hide this help",
 	"c               center on the picked part; again, zoom in",
 	"C               zoom out",
+	"F               fit the picked part and what is round it",
 	"i f b l r t u   iso front back left right top under",
 	"h               hide the part under the cursor",
 	"o               show only the part under the cursor, or all again",
@@ -936,9 +939,9 @@ int cam_view(struct cam *c, const char *name)
 	return -1;
 }
 
-void cam_fit(struct cam *c, const struct scene *s)
+// Fits the camera to box b, or to the origin if b is empty.
+static void fit_box(struct cam *c, struct box b)
 {
-	struct box b = scene_box(s);
 	double aspect = (double)c->sz.w / (double)c->sz.h;
 	double rx = 0;
 	double ry = 0;
@@ -956,6 +959,40 @@ void cam_fit(struct cam *c, const struct scene *s)
 		ry = fmax(ry, fabs(dot(d, c->r[1])));
 	}
 	c->half = fmax(fmax(ry, rx / aspect) * FIT_MARGIN, HALF_MIN);
+}
+
+void cam_fit(struct cam *c, const struct scene *s)
+{
+	fit_box(c, scene_box(s));
+}
+
+int scene_fit_picked(struct scene *s)
+{
+	struct box b;
+	struct box all = scene_box(s);
+	double lo[3];
+	double hi[3];
+
+	if (s->picked >= s->np) {
+		return -1;
+	}
+	b = part_box_at(&s->p[s->picked]);
+	for (int k = 0; k < 3; k++) {
+		double r = fmax((comp(b.hi, k) - comp(b.lo, k)) * PICK_ROOM,
+				PICK_ROOM_MIN);
+
+		lo[k] = comp(b.lo, k) - r;
+		hi[k] = comp(b.hi, k) + r;
+		if (all.lo.x <= all.hi.x) {
+			lo[k] = fmax(lo[k], comp(all.lo, k));
+			hi[k] = fmin(hi[k], comp(all.hi, k));
+		}
+	}
+	b.lo = v3(lo[0], lo[1], lo[2]);
+	b.hi = v3(hi[0], hi[1], hi[2]);
+	scene_cam_moved(s);
+	fit_box(&s->cam, b);
+	return 0;
 }
 
 // v turned about the unit axis k by a radians.
@@ -1204,6 +1241,8 @@ static int cam_command(struct scene *s, char **w, size_t n, struct cmd *r)
 	if ((!strcmp(w[0], "view") && n == 2 && cam_view(c, w[1]) == 0) ||
 	    (!strcmp(w[0], "fit") && n == 1)) {
 		cam_fit(c, s);
+	} else if (!strcmp(w[0], "fit") && n == 2 && !strcmp(w[1], "picked")) {
+		(void)scene_fit_picked(s);
 	} else if (!strcmp(w[0], "turn") && !args(w, n, x, 2)) {
 		cam_turn(c, (struct px){ x[0], x[1] });
 	} else if (!strcmp(w[0], "zoom") && !args(w, n, x, 1) && x[0] > 0) {

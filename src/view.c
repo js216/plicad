@@ -18,7 +18,9 @@
 // back, left, right, top, underside) set it; c centers the view on the
 // picked part, and c again, with no change of the view or the pick
 // between, zooms in two times about it; C zooms out two times about the
-// middle, centering nothing; F5 reads the scene again,
+// middle, centering nothing; F fits the view to the picked part and
+// what is round it, kept within all (scene_fit_picked), nothing with
+// none picked; F5 reads the scene again,
 // Loading... in the upper right meanwhile;
 // Escape deselects and hides the help; q quits.  The window's title is
 // the path of the scene file as given.
@@ -921,6 +923,10 @@ static void key(struct gui *g, XKeyEvent *e)
 	if (arrange_key(g, buf, ks, (e->state & (unsigned)ControlMask) != 0,
 			(struct px){ e->x, e->y }) == 0) {
 		g->draw = 1;
+		return;
+	}
+	if (!strcmp(buf, "F")) {
+		g->draw |= (unsigned)(scene_fit_picked(&g->s) == 0);
 		return;
 	}
 	if (!strcmp(buf, "c") || !strcmp(buf, "C")) {

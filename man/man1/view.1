@@ -81,6 +81,11 @@ With no part picked, nothing.
 .B C
 Zoom out two times about the middle of the window, centering nothing.
 .TP
+.B F
+Fit the view to the picked part and what is round it: its box grown by a
+quarter of its size along each axis, at least 5 mm, kept within all the
+parts that show; with no part picked, nothing.
+.TP
 .B "i f b l r t u"
 Iso, front, back, left, right, top, bottom.
 .TP
@@ -169,6 +174,7 @@ fit, turn DX DY, zoom F
 pick X Y               print the name there, or \-
 select [NAME]          pick the part NAME, or none, printing nothing
 center                 the key c
+fit picked             the key F
 label X Y              print it with its unit in brackets, or \-
 list                   NAME TRIS shown|hidden solid|see at X Y Z
 shot FILE.ppm

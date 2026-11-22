@@ -43,6 +43,8 @@
 //                   NAME, as a click does, or none (scene_select_name)
 //   center          centers the view on the picked part, as the key c
 //                   (scene_center)
+//   fit picked      fits the view to the picked part and what is round
+//                   it, as the key F (scene_fit_picked)
 //   shot FILE.ppm   writes the picture
 //   list            prints the parts, their triangles, whether shown,
 //                   whether see-through and the center of the box of each
@@ -205,6 +207,11 @@ int scene_reload(struct scene *s, size_t i, struct fault *e);
 int cam_view(struct cam *c, const char *name);
 // Fits the camera to the parts that show.
 void cam_fit(struct cam *c, const struct scene *s);
+// Fits the view to the picked part where it stands, its box grown by
+// PICK_ROOM of its size along each axis, at least PICK_ROOM_MIN mm, so
+// what is round it shows, and kept within the box of the parts that
+// show; returns -1, the view as it was, if none is picked.
+int scene_fit_picked(struct scene *s);
 // Turns the camera about the world z axis by d.x and about its right by
 // d.y, in degrees, round the middle of the view.
 void cam_turn(struct cam *c, struct px d);

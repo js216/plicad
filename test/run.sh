@@ -997,6 +997,22 @@ mesh a ../test/cube.obj with c group g'; do
 		$S/view -b -s 80x60 test/steps.scene > build/steps.out 2>&1 &&
 		cmp -s build/steps.out test/steps.expected ||
 		{ echo "FAIL view steps"; return 1; }
+	# fit picked (the key F) fits the view to the picked part and what is
+	# round it: closer in than fit with other parts beside it, the same
+	# as fit with the part alone, as it keeps within all; with none
+	# picked, it leaves the view.
+	printf '%s\n' 'mesh c ../test/cube.obj' > build/one.scene
+	printf '%s\n' 'view iso' fit 'shot build/fit_all.ppm' 'select c' \
+		'fit picked' 'shot build/fit_one.ppm' |
+		$S/view -b -s 80x60 build/one.scene &&
+		printf '%s\n' 'view front' fit 'shot build/fit_scene.ppm' \
+			'fit picked' 'shot build/fit_none.ppm' 'select cube' \
+			'fit picked' 'shot build/fit_cube.ppm' |
+		$S/view -b -s 80x60 test/view.scene &&
+		cmp -s build/fit_all.ppm build/fit_one.ppm &&
+		cmp -s build/fit_scene.ppm build/fit_none.ppm &&
+		! cmp -s build/fit_scene.ppm build/fit_cube.ppm ||
+		{ echo "FAIL view fit picked"; return 1; }
 	# select picks a part and center turns the view onto it, and again
 	# zooms in two times, as zoom 0.5 does; a bare select picks none,
 	# so center does nothing.
