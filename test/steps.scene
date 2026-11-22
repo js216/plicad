@@ -10,10 +10,11 @@ mesh cube cube.obj path move 0 0 -40 msg put the cube on the bench
 mesh point point.obj move 60 0 0 path move 0 0 -20 group pair
 mesh fc freecad.obj move 0 70 0 path move 0 0 -20 group pair msg drop both in
 view front
-# Two units of one group, each a mesh of no path and no note, which is no
-# step: the two units come 10 down as the third step.
+# Two units of one group, of meshes of no path and no note, which are no
+# steps: the two units come 10 down as the third step.
 unit u1 move 0 0 100 path move 0 0 -10 group u msg drop both units in
 	mesh a cube.obj
+	mesh b point.obj move 80 0 0
 end
 unit u2 move 60 0 100 path move 0 0 -10 group u
 	mesh a cube.obj

@@ -1005,10 +1005,11 @@ mesh a ../test/cube.obj with c group g'; do
 		$S/view -b -s 80x60 test/steps.scene > build/find.out 2>&1 &&
 		cmp -s build/find.out test/find.expected ||
 		{ echo "FAIL view find"; return 1; }
-	# fit picked (the key F) fits the view to the picked part and what is
-	# round it: closer in than fit with other parts beside it, the same
-	# as fit with the part alone, as it keeps within all; with none
-	# picked, it leaves the view.
+	# fit picked (the key F) fits the view to the unit of the picked part
+	# and what is round it: closer in than fit with other parts beside
+	# it, the same as fit with the part alone, as it keeps within all,
+	# and the same for either part of a unit; with none picked, it
+	# leaves the view.
 	printf '%s\n' 'mesh c ../test/cube.obj' > build/one.scene
 	printf '%s\n' 'view iso' fit 'shot build/fit_all.ppm' 'select c' \
 		'fit picked' 'shot build/fit_one.ppm' |
@@ -1017,6 +1018,11 @@ mesh a ../test/cube.obj with c group g'; do
 			'fit picked' 'shot build/fit_none.ppm' 'select cube' \
 			'fit picked' 'shot build/fit_cube.ppm' |
 		$S/view -b -s 80x60 test/view.scene &&
+		printf '%s\n' 'view front' 'select u1/a' 'fit picked' \
+			'shot build/fit_ua.ppm' 'select u1/b' 'fit picked' \
+			'shot build/fit_ub.ppm' |
+		$S/view -b -s 80x60 test/steps.scene &&
+		cmp -s build/fit_ua.ppm build/fit_ub.ppm &&
 		cmp -s build/fit_all.ppm build/fit_one.ppm &&
 		cmp -s build/fit_scene.ppm build/fit_none.ppm &&
 		! cmp -s build/fit_scene.ppm build/fit_cube.ppm ||

@@ -18,9 +18,9 @@
 // back, left, right, top, underside) set it; c centers the view on the
 // picked part, and c again, with no change of the view or the pick
 // between, zooms in two times about it; C zooms out two times about the
-// middle, centering nothing; F fits the view to the picked part and
-// what is round it, kept within all (scene_fit_picked), nothing with
-// none picked; F5 reads the scene again,
+// middle, centering nothing; F fits the view to the unit of the picked
+// part as it is lit and what is round it, kept within all
+// (scene_fit_picked), nothing with none picked; F5 reads the scene again,
 // Loading... in the upper right meanwhile;
 // Escape deselects and hides the help; q quits.  The window's title is
 // the path of the scene file as given.

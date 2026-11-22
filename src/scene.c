@@ -115,7 +115,7 @@ const char *const view_help[] = {
 	"Esc             pick nothing, hide this help",
 	"c               center on the picked part; again, zoom in",
 	"C               zoom out",
-	"F               fit the picked part and what is round it",
+	"F               fit the unit of the picked part, a margin round it",
 	"/               find a part by its name: type, Return, Esc",
 	"n N             the next, the last part found",
 	"i f b l r t u   iso front back left right top under",
@@ -969,6 +969,26 @@ void cam_fit(struct cam *c, const struct scene *s)
 	fit_box(c, scene_box(s));
 }
 
+// The box of the unit of the picked part, s->level units up, as it is
+// lit: the picked part and the parts of its unit that show.
+static struct box unit_box(const struct scene *s)
+{
+	char *u = scene_unit(s, s->picked);
+	struct box b = part_box_at(&s->p[s->picked]);
+
+	for (size_t i = 0; i < s->np; i++) {
+		if (s->p[i].shown && s->p[i].nt &&
+		    scene_in_unit(u, s->p[i].name)) {
+			struct box q = part_box_at(&s->p[i]);
+
+			box_add(&b, q.lo);
+			box_add(&b, q.hi);
+		}
+	}
+	free(u);
+	return b;
+}
+
 int scene_fit_picked(struct scene *s)
 {
 	struct box b;
@@ -979,7 +999,7 @@ int scene_fit_picked(struct scene *s)
 	if (s->picked >= s->np) {
 		return -1;
 	}
-	b = part_box_at(&s->p[s->picked]);
+	b = unit_box(s);
 	for (int k = 0; k < 3; k++) {
 		double r = fmax((comp(b.hi, k) - comp(b.lo, k)) * PICK_ROOM,
 				PICK_ROOM_MIN);

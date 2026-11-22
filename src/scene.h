@@ -43,8 +43,8 @@
 //                   NAME, as a click does, or none (scene_select_name)
 //   center          centers the view on the picked part, as the key c
 //                   (scene_center)
-//   fit picked      fits the view to the picked part and what is round
-//                   it, as the key F (scene_fit_picked)
+//   fit picked      fits the view to the unit of the picked part and
+//                   what is round it, as the key F (scene_fit_picked)
 //   find TEXT...    picks the part whose name matches best, centers the
 //                   view on it, and prints those that match, the best
 //                   first, or - (scene_find)
@@ -210,10 +210,12 @@ int scene_reload(struct scene *s, size_t i, struct fault *e);
 int cam_view(struct cam *c, const char *name);
 // Fits the camera to the parts that show.
 void cam_fit(struct cam *c, const struct scene *s);
-// Fits the view to the picked part where it stands, its box grown by
-// PICK_ROOM of its size along each axis, at least PICK_ROOM_MIN mm, so
-// what is round it shows, and kept within the box of the parts that
-// show; returns -1, the view as it was, if none is picked.
+// Fits the view to the unit of the picked part, s->level units up, as it
+// is lit (scene_unit): the box of the picked part and the parts of the
+// unit that show, where they stand, grown by PICK_ROOM of its size along
+// each axis, at least PICK_ROOM_MIN mm, so what is round it shows, and
+// kept within the box of the parts that show; returns -1, the view as
+// it was, if none is picked.
 int scene_fit_picked(struct scene *s);
 // The parts whose names hold query, in lower case either, a dot as a
 // slash, into found (room for s->np), the best first: the whole name,

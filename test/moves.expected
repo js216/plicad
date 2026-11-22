@@ -8,7 +8,7 @@ F5              read the scene again
 Esc             pick nothing, hide this help
 c               center on the picked part; again, zoom in
 C               zoom out
-F               fit the picked part and what is round it
+F               fit the unit of the picked part, a margin round it
 /               find a part by its name: type, Return, Esc
 n N             the next, the last part found
 i f b l r t u   iso front back left right top under
