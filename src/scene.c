@@ -8,6 +8,7 @@
 #include "geom.h"
 #include "obj.h"
 #include "util.h"
+#include <ctype.h>
 #include <math.h>
 #include <setjmp.h>
 #include <stdio.h>
@@ -115,6 +116,8 @@ const char *const view_help[] = {
 	"c               center on the picked part; again, zoom in",
 	"C               zoom out",
 	"F               fit the picked part and what is round it",
+	"/               find a part by its name: type, Return, Esc",
+	"n N             the next, the last part found",
 	"i f b l r t u   iso front back left right top under",
 	"h               hide the part under the cursor",
 	"o               show only the part under the cursor, or all again",
@@ -1227,6 +1230,8 @@ static int args(char **w, size_t n, double *x, size_t want)
 	return n == want + 1 && command_numbers(w + 1, x, want) == 0 ? 0 : -1;
 }
 
+static void find_command(struct scene *s, char **w, size_t n);
+
 // Runs a command of the camera into r; returns 1 if it is none.
 static int cam_command(struct scene *s, char **w, size_t n, struct cmd *r)
 {
@@ -1251,6 +1256,9 @@ static int cam_command(struct scene *s, char **w, size_t n, struct cmd *r)
 				      (double)c->sz.h / 2 });
 	} else if (!strcmp(w[0], "select") && n <= 2) {
 		scene_select_name(s, n == 2 ? w[1] : NULL);
+		return 0;
+	} else if (!strcmp(w[0], "find") && n >= 2) {
+		find_command(s, w, n);
 		return 0;
 	} else {
 		r->ask = 0;
@@ -1281,6 +1289,124 @@ void scene_select_name(struct scene *s, const char *name)
 		}
 	}
 	scene_select(s, k);
+}
+
+// A part that a search finds: how well its name matches (FIND_*), the
+// length of its name, and the part.
+struct hit {
+	int how;
+	size_t len, part;
+};
+
+// How well a name matches, the better the less: the whole name, a whole
+// part of it between slashes, the start of a part, or elsewhere.
+enum { FIND_ALL, FIND_PART, FIND_START, FIND_IN, FIND_NONE };
+
+// The name or query s in lower case, its dots slashes, a new string.
+static char *find_form(const char *s)
+{
+	char *f = xstrdup(s);
+
+	for (char *c = f; *c; c++) {
+		if (*c == '.') {
+			*c = '/';
+		} else {
+			*c = (char)tolower((unsigned char)*c);
+		}
+	}
+	return f;
+}
+
+// How well name n matches query q, both in find_form.
+static int find_how(const char *n, const char *q)
+{
+	size_t k = strlen(q);
+	int how = FIND_NONE;
+
+	if (!strcmp(n, q)) {
+		return FIND_ALL;
+	}
+	for (const char *p = strstr(n, q); p; p = strstr(p + 1, q)) {
+		int start = p == n || p[-1] == '/';
+		int h = FIND_IN;
+
+		if (start) {
+			h = p[k] == 0 || p[k] == '/' ? FIND_PART : FIND_START;
+		}
+		how = h < how ? h : how;
+	}
+	return how;
+}
+
+// Orders hits, the best first.
+static int hit_order(const void *lhs, const void *rhs)
+{
+	const struct hit *x = lhs;
+	const struct hit *y = rhs;
+
+	if (x->how != y->how) {
+		return x->how < y->how ? -1 : 1;
+	}
+	if (x->len != y->len) {
+		return x->len < y->len ? -1 : 1;
+	}
+	return x->part < y->part ? -1 : x->part > y->part;
+}
+
+size_t scene_find(const struct scene *s, const char *query, size_t *found)
+{
+	char *q = find_form(query);
+	struct hit *h = xmalloc((s->np + 1) * sizeof(*h));
+	size_t n = 0;
+
+	for (size_t i = 0; *q && i < s->np; i++) {
+		char *name = find_form(s->p[i].name);
+		int how = find_how(name, q);
+
+		if (how != FIND_NONE) {
+			h[n++] = (struct hit){ how, strlen(name), i };
+		}
+		free(name);
+	}
+	qsort(h, n, sizeof(*h), hit_order);
+	for (size_t k = 0; k < n; k++) {
+		found[k] = h[k].part;
+	}
+	free(h);
+	free(q);
+	return n;
+}
+
+void scene_show_part(struct scene *s, size_t i)
+{
+	scene_select(s, i);
+	if (i < s->np) {
+		struct box b = part_box_at(&s->p[i]);
+
+		scene_cam_moved(s);
+		s->cam.c = mul(add(b.lo, b.hi), 1.0 / 2);
+	}
+}
+
+// Runs the command find TEXT...: picks the part that matches best and
+// centers the view on it, and prints the parts that match, the best
+// first, or - for none.
+static void find_command(struct scene *s, char **w, size_t n)
+{
+	char *q = words_joined(w + 1, n - 1);
+	size_t *found = xmalloc((s->np + 1) * sizeof(*found));
+	size_t k = scene_find(s, q, found);
+
+	scene_show_part(s, k ? found[0] : NONE);
+	for (size_t i = 0; i < k; i++) {
+		printf("%s\n", s->p[found[i]].name);
+	}
+	if (!k) {
+		printf("-\n");
+	}
+	(void)fflush(stdout);
+	free(found);
+	free(q);
 }
 
 void scene_center(struct scene *s)

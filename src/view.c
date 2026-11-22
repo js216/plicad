@@ -127,6 +127,10 @@ struct gui {
 	GLXContext ctx;
 	GLuint grain; // The texture of the grain of textured faces.
 	int help; // Whether the help shows.
+	int searching; // Whether / is reading a search, of the text query;
+	char query[LABEL_LEN]; // the text of the last search, for n and N;
+	size_t was; // and the pick and the view before it, for Esc.
+	struct cam was_cam;
 	struct scene s;
 	int button, moved;
 	int mode; // What a drag does: TURN, PAN or DRAG.
@@ -527,8 +531,9 @@ static void draw_help(void)
 }
 
 // Draws the name of the picked part, its units in dots, in the upper
-// right corner, the note (scene_msg) in the upper left, and the help
-// (view_help) in the lower left if it shows, all in the stroke font;
+// right corner, the note (scene_msg) in the upper left, the help
+// (view_help) in the lower left if it shows, and a search that / reads,
+// as /TEXT, in the lower right, all in the stroke font;
 // Loading... in a black box in the upper right while F5 reads.
 static void draw_label(const struct gui *g)
 {
@@ -536,7 +541,7 @@ static void draw_label(const struct gui *g)
 	const char *m = scene_msg(&g->s);
 	double top = c->sz.h - TEXT_PAD_Y - TEXT_CAP;
 
-	if (!g->dotted[0] && !g->help && !g->loading && !m) {
+	if (!g->dotted[0] && !g->help && !g->loading && !m && !g->searching) {
 		return;
 	}
 	glDisable(GL_LIGHTING);
@@ -562,6 +567,13 @@ static void draw_label(const struct gui *g)
 	glColor3f(1, 1, 1);
 	if (m && m[0]) {
 		text_at(TEXT_PAD_X, top, m);
+	}
+	if (g->searching) {
+		char q[LABEL_LEN + 1];
+
+		xsnprintf(q, "/%s", g->query);
+		text_at(c->sz.w - TEXT_PAD_X - stroke_width(q, TEXT_CAP),
+			TEXT_PAD_Y + TEXT_LEAD - TEXT_CAP, q);
 	}
 	if (g->dotted[0]) {
 		text_at(c->sz.w - TEXT_PAD_X -
@@ -899,6 +911,65 @@ static int arrange_key(struct gui *g, const char *buf, KeySym ks, int ctrl,
 	return 0;
 }
 
+// Picks part i that a search found, prints select and its name as a
+// click does, and centers the view on it.
+static void show_found(struct gui *g, size_t i)
+{
+	scene_show_part(&g->s, i);
+	printf("select %s\n", g->s.p[i].name);
+	(void)fflush(stdout);
+	relabel(g);
+}
+
+// Picks the part that matches the search best, or, for dir 1 or -1, the
+// match after or before the picked part (n, N), the first if it is none.
+static void find_part(struct gui *g, int dir)
+{
+	size_t *found = xmalloc((g->s.np + 1) * sizeof(*found));
+	size_t n = scene_find(&g->s, g->query, found);
+	size_t k = 0;
+
+	for (size_t i = 0; dir && i < n; i++) {
+		if (found[i] == g->s.picked) {
+			k = (i + n + (size_t)(dir + 1) - 1) %
+			    n; // i + dir, wrapping.
+		}
+	}
+	if (n) {
+		show_found(g, found[k]);
+	}
+	free(found);
+}
+
+// Runs a key while / reads a search: a character adds to it, BackSpace
+// takes the last off, and each picks the best match; Return keeps it,
+// Escape puts the pick and the view back as they were.
+static void search_key(struct gui *g, const char *buf, KeySym ks)
+{
+	size_t n = strlen(g->query);
+
+	g->draw = 1;
+	if (ks == XK_Return || ks == XK_KP_Enter || ks == XK_Escape) {
+		g->searching = 0;
+		if (ks == XK_Escape) {
+			g->s.cam = g->was_cam;
+			scene_select(&g->s, g->was);
+			relabel(g);
+		}
+		return;
+	}
+	if (ks == XK_BackSpace && n) {
+		g->query[n - 1] = 0;
+	} else if (buf[0] >= ' ' && buf[0] <= '~' && !buf[1] &&
+		   n + 1 < sizeof(g->query)) {
+		g->query[n] = buf[0];
+		g->query[n + 1] = 0;
+	} else {
+		return;
+	}
+	find_part(g, 0);
+}
+
 static void key(struct gui *g, XKeyEvent *e)
 {
 	static const char *const view_keys[][2] = {
@@ -911,6 +982,23 @@ static void key(struct gui *g, XKeyEvent *e)
 	int fit = 0;
 
 	(void)XLookupString(e, buf, (int)sizeof(buf) - 1, &ks, NULL);
+	if (g->searching) {
+		search_key(g, buf, ks);
+		return;
+	}
+	if (!strcmp(buf, "/")) {
+		g->searching = 1;
+		g->query[0] = 0;
+		g->was = g->s.picked;
+		g->was_cam = g->s.cam;
+		g->draw = 1;
+		return;
+	}
+	if ((!strcmp(buf, "n") || !strcmp(buf, "N")) && g->query[0]) {
+		find_part(g, buf[0] == 'n' ? 1 : -1);
+		g->draw = 1;
+		return;
+	}
 	if (!strcmp(buf, "?")) {
 		g->help = !g->help;
 		g->draw = 1;

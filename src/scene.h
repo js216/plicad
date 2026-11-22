@@ -45,6 +45,9 @@
 //                   (scene_center)
 //   fit picked      fits the view to the picked part and what is round
 //                   it, as the key F (scene_fit_picked)
+//   find TEXT...    picks the part whose name matches best, centers the
+//                   view on it, and prints those that match, the best
+//                   first, or - (scene_find)
 //   shot FILE.ppm   writes the picture
 //   list            prints the parts, their triangles, whether shown,
 //                   whether see-through and the center of the box of each
@@ -212,6 +215,14 @@ void cam_fit(struct cam *c, const struct scene *s);
 // what is round it shows, and kept within the box of the parts that
 // show; returns -1, the view as it was, if none is picked.
 int scene_fit_picked(struct scene *s);
+// The parts whose names hold query, in lower case either, a dot as a
+// slash, into found (room for s->np), the best first: the whole name,
+// then a whole part of it between slashes, the start of a part, and
+// elsewhere, the shorter name first, then the earlier part; returns
+// their number.
+size_t scene_find(const struct scene *s, const char *query, size_t *found);
+// Picks part i, or none for NONE, and centers the view on it.
+void scene_show_part(struct scene *s, size_t i);
 // Turns the camera about the world z axis by d.x and about its right by
 // d.y, in degrees, round the middle of the view.
 void cam_turn(struct cam *c, struct px d);

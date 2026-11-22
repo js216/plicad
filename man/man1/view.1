@@ -86,6 +86,20 @@ Fit the view to the picked part and what is round it: its box grown by a
 quarter of its size along each axis, at least 5 mm, kept within all the
 parts that show; with no part picked, nothing.
 .TP
+.B /
+Find a part by its name: each key typed adds to the search, shown in
+the lower right, and picks the part that matches best, centering the
+view on it, as a click picks; BackSpace takes the last key off.
+Return keeps the part found; Esc puts back the pick and the view from
+before the search.
+A name matches in either case, a dot for a slash; the best match is the
+whole name, then a whole part of it between slashes, the start of a
+part, and elsewhere, the shorter name first.
+.TP
+.B "n N"
+The next, or the last, part that the last search matches, in that
+order, wrapping round.
+.TP
 .B "i f b l r t u"
 Iso, front, back, left, right, top, bottom.
 .TP
@@ -175,6 +189,7 @@ pick X Y               print the name there, or \-
 select [NAME]          pick the part NAME, or none, printing nothing
 center                 the key c
 fit picked             the key F
+find TEXT...           pick the best match, print the matches or \-
 label X Y              print it with its unit in brackets, or \-
 list                   NAME TRIS shown|hidden solid|see at X Y Z
 shot FILE.ppm

@@ -997,6 +997,14 @@ mesh a ../test/cube.obj with c group g'; do
 		$S/view -b -s 80x60 test/steps.scene > build/steps.out 2>&1 &&
 		cmp -s build/steps.out test/steps.expected ||
 		{ echo "FAIL view steps"; return 1; }
+	# find picks the part whose name matches best, in either case and a
+	# dot for a slash, and prints the matches, the whole name first,
+	# then a whole part of it, the start of a part, and elsewhere, as
+	# test/find.expected has them.
+	printf '%s\n' 'find A' 'find U' 'find C' 'find u2.A' 'find zzz' |
+		$S/view -b -s 80x60 test/steps.scene > build/find.out 2>&1 &&
+		cmp -s build/find.out test/find.expected ||
+		{ echo "FAIL view find"; return 1; }
 	# fit picked (the key F) fits the view to the picked part and what is
 	# round it: closer in than fit with other parts beside it, the same
 	# as fit with the part alone, as it keeps within all; with none
@@ -1103,7 +1111,7 @@ mesh a ../test/cube.obj with c group g'; do
 	! cmp -s build/grain_textured.ppm build/grain_plain.ppm ||
 		{ echo "FAIL view grain"; return 1; }
 	command -v xprop > /dev/null || return 0
-	view_names && view_fit && view_play && view_pan_reload
+	view_names && view_fit && view_play && view_pan_reload && view_search
 }
 
 # Each key moves its part to the end of its motion at once, in the next
@@ -1172,6 +1180,33 @@ view_play() {
 				}
 			exit !ok }' build/play_key.out ||
 		{ echo "FAIL view steps keys at once"; return 1; }
+}
+
+# / reads a search, each key picking the best match: Return keeps it, n
+# and N go through the matches and wrap, and Escape puts back the pick
+# before the search; each pick prints select as a click does.
+view_search() {
+	rm -f build/search.fifo
+	mkfifo build/search.fifo || return 1
+	timeout 60 $S/view test/steps.scene < build/search.fifo \
+		> build/search.out &
+	runner=$!
+	exec 3> build/search.fifo
+	k=0
+	while test $k -lt 100 && ! build/xkey view space 2> /dev/null; do
+		sleep 0.1
+		k=$((k + 1))
+	done
+	build/xkey view slash a Return n n N slash c Escape
+	sleep 1
+	echo quit >&3
+	exec 3>&-
+	wait $runner
+	rm -f build/search.fifo
+	printf '%s\n' 'select u1/a' 'select u2/a' 'select u1/a' \
+		'select u2/a' 'select cube' > build/search.want
+	head -5 build/search.out | cmp -s - build/search.want ||
+		{ echo "FAIL view search keys"; return 1; }
 }
 
 # A file that reads again in the middle of a drag of the right button
