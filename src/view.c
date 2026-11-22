@@ -25,7 +25,8 @@
 // Loading... in the upper right meanwhile;
 // Escape deselects and hides the help; q quits.  The window's title is
 // the path of the scene file as given.
-// The keys h, o and s act on the part under the pointer: h hides it, o
+// The keys h, o and s act on the part under the pointer, or on the
+// picked part with none under it: h hides it, o
 // shows it alone (or, with one part alone, all again, wherever the
 // pointer is) and s turns it see-through or back; H, O and S do the same
 // for its unit, the level of units up that ] raises and [ lowers, 1 at

@@ -242,8 +242,9 @@ double cam_depth(const struct cam *c, const struct scene *s);
 
 // The part under pixel at, or NONE.
 size_t scene_pick(const struct scene *s, struct px at);
-// Runs the key h, o or s on the part under pixel at: hides it, shows it
-// alone, or turns it see-through or back; returns -1 if no part is there.
+// Runs the key h, o or s on the part under pixel at, or on the picked
+// part if none is there: hides it, shows it alone, or turns it
+// see-through or back; returns -1 if there is neither.
 // With one part alone in view, o shows all the parts again, wherever the
 // pointer is, their see-through and their moves as they are.  The keys
 // H, O and S do the same for the unit of the part, s->level units up,

@@ -123,6 +123,7 @@ const char *const view_help[] = {
 	"o               show only the part under the cursor, or all again",
 	"s               see through the part under the cursor, or not",
 	"H O S           the same for its unit, the level up",
+	"                with the cursor on nothing, on the picked part",
 	"[ ]             the level of the unit down, up; 0 the part alone",
 	"a               show all, solid, all in place, no moves",
 	"= -             the next part in along its path, the last out,",
@@ -1676,6 +1677,9 @@ int scene_show_at(struct scene *s, int key, struct px at)
 	}
 	k = scene_pick(s, at);
 	if (k == NONE) {
+		k = s->picked;
+	}
+	if (k >= s->np) {
 		return -1;
 	}
 	u = up ? scene_unit(s, k) : xstrdup(s->p[k].name);

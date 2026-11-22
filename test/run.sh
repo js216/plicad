@@ -1005,6 +1005,14 @@ mesh a ../test/cube.obj with c group g'; do
 		$S/view -b -s 80x60 test/steps.scene > build/find.out 2>&1 &&
 		cmp -s build/find.out test/find.expected ||
 		{ echo "FAIL view find"; return 1; }
+	# With the pointer on no part, the keys h, o and s act on the picked
+	# part, and on nothing with none picked (test/showpick.expected).
+	printf '%s\n' 'view front' fit 'key h 2 2' list 'select cube' \
+		'key h 2 2' list reset 'key o 2 2' list 'key o 2 2' list \
+		'key s 2 2' list |
+		$S/view -b -s 80x60 test/view.scene > build/showpick.out 2>&1 &&
+		cmp -s build/showpick.out test/showpick.expected ||
+		{ echo "FAIL view keys on the picked part"; return 1; }
 	# fit picked (the key F) fits the view to the unit of the picked part
 	# and what is round it: closer in than fit with other parts beside
 	# it, the same as fit with the part alone, as it keeps within all,
