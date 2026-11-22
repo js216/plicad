@@ -5,7 +5,7 @@
 
 # Usage: test/run.sh [GROUP...]
 # The groups are arith, parts, solids, fillet, place, bad, tools, docs,
-# args, draw, mesh, viewer, occt, eda and sizes;
+# args, draw, mesh, viewer, occt and sizes;
 # with none it runs all of them, on the programs in build, which
 # test/Makefile builds first.  It prints
 # ok or FAIL for each group and exits non-zero if any fails.  The occt
@@ -1192,19 +1192,8 @@ view_names() {
 		{ echo "FAIL view window names: $props"; return 1; }
 }
 
-# The programs of schematics and boards, by their own tests:
-# test/schtest.sh, test/pcbtest.sh and test/viewtest.sh, on build.
-# Each case of them runs through build/budget with its own file of
-# budgets, test/SCRIPT.budget; sh -a hands it the name of the case.
-eda() {
-	for t in schtest pcbtest viewtest; do
-		RUN="$PWD/build/budget $PWD/test/$t.budget" \
-			sh -a test/$t.sh build || return 1
-	done
-}
-
 # The lines of the source of each program, and the bytes of it as built,
-# stripped, held to their budgets, those of schematics and boards too;
+# stripped, held to their budgets;
 # the library of the programs counts as one, lib.
 sizes() {
 	for p in $PROGS lib; do
@@ -1239,7 +1228,7 @@ runners() {
 }
 
 all_groups="arith parts solids fillet place bad tools docs args draw mesh \
-viewer occt eda sizes"
+viewer occt sizes"
 runners || { echo "FAIL runners"; exit 1; }
 groups=${*:-$all_groups}
 fail=0

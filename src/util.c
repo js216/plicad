@@ -62,8 +62,7 @@ char *xstrdup(const char *s)
 }
 
 enum {
-	READ_CHUNK = 65536, // The first buffer of read_file,
-	LINE_FIRST = 128 // and of get_line.
+	READ_CHUNK = 65536 // The first buffer of read_file.
 };
 
 // Reads f from where it is to its end into a new string, a NUL after;
@@ -115,42 +114,6 @@ char *read_file(const char *path)
 	return b;
 }
 
-long get_line(char **line, size_t *cap, FILE *in)
-{
-	size_t n = 0;
-	int c = 0;
-
-	while ((c = getc(in)) != EOF) {
-		if (n + 2 > *cap) {
-			*cap = *cap ? 2 * *cap : LINE_FIRST;
-			*line = xrealloc(*line, *cap);
-		}
-		(*line)[n++] = (char)c;
-		if (c == '\n') {
-			break;
-		}
-	}
-	if (!n) {
-		return -1;
-	}
-	(*line)[n] = 0;
-	return (long)n;
-}
-
-char *token(char **s, const char *delim)
-{
-	char *t = *s + strspn(*s, delim);
-	char *end = t + strcspn(t, delim);
-
-	if (!*t) {
-		*s = t;
-		return NULL;
-	}
-	*s = *end ? end + 1 : end;
-	*end = 0;
-	return t;
-}
-
 FILE *text_stream(const char *text, size_t len)
 {
 	FILE *f = tmpfile();
@@ -161,27 +124,6 @@ FILE *text_stream(const char *text, size_t len)
 		return NULL;
 	}
 	return f;
-}
-
-int stream_rewind(FILE *f)
-{
-	return !ferror(f) && fflush(f) == 0 && fseek(f, 0, SEEK_SET) == 0;
-}
-
-char *stream_text(FILE *f)
-{
-	char *t = NULL;
-	int bad = !stream_rewind(f);
-
-	if (!bad) {
-		t = read_rest(f);
-		bad = ferror(f);
-	}
-	if (fclose(f) != 0 || bad) {
-		free(t);
-		return NULL;
-	}
-	return t;
 }
 
 char *next_line(char **s)

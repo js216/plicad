@@ -1,9 +1,0 @@
-# earth.sym -- an earth ground as a drawing, IEEE 315: three bars, each
-# shorter than the one above.  It names no net: the net of the pin it
-# hangs on has its name from a flag.
-drawing
-pin 1 0 0 u
-box -0.75 -1.05 0.75 -0.3
-line -4.94 0 4.94 0
-line -3.15 -2.2 3.15 -2.2
-line -1.31 -4.34 1.31 -4.34

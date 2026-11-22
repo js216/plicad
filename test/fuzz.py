@@ -2347,10 +2347,6 @@ class Fuzzer:
         corpus = []
         for name in sorted(os.listdir(HERE)):
             ext = os.path.splitext(name)[1]
-            # The prototypes of the schematic programs keep their own
-            # tests.
-            if name.startswith(("sch", "bad_sch", "netdiff")):
-                continue
             if ext in (".sm", ".part", ".st", ".txt", ".params",
                        ".expected", ".py", ".draw"):
                 with open(os.path.join(HERE, name), "rb") as f:

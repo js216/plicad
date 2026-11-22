@@ -46,7 +46,6 @@
 #include "obj.h"
 #include "scene.h"
 #include "util.h"
-#include "vecgl.h"
 #define GL_GLEXT_PROTOTYPES
 #include <GL/gl.h>
 #include <GL/glext.h>
@@ -87,6 +86,7 @@ enum {
 	KEY_LEN = 8,
 	DEPTH_BITS = 24,
 	MATRIX = 16, // The numbers of a matrix of OpenGL.
+	FORMAT_8 = 8, // The format of a property of bytes.
 	FORMAT_32 = 32, // The format of a property of longs.
 	DECIMAL = 10,
 	WIN_MAX = 8192 // The widest and tallest window, in pixels.
@@ -994,6 +994,17 @@ static void event(struct gui *g, XEvent *e)
 // Gives the window the class, the process and the machine by which
 // window managers and placers know a client: WM_CLASS "view", "View",
 // _NET_WM_PID and WM_CLIENT_MACHINE.
+// Titles the window by the path of the scene as given (WM_NAME and
+// _NET_WM_NAME).
+static void title_window(struct gui *g, const char *path)
+{
+	XStoreName(g->d, g->w, path);
+	XChangeProperty(g->d, g->w, XInternAtom(g->d, "_NET_WM_NAME", False),
+			XInternAtom(g->d, "UTF8_STRING", False), FORMAT_8,
+			PropModeReplace, (const unsigned char *)path,
+			(int)strlen(path));
+}
+
 static void name_window(struct gui *g)
 {
 	char res_name[] = "view";
@@ -1048,7 +1059,7 @@ static void open_window(struct gui *g, const char *path)
 		g->d, root, 0, 0, (unsigned)g->s.cam.sz.w,
 		(unsigned)g->s.cam.sz.h, 0, vi->depth, InputOutput, vi->visual,
 		(unsigned long)CWColormap | (unsigned long)CWEventMask, &wa);
-	vg_title(g->d, g->w, path, 0);
+	title_window(g, path);
 	name_window(g);
 	g->close = XInternAtom(g->d, "WM_DELETE_WINDOW", False);
 	XSetWMProtocols(g->d, g->w, &g->close, 1);

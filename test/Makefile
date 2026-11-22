@@ -8,7 +8,7 @@
 B := ../build
 CFLAGS := -std=c99 -pedantic-errors -Werror -Wall -Wextra
 
-run: $(B)/test_arith $(B)/budget $(B)/xresize $(B)/xkey $(B)/schconn
+run: $(B)/test_arith $(B)/budget $(B)/xresize $(B)/xkey
 	cd .. && sh test/run.sh $(GROUPS)
 
 progs:
@@ -29,9 +29,5 @@ $(B)/xresize: xresize.c | progs
 # A sender of keys and the mouse to a window, by XTest.
 $(B)/xkey: xkey.c | progs
 	$(CC) $(CFLAGS) $< -lXtst -lXdamage -lX11 -o $@
-
-# A checker of a drawing against its netlist.
-$(B)/schconn: schconn.c | progs
-	$(CC) $(CFLAGS) $< -lm -o $@
 
 .PHONY: run progs

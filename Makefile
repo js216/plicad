@@ -1,11 +1,9 @@
 PROGS := smfold smflat tostep measure place interfere numdiff param \
 	family assemble extrude bool fillet mold smview smdim smsheet tomesh \
-	view schdraw schnet schcheck schgroups netdiff pcbplace pcbroute pcbcheck \
-	pcbgerber pcbvec gbrvec vecps schview pcbview
+	view
 
-LIB := util font stroke geom expr fold brep bsolid contact shape stream integ \
-	isect split merge mesh obj scene moves clash bvh coat insert asm sview \
-	schsrc pgon pcbsrc pcbgeom pcbplot vgview vecgl
+LIB := util font geom expr fold brep bsolid contact shape stream integ \
+	isect split merge mesh obj scene moves clash bvh coat insert asm sview
 
 CFLAGS := -std=c99 -D_XOPEN_SOURCE=700 -pedantic-errors -Werror \
 	-Wall -Wextra -Wshadow -Wconversion -Wundef -Wformat=2 -Wcast-qual \
@@ -17,9 +15,6 @@ CFLAGS := -std=c99 -D_XOPEN_SOURCE=700 -pedantic-errors -Werror \
 LDLIBS := -lX11 -lGL -lm
 
 LDFLAGS := -Wl,--as-needed
-
-# The monitors, of vgview.o, which view links for its title.
-build/view build/schview build/pcbview: LDLIBS += -lXinerama
 
 all: $(addprefix build/,$(PROGS))
 
