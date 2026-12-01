@@ -80,10 +80,10 @@ static int near(const char *what, double got, double want, double tol)
 
 static int test_expr(void)
 {
-	struct names nm = { NULL, 0, 0, 0, NULL, NULL, 0, 0, NULL, NULL, 0 };
+	struct names nm = { 0 };
 	int n = 0;
 
-	define(&nm, "Height", height, 1);
+	define(&nm, "Height", "6.72in +- 0.01in", 1); // height
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		n += near(cases[i].what, eval(&nm, cases[i].text),
 			  cases[i].want, cases[i].tol);
