@@ -41,7 +41,8 @@ enum {
 	NUDGES = 4, // Tries of a ray across a face.
 	QUARTIC = 4, // The degree of the implicit torus along a line.
 	POLY_MAX = 8, // The highest degree of a polynomial of a root search.
-	POLISH = 3, // Newton steps from a root of a polynomial to the surface.
+	POLISH = 8, // The most Newton steps from a root of a polynomial to
+	// the surface.
 	INDEX_BINS = 256 // The most bins of the index of a face.
 };
 
@@ -605,6 +606,9 @@ static void pipe_hit(const struct pipe_ray *pr, double t, int turn, double *r,
 			break;
 		}
 		t -= f / slope;
+		if (fabs(f / slope) * len(pr->dw) < TINY) {
+			break;
+		}
 	}
 	f = surf_dist(s, add(pr->qw, mul(pr->dw, t)));
 	if (t < pr->in.lo || t > pr->in.hi ||
