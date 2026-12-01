@@ -1332,7 +1332,8 @@ view_fit() {
 
 # The window of view has the class and the process by which window
 # placers find it: WM_CLASS and _NET_WM_PID, the pid of view itself,
-# under the job that started it.
+# under the job that started it; with -name the instance name of its
+# class is that name.
 view_names() {
 	rm -f build/view.fifo
 	mkfifo build/view.fifo || return 1
@@ -1365,6 +1366,28 @@ view_names() {
 		grep -qx 'WM_CLASS(STRING) = "view", "View"' &&
 		test "$parent" = "$runner" ||
 		{ echo "FAIL view window names: $props"; return 1; }
+	mkfifo build/view.fifo || return 1
+	timeout 30 $S/view -name viewtest test/view.scene \
+		< build/view.fifo > /dev/null &
+	runner=$!
+	exec 3> build/view.fifo
+	props=
+	k=0
+	while test $k -lt 100; do
+		props=$(xprop -name "$(realpath test/view.scene)" WM_CLASS \
+			2> /dev/null) && case $props in
+			*viewtest*) break ;;
+			esac
+		sleep 0.1
+		k=$((k + 1))
+	done
+	echo quit >&3
+	exec 3>&-
+	wait $runner
+	rm -f build/view.fifo
+	printf '%s\n' "$props" |
+		grep -qx 'WM_CLASS(STRING) = "viewtest", "View"' ||
+		{ echo "FAIL view -name: $props"; return 1; }
 }
 
 # The lines of the source of each program, and the bytes of it as built,

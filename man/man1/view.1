@@ -15,12 +15,20 @@ view \- show meshes and pictures in a window
 .B \-s
 .IR w x h
 ]
+[
+.B \-name
+.I name
+]
 .I scene
 .SH DESCRIPTION
 .I View
 shows the meshes and pictures of a scene file,
 .IR scene (5),
-in a window, of the class view (View), which names the process of
+in a window, of the class view (View), or
+.I name
+(View) with
+.BR \-name ,
+which names the process of
 the viewer and its machine for window managers.
 A file of the scene is reloaded when it changes; a bad file is reported
 and the old one kept.
@@ -233,5 +241,12 @@ Open the window, or draw the shots of
 by
 .I h
 pixels, the view fitted to all at that size (640x480 by default).
+.TP
+.BI \-name " name"
+Give the window the instance name
+.I name
+in its class, in place of view, by which a window manager places it:
+.B "view \-name dwm@0:2 flow.scene"
+opens on monitor 0, tag 2, of a dwm that places a window so named.
 .SH SEE ALSO
 scene(5), tomesh(1), assemble(1)

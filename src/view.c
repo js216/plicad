@@ -1158,11 +1158,12 @@ static void title_window(struct gui *g, const char *path)
 			(int)strlen(path));
 }
 
-static void name_window(struct gui *g)
+// Gives the window the class View and the instance name NAME, by which
+// window managers place it, and the process and machine of the viewer.
+static void name_window(struct gui *g, char *name)
 {
-	char res_name[] = "view";
 	char res_class[] = "View";
-	XClassHint hint = { res_name, res_class };
+	XClassHint hint = { name, res_class };
 	struct utsname u;
 	long pid = (long)getpid();
 	Atom net_pid = XInternAtom(g->d, "_NET_WM_PID", False);
@@ -1181,7 +1182,7 @@ static void name_window(struct gui *g)
 	}
 }
 
-static void open_window(struct gui *g, const char *path)
+static void open_window(struct gui *g, const char *path, char *name)
 {
 	int attr[] = { GLX_RGBA, GLX_DOUBLEBUFFER, GLX_DEPTH_SIZE, DEPTH_BITS,
 		       None };
@@ -1212,7 +1213,7 @@ static void open_window(struct gui *g, const char *path)
 		(unsigned)g->s.cam.sz.h, 0, vi->depth, InputOutput, vi->visual,
 		(unsigned long)CWColormap | (unsigned long)CWEventMask, &wa);
 	title_window(g, path);
-	name_window(g);
+	name_window(g, name);
 	g->close = XInternAtom(g->d, "WM_DELETE_WINDOW", False);
 	XSetWMProtocols(g->d, g->w, &g->close, 1);
 	g->ctx = glXCreateContext(g->d, vi, NULL, True);
@@ -1331,6 +1332,8 @@ int main(int argc, char **argv)
 	int check = 0;
 	int nowin = 0;
 	struct size sz = { 0, 0 };
+	static char view_name[] = "view";
+	char *name = view_name;
 
 	while (a < argc - 1) {
 		if (!strcmp(argv[a], "-c")) {
@@ -1339,13 +1342,15 @@ int main(int argc, char **argv)
 			nowin = 1;
 		} else if (!strcmp(argv[a], "-s") && a + 2 < argc) {
 			sz = window_size(argv[++a]);
+		} else if (!strcmp(argv[a], "-name") && a + 2 < argc) {
+			name = argv[++a];
 		} else {
 			break;
 		}
 		a++;
 	}
 	if (a != argc - 1 || argv[a][0] == '-' || (check && nowin)) {
-		die("usage: view [-c | -b] [-s WxH] SCENE");
+		die("usage: view [-c | -b] [-s WxH] [-name NAME] SCENE");
 	}
 	if (scene_read(&g.s, argv[a], &e) < 0) {
 		die("view: %s", e.msg);
@@ -1364,7 +1369,7 @@ int main(int argc, char **argv)
 		g.ino = inotify_init1(
 			(int)((unsigned)IN_NONBLOCK | (unsigned)IN_CLOEXEC));
 		watch_all(&g);
-		open_window(&g, argv[a]);
+		open_window(&g, argv[a], name);
 		loop(&g);
 		free_gl(&g, NONE);
 		glXMakeCurrent(g.d, None, NULL);
