@@ -114,7 +114,10 @@ static void integrands(const struct surf *s, struct uv q, double *g)
 	}
 	nn = mul(nn, w);
 	g[0] = dot(p, nn) / 3;
-	g[1] = len(nn);
+	// The area of a sphere is r^2 cos v, not its size: the same for v in
+	// [-pi/2, pi/2], but a sum of cos k v past the poles too, where a
+	// meridian takes its values (meridian_sum).
+	g[1] = s->kind == SF_SPHERE ? w : len(nn);
 	g[2] = p.x * p.x * nn.x / 2;
 	g[3] = p.y * p.y * nn.y / 2;
 	g[4] = p.z * p.z * nn.z / 2;
