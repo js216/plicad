@@ -12,6 +12,7 @@ hole 50.0000 40.0000 -1.0000 d 5.0000 axis 0 0 1
 flat 100.0000 50.0000 area 4582.190 holes 6 bends 0
 mass 24.5605
 center 48.8774 25.0000 -1.0000
+error volume 9.16e-09 area 1.01e-08 center 1.64e-10
 part b
 volume 9164.3806
 area 10112.8761
@@ -26,4 +27,5 @@ hole 50.0000 40.0000 9.0000 d 5.0000 axis 0 0 1
 flat 100.0000 50.0000 area 4582.190 holes 6 bends 0
 mass 71.9404
 center 48.8774 25.0000 9.0000
+error volume 9.16e-09 area 1.01e-08 center 1.64e-10
 total mass 96.5009 center 48.8774 25.0000 6.4549

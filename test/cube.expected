@@ -4,3 +4,4 @@ area 23349.9291
 bbox 0.0000 0.0000 0.0000 50.0000 50.0000 50.0000
 faces 30 plane 22 cylinder 8
 flat 146.5239 146.5239 area 11364.198 holes 0 bends 4
+error volume 1.14e-08 area 2.33e-08 center 0

@@ -10,3 +10,4 @@ hole 240.0000 81.0000 -0.2150 d 3.5000 axis 0 0 1
 hole 10.0000 25.0000 -0.2150 d 10.0000 axis 0 0 1
 hole 240.0000 25.0000 -0.2150 d 10.0000 axis 0 0 1
 flat 265.0000 86.0000 area 22594.436 holes 6 bends 0
+error volume 9.72e-09 area 4.55e-08 center 0

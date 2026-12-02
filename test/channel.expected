@@ -13,3 +13,4 @@ hole 99.2500 35.0000 -10.0000 d 3.0000 axis 1 0 0
 hole 99.2500 50.0000 -10.0000 d 3.0000 axis 1 0 0
 hole 99.2500 65.0000 -10.0000 d 3.0000 axis 1 0 0
 flat 161.0284 111.6000 area 14978.088 holes 9 bends 6
+error volume 2.25e-08 area 3.13e-08 center 0

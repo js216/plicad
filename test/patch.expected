@@ -4,3 +4,4 @@ area 5200.0000
 bbox 0.0000 0.0000 -2.0000 60.0000 40.0000 0.0000
 faces 6 plane 6 cylinder 0
 flat 60.0000 40.0000 area 2400.000 holes 0 bends 0
+error volume 4.8e-09 area 5.2e-09 center 0

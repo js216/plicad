@@ -11,3 +11,4 @@ hole 50.0000 10.0000 -1.0000 d 5.0000 axis 0 0 1
 hole 70.0000 10.0000 -1.0000 d 5.0000 axis 0 0 1
 hole 90.0000 10.0000 -1.0000 d 5.0000 axis 0 0 1
 flat 100.0000 50.0000 area 4890.830 holes 7 bends 0
+error volume 9.78e-09 area 1.06e-08 center 0

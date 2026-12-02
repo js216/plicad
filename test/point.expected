@@ -4,3 +4,4 @@ area 720.8206
 center 10.0000 5.0000 2.3922
 bbox 0.0000 0.0000 0.0000 20.0000 10.0000 5.0000
 faces 8 plane 6 cylinder 0 cone 2 sphere 0 torus 0
+error volume 1.64e-09 area 1.09e-09 center 3.01e-11

@@ -2,13 +2,15 @@ part boot
 pull y
 wall thin 1.872 at -0.437 10.177 32.881
 wall thick 9.907 at 1.484 -4.825 80.471
-side plus faces 764 draft 1.000
+side plus faces 766 draft 1.000
 group plus rb faces 18 draft 2.000
 group plus cav1 faces 22 draft 1.000
 group plus recess faces 1 draft 90.000
 group plus tall faces 1 draft 90.000
 group plus ht0 faces 1 draft 90.000
 group plus ht1 faces 1 draft 90.000
+group plus ct0 faces 1 draft 90.000
+group plus ct1 faces 1 draft 90.000
 group plus hb0 faces 1 draft 90.000
 group plus hb1 faces 1 draft 90.000
 group plus cb0 faces 1 draft 90.000
@@ -34,7 +36,7 @@ group plus mgt faces 54 draft 1.500
 group plus mgbl faces 18 draft 1.500
 group plus mgbr faces 18 draft 1.500
 group plus round faces 351 draft 1.000
-side minus faces 74 draft 90.000
+side minus faces 75 draft 90.000
 group minus wv faces 18 draft 90.000
 group minus wh faces 7 draft 90.000
 group minus ht0 faces 1 draft 90.000
@@ -45,7 +47,7 @@ group minus hb0 faces 1 draft 90.000
 group minus hb1 faces 1 draft 90.000
 group minus cb0 faces 1 draft 90.000
 group minus cb1 faces 1 draft 90.000
-group minus round faces 41 draft 90.000
+group minus round faces 42 draft 90.000
 flat sleeve.side
 flat sleeve.side
 flat sleeve.side
