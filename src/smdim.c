@@ -2889,8 +2889,59 @@ static struct rect mark_rect(const char *s, struct pt q)
 	return r;
 }
 
+// Whether the room r inside coat c, of the box in, meets obstacle o: an
+// arc whose square holds the whole coat is its own edge, which r meets
+// only near the arc, not anywhere in its square.
+static int mark_meets(const struct obstacle *o, struct rect in, struct rect r)
+{
+	struct rect sq = corners(o->a, o->b);
+	struct pt c = { (sq.x0 + sq.x1) / 2, (sq.y0 + sq.y1) / 2 };
+	double rad = ((sq.x1 - sq.x0) / 2) - MARK - PAD;
+	double nx = fmax(r.x0, fmin(c.x, r.x1));
+	double ny = fmax(r.y0, fmin(c.y, r.y1));
+	double far = 0;
+
+	if (!o->box || in.x0 < sq.x0 || in.y0 < sq.y0 || in.x1 > sq.x1 ||
+	    in.y1 > sq.y1) {
+		return on_obstacle(o, r);
+	}
+	far = fmax(hypot(r.x0 - c.x, r.y0 - c.y),
+		   hypot(r.x1 - c.x, r.y0 - c.y));
+	far = fmax(far, fmax(hypot(r.x0 - c.x, r.y1 - c.y),
+			     hypot(r.x1 - c.x, r.y1 - c.y)));
+	return hypot(nx - c.x, ny - c.y) <= rad + PAD && far >= rad - PAD;
+}
+
+// Whether the room r of a mark in coat c is clear of the obstacles of
+// the view, as is_clear, but of the arc that bounds the coat only near
+// it (mark_meets).
+static int mark_clear(const struct view *v, const struct face_coat *c,
+		      struct rect r)
+{
+	struct cells cl = cells_of(v, r);
+	struct rect in = { HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL };
+
+	for (size_t i = 0; i < c->n; i++) {
+		rect_add(&in, c->p[i]);
+	}
+	for (long y = cl.y0; y <= cl.y1; y++) {
+		for (long x = cl.x0; x <= cl.x1; x++) {
+			size_t k = (size_t)((y * v->cols) + x);
+
+			for (size_t i = v->cell[k]; i < v->cell[k + 1]; i++) {
+				if (mark_meets(&v->obst[v->in_cell[i]], in,
+					       r)) {
+					return 0;
+				}
+			}
+		}
+	}
+	return 1;
+}
+
 // Whether the mark s may stand at q in coat c: its room lies in c, on no
-// line of the view and on no text.
+// line of the view (of the arc that bounds c, none near it) and on no
+// text.
 static int mark_fits(const struct view *v, const struct face_coat *c,
 		     const char *s, struct pt q)
 {
@@ -2905,8 +2956,8 @@ static int mark_fits(const struct view *v, const struct face_coat *c,
 		}
 	}
 	return in_poly(c, q) && r.x0 > v->inner.x0 && r.x1 < v->inner.x1 &&
-	       r.y0 > v->inner.y0 && r.y1 < v->inner.y1 && is_clear(v, r) &&
-	       is_free(v, r);
+	       r.y0 > v->inner.y0 && r.y1 < v->inner.y1 &&
+	       mark_clear(v, c, r) && is_free(v, r);
 }
 
 // Finds in coat c the place for the mark s nearest the middle of its
