@@ -287,6 +287,18 @@ size_t scene_move(struct scene *s, const char *name, struct vec d)
 			n++;
 		}
 	}
+	// A tag group, or a unit under one: the items of its parts, each
+	// once.
+	for (size_t i = 0; !n && i < s->nit; i++) {
+		for (size_t k = 0; k < s->np; k++) {
+			if (s->p[k].item == i &&
+			    scene_in_unit(name, s->p[k].tname)) {
+				s->drag[i] = add(s->drag[i], d);
+				n++;
+				break;
+			}
+		}
+	}
 	scene_place(s);
 	return n;
 }

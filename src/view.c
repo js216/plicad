@@ -444,7 +444,7 @@ static void draw_part(const struct gui *g, struct part *p)
 	}
 	if (g->s.picked < g->s.np && p == &g->s.p[g->s.picked]) {
 		light = HIGHLIGHT;
-	} else if (g->unit[0] && scene_in_unit(g->unit, p->name)) {
+	} else if (g->unit[0] && scene_in_unit(g->unit, p->tname)) {
 		light = UNIT_LIGHT;
 	}
 	for (int k = 0; k < 3; k++) {

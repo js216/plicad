@@ -267,6 +267,11 @@ pipes() {
 # sunk into them, not when a cone lies on a cone or touches it along a
 # circle (test/seated.txt).  With -s, place writes the scene of an assembly,
 # a picture on a part in the frame of that part (test/pictured.txt).
+# A tag puts parts of a file in a tag group (test/tagged.txt), each line
+# of the scene with its tag, the parts of a subassembly with theirs
+# (test/tagknob.txt), and changes nothing else: without the tags, the
+# stream and the scene are the same; a tag without a name, or two, are
+# refused.
 place() {
 	parts > /dev/null || return 1
 	$S/place test/pair.txt > build/pair.st &&
@@ -362,15 +367,65 @@ part p2/plate part p2/knob/base part p2/knob/cap " &&
 		timeout 10 $S/interfere build/coincident.st \
 			> build/coincident.out &&
 		printf '%s\n' 'a0 a1 points 10000' 'a0 a2 points 10000' \
-			'a1 a2 points 10000' | cmp -s - build/coincident.out
+			'a1 a2 points 10000' | cmp -s - build/coincident.out ||
+		return 1
+	tags
+}
+
+# The scene of test/tagged.txt, build/tagged.scene, and its meshes, of
+# the plate, in build/tm.
+tag_meshes() {
+	$S/place -s tm test/tagged.txt > build/tagged.scene &&
+		mkdir -p build/tm/k || return 1
+	for f in s1 p s2 k/base k/cap; do
+		tag=$f $S/tomesh build/plate.st > build/tm/$f.obj || return 1
+	done
+}
+
+# The tags of test/tagged.txt, by place and place -s.
+tags() {
+	$S/place -s tm test/tagged.txt > build/tagged.scene &&
+		grep -qx 'mesh s1 tm/s1.obj move 0 0 30 path move 0 0 40 tag screws group test/../build/plate.st' \
+			build/tagged.scene &&
+		grep -qx 'mesh p tm/p.obj' build/tagged.scene &&
+		grep -q '^mesh s2 .* tag screws group .* msg the second screw$' \
+			build/tagged.scene &&
+		grep -q '^unit k .* tag knobs group test/tagknob.txt$' \
+			build/tagged.scene &&
+		test "$(grep -c '^	mesh .* tag halves' build/tagged.scene)" \
+			-eq 2 || { echo "FAIL place tags"; return 1; }
+	# The same files without their tags, in build, where the paths of
+	# the tagged ones lead to the same files.
+	for f in tagged tagknob; do
+		sed 's/ tag [a-z]*//' test/$f.txt > build/un$f.txt || return 1
+	done
+	sed -i 's/tagknob.txt/untagknob.txt/' build/untagged.txt &&
+		$S/place test/tagged.txt > build/tagged.cmp &&
+		$S/place build/untagged.txt > build/untagged.cmp &&
+		cmp -s build/tagged.cmp build/untagged.cmp &&
+		$S/place -s tm build/untagged.txt |
+		sed 's|build/untagged.txt|test/tagged.txt|; s|group build/untag|group test/tag|; s|group build/|group test/|' \
+			> build/untagged.scene &&
+		sed 's/ tag [a-z]*//' build/tagged.scene |
+		cmp -s - build/untagged.scene ||
+		{ echo "FAIL place tags change nothing"; return 1; }
+	for bad in 'tag' 'tag a tag b'; do
+		printf 'part a plate.st %s\n' "$bad" > build/badtag.txt
+		$S/place build/badtag.txt > /dev/null 2> build/bad.err
+		if unrefused $? || ! grep -q 'one tag NAME' build/bad.err; then
+			echo "FAIL place refuses $bad"
+			return 1
+		fi
+	done
 }
 
 # Each malformed input makes its program fail with a message.
 bad() {
 	parts > /dev/null || return 1
 	for f in test/bad_*.part; do
-		{ solid "$f" build/bad.st 2> build/bad.err &&
-			$S/tostep build/bad.st > /dev/null 2>> build/bad.err; }
+		b=build/$(basename "$f" .part).st
+		{ solid "$f" "$b" 2> build/bad.err &&
+			$S/tostep "$b" > /dev/null 2>> build/bad.err; }
 		if unrefused $? || ! test -s build/bad.err; then
 			echo "FAIL $f"
 			cat build/bad.err
@@ -1085,6 +1140,29 @@ mesh a ../test/cube.obj with c group g'; do
 		$S/view -b -s 80x80 build/nested.scene > build/units.out 2>&1 &&
 		cmp -s build/units.out test/units.expected ||
 		{ echo "FAIL view units"; return 1; }
+	# A tag group is a level between its parts and their unit, as
+	# test/tags.expected has it: the screws of the scene of
+	# test/tagged.txt at level 1, one screw at 0, and the knob unit
+	# above its tag group halves; h at the level of a tag hides its
+	# parts, o shows them alone, and find finds them by the tag.
+	tag_meshes &&
+		printf '%s\n' 'view front' fit 'label 40 33' 'level 0' \
+			'label 40 33' 'level 1' 'key h 40 33' list reset \
+			'level 2' 'label 40 4' 'level 3' 'label 40 4' 'level 1' \
+			'key h 40 4' list reset 'key o 40 75' list 'find screws' |
+		tag=tags $S/view -b -s 80x80 build/tagged.scene \
+			> build/tags.out 2>&1 &&
+		cmp -s build/tags.out test/tags.expected ||
+		{ echo "FAIL view tags"; return 1; }
+	# A tag that is the name of an item beside it is refused.
+	printf '%s\n' 'mesh a ../test/cube.obj tag b' \
+		'mesh b ../test/cube.obj' > build/bad.scene
+	$S/view -c build/bad.scene > /dev/null 2> build/bad.err
+	if unrefused $? || ! grep -q 'tag b is the name of an item' \
+		build/bad.err; then
+		echo "FAIL view refuses a tag of an item's name"
+		return 1
+	fi
 	{
 		for v in iso top front; do
 			echo "view $v"
@@ -1140,7 +1218,7 @@ mesh a ../test/cube.obj with c group g'; do
 		{ echo "FAIL view grain"; return 1; }
 	command -v xprop > /dev/null || return 0
 	view_names && view_fit && view_play && view_pan_reload && view_search &&
-		view_level
+		view_level && view_tags
 }
 
 # Each key moves its part to the end of its motion at once, in the next
@@ -1209,6 +1287,43 @@ view_play() {
 				}
 			exit !ok }' build/play_key.out ||
 		{ echo "FAIL view steps keys at once"; return 1; }
+}
+
+# [ steps through a tag group as through a unit: in the scene of
+# test/tagged.txt, with the screw s1 picked at level 0, one [ brings the
+# level to its tag screws, so h, the pointer on nothing, hides both
+# screws and nothing else; with the cap of the knob picked, two [ pass
+# its tag halves to the unit k, which h hides, base and cap.
+view_tags() {
+	tag_meshes || return 1
+	rm -f build/tags.fifo
+	mkfifo build/tags.fifo || return 1
+	tag=tags timeout 60 $S/view build/tagged.scene < build/tags.fifo \
+		> build/tagkeys.out &
+	runner=$!
+	exec 3> build/tags.fifo
+	k=0
+	while test $k -lt 100 && ! build/xkey view space 2> /dev/null; do
+		sleep 0.1
+		k=$((k + 1))
+	done
+	printf '%s\n' 'view front' fit 'select s1' 'level 0' >&3
+	sleep 1
+	build/xkey view move 1 1 bracketleft h
+	sleep 1
+	printf '%s\n' list reset 'select k/cap' 'level 0' >&3
+	sleep 1
+	build/xkey view move 1 1 bracketleft bracketleft h
+	sleep 1
+	printf '%s\n' list quit >&3
+	exec 3>&-
+	wait $runner
+	rm -f build/tags.fifo
+	awk '$1 ~ /^(s1|p|s2|k\/base|k\/cap)$/ { got = got " " $1 "=" $3 }
+		END { exit got != " s1=hidden p=shown s2=hidden k/base=shown" \
+			" k/cap=shown s1=shown p=shown s2=shown" \
+			" k/base=hidden k/cap=hidden" }' build/tagkeys.out ||
+		{ echo "FAIL view tag keys"; cat build/tagkeys.out; return 1; }
 }
 
 # [ raises the level no higher than the first name of the picked part,

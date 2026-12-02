@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# tagknob.txt -- A subassembly of a base and a cap of one tag, halves
+# Copyright (c) 2026 Jakob Kastelic
+
+materials materials
+part base ../build/plate.st material red tag halves
+part cap ../build/plate.st move 0 0 10 material red tag halves \
+	path move 0 0 30

@@ -49,6 +49,7 @@ enum {
 static void free_part(struct part *p)
 {
 	free(p->name);
+	free(p->tname);
 	free(p->pos);
 	free(p->nrm);
 	free(p->uv);
@@ -67,6 +68,7 @@ static void free_item(struct item *it)
 	free(it->with);
 	free(it->msg);
 	free(it->group);
+	free(it->tag);
 }
 
 void scene_free(struct scene *s)
@@ -618,6 +620,30 @@ static void mesh_part(const struct item *it, struct obj_part *q, struct part *p,
 	}
 }
 
+// The name of a part of item i, name, with the tag of item i and of each
+// unit it lies in before the name of that item in its unit: TAG/NAME
+// for a mesh NAME of tag TAG, U/TAG/NAME in a unit U; a new string.
+static char *tagged_name(const struct scene *s, size_t i, const char *name)
+{
+	char *t = NULL;
+
+	for (size_t k = i; k != NONE; k = s->it[k].up) {
+		const struct item *it = &s->it[k];
+		size_t up = it->up;
+		const char *own = (k == i ? name : it->name) +
+				  (up == NONE ? 0 : strlen(s->it[up].name) + 1);
+		char *seg = it->tag ? join_names(it->tag, own) : xstrdup(own);
+		char *was = t;
+
+		t = was ? join_names(seg, was) : seg;
+		if (was) {
+			free(seg);
+			free(was);
+		}
+	}
+	return t;
+}
+
 // The part of the picture of item i into out.
 static int load_image(const struct scene *s, size_t i, struct part **out,
 		      struct fault *e)
@@ -633,6 +659,7 @@ static int load_image(const struct scene *s, size_t i, struct part **out,
 	}
 	image_part(it, p);
 	p->name = xstrdup(it->name);
+	p->tname = tagged_name(s, i, p->name);
 	p->item = i;
 	p->shown = 1;
 	p->before = 1;
@@ -683,6 +710,7 @@ static int load_item(const struct scene *s, size_t i, struct part **out,
 
 		memset(&p, 0, sizeof(p));
 		mesh_part(it, &f.p[k], &p, part_name(it, &f, k));
+		p.tname = tagged_name(s, i, p.name);
 		p.item = i;
 		p.shown = 1;
 		p.before = 1;
@@ -725,8 +753,9 @@ static int define_words(struct reading *rd, char **w, size_t n)
 	return 1;
 }
 
-// Reads one line as scene_line, a mesh or unit line with its msg TEXT...
-// and its group KEY at its end taken off first and given to the item;
+// Reads one line as scene_line, a mesh or unit line with its msg TEXT...,
+// its group KEY and its tag TAG at its end taken off first and given to
+// the item;
 // a msg of no text, or either on a line of with, is refused (-1).
 static int noted_line(struct reading *rd, struct scene *s, char **w, size_t n,
 		      struct item *it)
@@ -735,6 +764,7 @@ static int noted_line(struct reading *rd, struct scene *s, char **w, size_t n,
 	size_t k = noted ? msg_word(w, w[0][0] == 'm' ? 3 : 2, n) : n;
 	char *msg = k + 1 < n ? words_joined(w + k + 1, n - k - 1) : NULL;
 	char *group = NULL;
+	char *tag = NULL;
 	int r = k + 1 == n ? -1 : 0;
 
 	n = k;
@@ -742,14 +772,20 @@ static int noted_line(struct reading *rd, struct scene *s, char **w, size_t n,
 		group = xstrdup(w[n - 1]);
 		n -= 2;
 	}
+	if (noted && n >= 2 && !strcmp(w[n - 2], "tag")) {
+		tag = xstrdup(w[n - 1]);
+		n -= 2;
+	}
 	r = r < 0 ? -1 : scene_line(rd, s, w, n, it);
 	if (r >= 0) {
 		it->msg = msg;
 		it->group = group;
+		it->tag = tag;
 		return it->with && (msg || group) ? -1 : r;
 	}
 	free(msg);
 	free(group);
+	free(tag);
 	return r;
 }
 
@@ -820,6 +856,34 @@ static int scene_lines(struct scene *s, char *text, struct fault *e)
 	return r;
 }
 
+// The name of item i in its unit.
+static const char *own_name(const struct scene *s, size_t i)
+{
+	size_t up = s->it[i].up;
+
+	return s->it[i].name + (up == NONE ? 0 : strlen(s->it[up].name) + 1);
+}
+
+// Returns -1, the fault in e, if a tag of the scene is the name of an
+// item beside it, in its unit, else 0.
+static int check_tags(const struct scene *s, struct fault *e)
+{
+	for (size_t i = 0; i < s->nit; i++) {
+		for (size_t j = 0; s->it[i].tag && j < s->nit; j++) {
+			if (s->it[j].up == s->it[i].up &&
+			    !strcmp(own_name(s, j), s->it[i].tag)) {
+				fault_at(
+					e,
+					"%s:%zu: tag %s is the name of an item "
+					"beside it",
+					s->path, s->it[i].line, s->it[i].tag);
+				return -1;
+			}
+		}
+	}
+	return 0;
+}
+
 int scene_read(struct scene *s, const char *path, struct fault *e)
 {
 	size_t size = 0;
@@ -836,7 +900,7 @@ int scene_read(struct scene *s, const char *path, struct fault *e)
 	if (!text) {
 		return -1;
 	}
-	if (scene_lines(s, text, e) < 0) {
+	if (scene_lines(s, text, e) < 0 || check_tags(s, e) < 0) {
 		free(text);
 		scene_free(s);
 		return -1;
@@ -980,7 +1044,7 @@ static struct box unit_box(const struct scene *s)
 
 	for (size_t i = 0; i < s->np; i++) {
 		if (s->p[i].shown && s->p[i].nt &&
-		    scene_in_unit(u, s->p[i].name)) {
+		    scene_in_unit(u, s->p[i].tname)) {
 			struct box q = part_box_at(&s->p[i]);
 
 			box_add(&b, q.lo);
@@ -1384,7 +1448,7 @@ size_t scene_find(const struct scene *s, const char *query, size_t *found)
 	size_t n = 0;
 
 	for (size_t i = 0; *q && i < s->np; i++) {
-		char *name = find_form(s->p[i].name);
+		char *name = find_form(s->p[i].tname);
 		int how = find_how(name, q);
 
 		if (how != FIND_NONE) {
@@ -1575,7 +1639,7 @@ static int show_command(struct scene *s, char **w, size_t n, struct cmd *r)
 
 char *scene_unit(const struct scene *s, size_t i)
 {
-	const char *name = s->p[i].name;
+	const char *name = s->p[i].tname;
 	size_t n = strlen(name);
 	const char *first = strchr(name, '/');
 
@@ -1605,7 +1669,7 @@ void scene_level_step(struct scene *s, int dir)
 
 	if (s->picked < s->np) {
 		top = 0;
-		for (const char *c = s->p[s->picked].name; *c; c++) {
+		for (const char *c = s->p[s->picked].tname; *c; c++) {
 			top += *c == '/';
 		}
 	}
@@ -1619,7 +1683,7 @@ void scene_level_step(struct scene *s, int dir)
 
 char *scene_label(const struct scene *s, size_t i)
 {
-	const char *name = s->p[i].name;
+	const char *name = s->p[i].tname;
 	char *u = scene_unit(s, i);
 	size_t n = strlen(u);
 	size_t a = n;
@@ -1641,7 +1705,7 @@ char *scene_label(const struct scene *s, size_t i)
 static int alone(const struct scene *s, const char *u)
 {
 	for (size_t i = 0; i < s->np; i++) {
-		if (!s->p[i].shown != !scene_in_unit(u, s->p[i].name)) {
+		if (!s->p[i].shown != !scene_in_unit(u, s->p[i].tname)) {
 			return 0;
 		}
 	}
@@ -1694,7 +1758,7 @@ int scene_show_at(struct scene *s, int key, struct px at)
 	u = scene_unit(s, k);
 	see = !s->p[k].see;
 	for (size_t i = 0; i < s->np; i++) {
-		int in = scene_in_unit(u, s->p[i].name);
+		int in = scene_in_unit(u, s->p[i].tname);
 
 		if (key == 's' && in) {
 			s->p[i].see = see;

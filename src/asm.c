@@ -533,6 +533,31 @@ static void read_msg(struct reading *r, const struct words *all, size_t m,
 	l->msg = words_joined(all->w + m + 1, all->n - m - 1);
 }
 
+// Takes the tag NAME of the words ws of a part line, among its words
+// from the fourth on, off ws into *tag (NULL for none).
+static void take_tag(struct reading *r, struct words *ws, char **tag)
+{
+	size_t t = NONE;
+
+	*tag = NULL;
+	for (size_t i = 3; i < ws->n; i++) {
+		if (!strcmp(ws->w[i], "tag")) {
+			if (t != NONE || i + 1 >= ws->n) {
+				expr_fail(&r->nm, "one tag NAME", NULL);
+			}
+			t = i;
+		}
+	}
+	if (t == NONE) {
+		return;
+	}
+	*tag = xstrdup(ws->w[t + 1]);
+	for (size_t i = t; i + 2 < ws->n; i++) {
+		ws->w[i] = ws->w[i + 2];
+	}
+	ws->n -= 2;
+}
+
 // Reads a statement part NAME FILE ...
 static void part_statement(struct reading *r, const struct words *all)
 {
@@ -541,12 +566,18 @@ static void part_statement(struct reading *r, const struct words *all)
 	struct asm_line l;
 	size_t k = 0;
 	size_t m = all->n > 3 ? msg_word(all->w, 3, all->n) : all->n;
-	struct words cut = { all->w, m };
+	char *kept[MAXWORDS + 1];
+	struct words cut = { kept, m };
 	const struct words *ws = &cut;
+	char *tag = NULL;
 
 	if (m + 1 == all->n) {
 		expr_fail(&r->nm, "msg TEXT...", NULL);
 	}
+	for (size_t i = 0; i < m; i++) {
+		kept[i] = all->w[i];
+	}
+	take_tag(r, &cut, &tag);
 	if (ws->n < 3) {
 		expr_fail(&r->nm, "part NAME FILE ...", NULL);
 	}
@@ -554,6 +585,7 @@ static void part_statement(struct reading *r, const struct words *all)
 		expr_fail(&r->nm, "a part of that name exists", ws->w[1]);
 	}
 	l = new_line(r, ASM_PART, ws->w[1]);
+	l.tag = tag;
 	read_tail(r, ws, &l);
 	read_msg(r, all, m, &l);
 	l.m = place_rig(&l.place);
@@ -733,6 +765,7 @@ void asm_free(struct assembly *a)
 		free(l->place.s);
 		free(l->path.s);
 		free(l->with);
+		free(l->tag);
 		free(l->msg);
 		free(l->where);
 		free(l->on);

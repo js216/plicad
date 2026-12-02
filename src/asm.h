@@ -8,7 +8,8 @@
 //   step DIST DEG
 //   clearance MM
 //   part NAME FILE [PLACE] [material MATERIAL]
-//        [path STEP... [step DIST DEG] | with NAME] [msg TEXT...]
+//        [path STEP... [step DIST DEG] | with NAME] [tag NAME]
+//        [msg TEXT...]
 //   image NAME FILE on PART X0 Y0 Z0 X1 Y1 Z1 X2 Y2 Z2
 // where PLACE and each STEP is one of
 //   move DX DY DZ
@@ -27,6 +28,10 @@
 // The words of msg, to the end of the line, are a note of the step of
 // the part in the sequence, as view(1) shows it when the step plays; a
 // part that travels with another, of no step of its own, takes none.
+// tag NAME, anywhere among the words after FILE and before msg, puts
+// the part in the tag group NAME of its file, the parts of the file of
+// that tag: a level of view(1) between the part and its unit, of no
+// effect on its place, its path, its step or its group (place -s).
 // Part lines of one file next to each other, each with a path, such as
 // the screws of a fastening or two like knobs, go in as one step
 // (place -s); a part of a subassembly with neither a path nor a note
@@ -77,6 +82,7 @@ struct asm_line {
 	double clearance; // That of its file, or 0 for none.
 	char *with; // The name of the line in its unit, or NULL.
 	char *msg; // The note of its step, or NULL.
+	char *tag; // The name of its tag group, or NULL.
 	size_t first, n; // Its parts, out[first .. first + n).
 	size_t unit; // The unit it lies in, or NONE.
 	char *where;

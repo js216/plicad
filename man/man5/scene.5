@@ -13,9 +13,10 @@ has one item a line; file names are relative to the scene file.
 .PP
 .RS
 .nf
-mesh NAME FILE.obj [color R G B] [STEP]... [TAIL] [group KEY] [msg TEXT...]
+mesh NAME FILE.obj [color R G B] [STEP]... [TAIL] [tag TAG] [group KEY]
+     [msg TEXT...]
 image NAME FILE on MESH X0 Y0 Z0 X1 Y1 Z1 X2 Y2 Z2
-unit NAME [STEP]... [TAIL] [group KEY] [msg TEXT...]
+unit NAME [STEP]... [TAIL] [tag TAG] [group KEY] [msg TEXT...]
 end
 view iso|front|back|left|right|top|bottom
 background R G B
@@ -81,6 +82,18 @@ of a group, which shows while the step is the last one in.
 A line of
 .B with
 takes neither.
+.PP
+The meshes and units of one unit, or of the top, of one
+.B tag
+.I TAG
+form a tag group: a level between them and their unit, as if a unit
+.I TAG
+held them, for the level, the label and the keys of
+.IR view (1),
+which name it TAG/NAME, so that a mesh s1 of the tag screws has the
+label screws/[s1] at level 0 and [screws]/s1 at level 1.
+It changes nothing else, and a tag may not be the name of a mesh or a
+unit beside it.
 .SS Units
 The lines between
 .B unit

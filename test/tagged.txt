@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# tagged.txt -- Parts in tag groups: two screws apart, and a knob unit
+# Copyright (c) 2026 Jakob Kastelic
+
+# The screws s1 and s2 go in from either side and share the tag screws,
+# with the plate p between them of no tag; the knob, a subassembly of
+# the tag knobs, holds its own tag group halves.
+materials materials
+part s1 ../build/plate.st move 0 0 30 tag screws path move 0 0 40
+part p ../build/plate.st
+part s2 ../build/plate.st move 0 0 -30 path move 0 0 -40 tag screws \
+	msg the second screw
+part k tagknob.txt move 0 0 60 tag knobs path move 0 0 40

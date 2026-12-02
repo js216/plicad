@@ -5,9 +5,9 @@
 // A scene file (scene(5), in the language of plicad(7)) names the
 // meshes and pictures to show, one a line:
 //   mesh NAME FILE.obj [color R G B] [PLACE] [path STEP... | with NAME]
-//        [group KEY] [msg TEXT...]
+//        [tag TAG] [group KEY] [msg TEXT...]
 //   image NAME FILE.ppm on MESH X0 Y0 Z0 X1 Y1 Z1 X2 Y2 Z2
-//   unit NAME [PLACE] [path STEP... | with NAME] [group KEY]
+//   unit NAME [PLACE] [path STEP... | with NAME] [tag TAG] [group KEY]
 //        [msg TEXT...]
 //   end
 //   view iso|front|back|left|right|top|bottom
@@ -33,7 +33,11 @@
 // unit.  Items
 // next to each other in the sequence of one group KEY go in as one step,
 // together; the note of the step is the first note among them.  A line
-// of with, of no step, takes neither.
+// of with, of no step, takes neither.  The meshes and units of one unit
+// (or of the top) of one tag TAG form a tag group, a level between them
+// and the unit, as if a unit TAG held them, for the level, the label and
+// the keys h, o, s, c, F and a drag; it changes nothing else, and its
+// name may not be that of an item beside it.
 //
 // The commands, from stdin:
 //   hide NAME, show NAME, only NAME, all
@@ -112,6 +116,7 @@ struct item {
 	char *with; // The item it travels with, or NULL.
 	char *msg; // The note of its step, or NULL.
 	char *group; // The key of its group, or NULL.
+	char *tag; // The name of its tag group, or NULL.
 	size_t on; // The mesh a picture lies on, or NONE.
 };
 
@@ -121,6 +126,8 @@ struct item {
 // its corners.
 struct part {
 	char *name;
+	char *tname; // The name with the tag of each item in it, TAG/NAME,
+		// for the units of the level.
 	size_t item;
 	float rgb[3];
 	int shown;
@@ -219,7 +226,8 @@ void cam_fit(struct cam *c, const struct scene *s);
 // what is lit, as c centers; returns -1, the view as it was, if none is
 // picked.
 int scene_fit_picked(struct scene *s);
-// The parts whose names hold query, in lower case either, a dot as a
+// The parts whose names with tags (tname) hold query, so that a tag
+// name finds its parts too, in lower case either, a dot as a
 // slash, into found (room for s->np), the best first: the whole name,
 // then a whole part of it between slashes, the start of a part, and
 // elsewhere, the shorter name first, then the earlier part; returns
@@ -249,17 +257,20 @@ size_t scene_pick(const struct scene *s, struct px at);
 // o shows all the parts again, wherever the pointer is, their
 // see-through and their moves as they are.
 int scene_show_at(struct scene *s, int key, struct px at);
-// The name of the unit of part i, s->level units up: its name less as
-// many of its last parts, but not its first; a new string.
+// The name of the unit of part i, s->level units up: its name with tags
+// (tname) less as many of its last parts, but not its first, so that a
+// tag group is a level between its parts and their unit; a new string.
 char *scene_unit(const struct scene *s, size_t i);
 // Steps the level up (dir 1) or down (-1), between 0 and the top unit of
-// the picked part, its first name, so that each step changes its unit;
+// the picked part, the first of its name with tags, so that each step
+// changes its unit;
 // a level above that first comes down to it.  With none picked, up to
 // LEVEL_MAX.
 void scene_level_step(struct scene *s, int dir);
-// The name of part i with the last part of its unit, s->level units up,
-// in brackets, as front/[knob]/cap, or front/knob/[cap] at level 0; a
-// new string.
+// The name with tags of part i with the last part of its unit, s->level
+// units up, in brackets, as front/[knob]/cap, or front/knob/[cap] at
+// level 0, and screws/[t1] for a part t1 of the tag screws; a new
+// string.
 char *scene_label(const struct scene *s, size_t i);
 // Whether part or item name lies in unit, or is it.
 int scene_in_unit(const char *unit, const char *name);
@@ -343,7 +354,8 @@ const char *scene_msg(const struct scene *s);
 void scene_home(struct scene *s);
 // Shows every part, solid, and sets every part home.
 void scene_reset(struct scene *s);
-// Moves the items of the part or unit name on by d; returns how many.
+// Moves the items of the part or unit name on by d, or of a tag group or
+// a unit in one by its name with tags (scene_unit); returns how many.
 size_t scene_move(struct scene *s, const char *name, struct vec d);
 // Keeps the state now in the history, after those to undo, and drops
 // those to redo; a state like the one now is not kept again.

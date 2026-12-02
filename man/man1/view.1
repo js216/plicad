@@ -59,6 +59,12 @@ that holds it (the units of
 .I level
 units up: 1 at first, so that the unit of front/knob/cap is
 front/knob, and of 2, front; of 0, the part alone.
+A tag group of the scene is a unit too, a level between its parts and
+their unit: of a screw scr_boot_t1 of the tag boot_screws in sr792, the
+name is sr792.[boot_screws].scr_boot_t1 at level 1 and
+sr792.boot_screws.[scr_boot_t1] at level 0, so that h, o, s, c and F
+act on all the boot screws or on one.
+A search finds the parts of a tag by its name too.
 A shift and left drag on a part moves its unit in the plane of the
 view, as
 .B h

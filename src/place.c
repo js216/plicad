@@ -11,9 +11,9 @@
 // meshes for view(1) (scene.h): a mesh line for each part line, of the
 // file MESHDIR/NAME.obj, with the color of its material, the steps of
 // its place, and its insertion path, every turn with its point, or its
-// with, the file as the group of a part or subassembly of a path, so
-// that lines of one file next to each other go in together, and the msg
-// of its step; a
+// with, its tag, the file as the group of a part or subassembly of a
+// path, so that lines of one file next to each other go in together,
+// and the msg of its step; a
 // subassembly as a unit, its lines indented in its own frame
 // between unit and end, its meshes under MESHDIR/NAME; and an image line
 // for each picture.
@@ -82,6 +82,9 @@ static void scene_line(const struct asm_line *l)
 	} else if (l->has_path) {
 		printf(" path");
 		put_steps(&l->path, l->m.t);
+	}
+	if (l->tag) {
+		printf(" tag %s", l->tag);
 	}
 	if (l->kind != ASM_IMAGE && l->has_path) {
 		printf(" group %s", l->file);

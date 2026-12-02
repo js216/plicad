@@ -1,0 +1,21 @@
+[screws]/s1
+screws/[s1]
+s1 1224 hidden solid at 50.000 25.000 29.000
+p 1224 shown solid at 50.000 25.000 -1.000
+s2 1224 hidden solid at 50.000 25.000 -31.000
+k/base 1224 shown solid at 50.000 25.000 59.000
+k/cap 1224 shown solid at 50.000 25.000 69.000
+knobs/[k]/halves/cap
+[knobs]/k/halves/cap
+s1 1224 shown solid at 50.000 25.000 29.000
+p 1224 shown solid at 50.000 25.000 -1.000
+s2 1224 shown solid at 50.000 25.000 -31.000
+k/base 1224 hidden solid at 50.000 25.000 59.000
+k/cap 1224 hidden solid at 50.000 25.000 69.000
+s1 1224 shown solid at 50.000 25.000 29.000
+p 1224 hidden solid at 50.000 25.000 -1.000
+s2 1224 shown solid at 50.000 25.000 -31.000
+k/base 1224 hidden solid at 50.000 25.000 59.000
+k/cap 1224 hidden solid at 50.000 25.000 69.000
+s1
+s2
