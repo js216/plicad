@@ -48,6 +48,7 @@
 #define PROBE 0.5 // The share of its radius off the axis of a ray down a hole.
 #define FLAT_PAIR 1e-9 // Below this, 1 - cos^2 of two normals is none.
 #define HALF 0.5 // Half a step, or the mean of two.
+#define NEAR 1e-7 // Distance below which two points are one, in mm.
 
 enum {
 	HALVINGS = 30, // To find where a curve goes behind material.
@@ -534,7 +535,8 @@ static void put_run(const struct sv *s, const struct curve *c, struct span t,
 }
 
 // Prints curve c from t0 to t1, of the kind: its runs of what it is,
-// those behind material only if the view shows hidden lines.
+// those behind material only if the view shows hidden lines; a line
+// seen end on, a point on the paper, is none.
 static void put_curve(const struct sv *s, const struct curve *c, struct span t,
 		      char kind, struct lies at)
 {
@@ -543,7 +545,13 @@ static void put_curve(const struct sv *s, const struct curve *c, struct span t,
 	size_t steps = 0;
 	double run = t.lo;
 	int what = 0;
+	struct vec p0 = curve_at(c, t.lo);
+	struct vec p1 = curve_at(c, t.hi);
 
+	if (c->kind == CV_LINE &&
+	    hypot(px(s, p1) - px(s, p0), py(s, p1) - py(s, p0)) < NEAR) {
+		return;
+	}
 	if (c->kind != CV_LINE) {
 		double turn = (t.hi - t.lo) / STEP_ANG;
 
