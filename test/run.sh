@@ -629,6 +629,17 @@ draw() {
 			cmp -s build/$t.ps test/$t.ps.expected ||
 			{ echo "FAIL drawing $t"; return 1; }
 	done
+	# A distance the model fixes exactly takes no tolerance: the lin y of
+	# the bracket, from its edge to the hole, none, while its lin x, of
+	# the length L up to .010 over, keeps +.010 -.000.
+	$S/smsheet -v test/bracket.draw | tag=lintol $S/smview build/bracket.st |
+		tag=lintol $S/smdim > build/lintol.dim &&
+		awk '/^dim lin / { a = $3; next }
+			a && /^text/ { t[a] = t[a] " " $NF; next }
+			{ a = "" }
+			END { exit !(t["x"] == " +.010 -.000" && t["y"] == "") }' \
+			build/lintol.dim ||
+		{ echo "FAIL drawing exact lin"; return 1; }
 	test/drawbad.sh $S && test/drawfix.sh $S || return 1
 	# The coats that a view sees face on are hatched, their sides drawn
 	# in phantom lines, and a linear dimension spans the black band of

@@ -79,7 +79,7 @@
 //                                   one kind)
 //   lin x|y A B                    (a linear dimension between two
 //                                   ordinates, with the tolerances that
-//                                   the model gives it)
+//                                   the model gives it, none if exact)
 //   leader X Y STRING...           (a note with a dot at X Y, in inches
 //   flag X Y N [STRING...]          from the datum; the box of note N,
 //                                   and a text after it)
@@ -1929,7 +1929,7 @@ static void linear(struct view *v, struct reader *r)
 	double row = (axis ? v->box.x0 : v->box.y0) - ROW;
 	struct label t = size_text(v, fabs(b - a) / v->scale);
 	double end = ((a + b) / 2) + (text_width(t.s, TEXT_H) / 2) + PAD;
-	double top = row + (up * (TEXT_H + (2 * SMALL_H)));
+	double top = row + (up * 2 * TEXT_H);
 	double tol_w = 0;
 	struct style st = { pq(axis, (a + b) / 2, row + (up * TEXT_H)),
 			    axis ? UPRIGHT : 0, 'c', TEXT_H };
@@ -1954,7 +1954,9 @@ static void linear(struct view *v, struct reader *r)
 	       t.s);
 	st.align = 'l';
 	st.h = SMALL_H;
-	for (int k = 1; k >= -1; k -= 2) {
+	// A distance the model fixes exactly, of no range, takes no
+	// tolerance: +.000 -.000 would say it has one of nothing.
+	for (int k = 1; (tol.lo != 0 || tol.hi != 0) && k >= -1; k -= 2) {
 		struct size_in size = { (k > 0 ? tol.hi : -tol.lo) / INCH,
 					v->units[0] };
 		struct label tl = in_unit(size);
@@ -1964,6 +1966,7 @@ static void linear(struct view *v, struct reader *r)
 			   row + (up * (TEXT_H + (k * ((SMALL_H / 2) + GAP)))));
 		xsnprintf(text_tol, "%c%s", k > 0 ? '+' : '-', tl.s);
 		text(st, text_tol);
+		top = row + (up * (TEXT_H + (2 * SMALL_H)));
 		tol_w = fmax(tol_w, text_width(text_tol, SMALL_H) + PAD);
 	}
 	take(v, corners(pq(axis, (a + b) - end, row - (up * PAD)),
