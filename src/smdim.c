@@ -1774,6 +1774,14 @@ static void ordinates(struct view *v, int axis)
 	free(it.v);
 }
 
+// How near on the paper an end of a linear dimension must lie to an
+// edge or a hole: half a thousandth of an inch of the part, as the
+// drawing file gives the end, at the scale of the view.
+static double lin_near(const struct view *v)
+{
+	return v->scale / THOU / 2;
+}
+
 // Whether a visible edge of the view, square to the axis, or a hole,
 // lies at p on the axis: of the outline, of a cut-out or of a bend.
 static int visible_at(const struct view *v, int axis, double p)
@@ -1782,13 +1790,13 @@ static int visible_at(const struct view *v, int axis, double p)
 		const struct seg *s = &v->seg[i];
 
 		if (s->vis == 'v' && s->kind != 'c' &&
-		    fabs(along(axis, s->a) - p) < 1 / THOU / 2 &&
-		    fabs(along(axis, s->b) - p) < 1 / THOU / 2) {
+		    fabs(along(axis, s->a) - p) < lin_near(v) &&
+		    fabs(along(axis, s->b) - p) < lin_near(v)) {
 			return 1;
 		}
 	}
 	for (size_t i = 0; i < v->nhole; i++) {
-		if (fabs(along(axis, v->hole[i].c) - p) < 1 / THOU / 2) {
+		if (fabs(along(axis, v->hole[i].c) - p) < lin_near(v)) {
 			return 1;
 		}
 	}
@@ -1803,7 +1811,7 @@ static double lin_end(const struct view *v, struct reader *r, int axis)
 	double p = num(r) * v->scale;
 
 	for (size_t i = 0; i < v->nplace[axis]; i++) {
-		if (fabs(v->place[axis][i] - p) < 1 / THOU / 2) {
+		if (fabs(v->place[axis][i] - p) < lin_near(v)) {
 			return p;
 		}
 	}
@@ -1826,13 +1834,13 @@ static size_t lin_moves(const struct view *v, int axis, double p, size_t **out)
 		const struct seg *s = &v->seg[i];
 
 		if (s->vis == 'v' && s->kind != 'c' &&
-		    fabs(along(axis, s->a) - p) < 1 / THOU / 2 &&
-		    fabs(along(axis, s->b) - p) < 1 / THOU / 2) {
+		    fabs(along(axis, s->a) - p) < lin_near(v) &&
+		    fabs(along(axis, s->b) - p) < lin_near(v)) {
 			m[n++] = s->moves;
 		}
 	}
 	for (size_t i = 0; i < v->nhole; i++) {
-		if (fabs(along(axis, v->hole[i].c) - p) < 1 / THOU / 2) {
+		if (fabs(along(axis, v->hole[i].c) - p) < lin_near(v)) {
 			m[n++] = v->hole[i].moves;
 		}
 	}
