@@ -1930,7 +1930,7 @@ static void print_flat(const struct part *p, struct sview v)
 static void print_one(const struct part *ps, size_t n, struct sview v)
 {
 	size_t k = 0;
-	const char *at = v.where;
+	const char *where = v.where;
 
 	while (k < NVIEWS && strcmp(v.name, views[k].name) != 0) {
 		k++;
@@ -1938,13 +1938,13 @@ static void print_one(const struct part *ps, size_t n, struct sview v)
 	if (k == NVIEWS && strcmp(v.name, "flat") != 0) {
 		die("%s: %s: the views are front, back, left, right, top, "
 		    "bottom and flat",
-		    at, v.name);
+		    where, v.name);
 	}
 	if (v.section || ps[0].solid || n != 1 + ps[0].nins) {
 		if (k == NVIEWS) {
 			die("%s: the flat view is of one folded part, without "
 			    "a cut",
-			    at);
+			    where);
 		}
 		v.x = views[k].x;
 		v.y = views[k].y;
@@ -1984,9 +1984,9 @@ static double field_num(const struct place *c, const char *w, int any)
 static void read_view(const struct place *c, char *l, struct sview *v)
 {
 	char *name = split_first(&l);
-	char *hidden = split_first(&l);
-	char *scale = split_first(&l);
-	char *cut = split_first(&l);
+	const char *hidden = split_first(&l);
+	const char *scale = split_first(&l);
+	const char *cut = split_first(&l);
 
 	if (!name || !hidden || !cut || split_first(&l) ||
 	    (strcmp(hidden, "-h") != 0 && strcmp(hidden, "-") != 0)) {
@@ -2047,7 +2047,7 @@ static const char *read_unmarked(const struct place *c, char *l)
 // record on for smdim.
 static void view_record(struct views_in *in, char *l)
 {
-	char *w = NULL;
+	const char *w = NULL;
 
 	if (l[0] == ' ' || l[0] == '\t') {
 		if (!in->seen) {

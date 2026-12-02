@@ -510,8 +510,10 @@ static struct bern bern_mul(const struct bern *f, const struct bern *g)
 				   binom(h.deg, i + j);
 
 			for (int k = 0; k < dim; k++) {
-				double a = f->c[i][f->dim == 1 ? 0 : k];
-				double b = g->c[j][g->dim == 1 ? 0 : k];
+				size_t fk = f->dim == 1 ? 0 : (size_t)k;
+				size_t gk = g->dim == 1 ? 0 : (size_t)k;
+				double a = f->c[i][fk];
+				double b = g->c[j][gk];
 
 				h.c[i + j][k] += w * a * b;
 			}
@@ -625,7 +627,6 @@ static void pipe_patch(const struct surf *s, const struct spine *sp,
 		dd.c[i][0] += dd.c[i][1] + dd.c[i][2];
 		dd.c[i][1] = dd.c[i][2] = 0;
 	}
-	dd.dim = 1;
 	md = sp->d;
 	for (int i = 0; i <= md.deg; i++) {
 		set_bvec(&md, i, cross(m, bvec(&sp->d, i)));
@@ -845,8 +846,8 @@ static unsigned long print_pipe(unsigned long *id, const struct pipe_net *pn,
 	size_t cols = pn->sz.cols;
 	double uk[PIPE_PIECES + 1];
 	double um[PIPE_PIECES + 1];
-	double vk[3] = { 0, ng == 2 ? pn->cut : 1, 1 };
-	double vm[3] = { 3, ng == 2 ? 2 : 3, 3 };
+	const double vk[3] = { 0, ng == 2 ? pn->cut : 1, 1 };
+	const double vm[3] = { 3, ng == 2 ? 2 : 3, 3 };
 
 	for (size_t i = 0; i <= np; i++) {
 		uk[i] = (double)i;
@@ -857,7 +858,8 @@ static unsigned long print_pipe(unsigned long *id, const struct pipe_net *pn,
 	for (size_t i = 0; i < rows; i++) {
 		printf("%s(", i ? "," : "");
 		for (size_t j = 0; j < cols; j++) {
-			printf("%s#%lu", j ? "," : "", first + (i * cols) + j);
+			printf("%s#%lu", j ? "," : "",
+			       first + (unsigned long)((i * cols) + j));
 		}
 		printf(")");
 	}
@@ -902,7 +904,7 @@ static void pipe_net_of(const struct sface *fc, const struct pipe_reach *x,
 	int side = fmax(fabs(x->f[1].lo), fabs(x->f[1].hi)) <
 		   fmax(fabs(x->f[0].lo), fabs(x->f[0].hi));
 	struct span f = x->f[side];
-	struct span sp = { 0, 0 };
+	struct span sp;
 
 	pn->u.lo = x->u.lo - PIPE_PAD;
 	pn->u.hi = x->u.hi + PIPE_PAD;

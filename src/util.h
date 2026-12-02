@@ -61,10 +61,6 @@ char *xstrdup(const char *s);
 // Returns the file, or stdin for "-", NUL terminated.
 char *read_file(const char *path);
 
-// A temporary file holding the len bytes of text, at its start, or NULL
-// if it cannot be made.
-FILE *text_stream(const char *text, size_t len);
-
 // Splits s in place at newlines and returns the next line without its
 // line end, or NULL.  A carriage return before the newline goes too.
 char *next_line(char **s);
@@ -109,12 +105,5 @@ void sort_doubles(double *v, size_t n);
 #define NUM_MAX 1e6
 // Whether v is a finite number no larger than NUM_MAX either way.
 int num_ok(double v);
-
-// Reads *in by fmt as sscanf does, for the conversions %lf, %d and %Ns
-// (each of them suppressed with a *, as %*f) and %n, and the blanks and
-// other characters between them: each number by strtod or strtol, its
-// end checked.  Returns the number of conversions assigned; *in is set
-// past what it read.
-int scan(const char **in, const char *fmt, ...);
 
 #endif

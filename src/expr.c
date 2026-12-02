@@ -414,9 +414,9 @@ static struct ival atan2_range(const struct names *nm, struct ival y,
 static struct ival apply_range(const struct names *nm, enum fn f,
 			       const struct ival *a)
 {
-	double v[2] = { a[0].v, a[1].v };
-	double lo[2] = { a[0].lo, a[1].lo };
-	double hi[2] = { a[0].hi, a[1].hi };
+	const double v[2] = { a[0].v, a[1].v };
+	const double lo[2] = { a[0].lo, a[1].lo };
+	const double hi[2] = { a[0].hi, a[1].hi };
 	struct ival r = exact(apply(f, v));
 
 	if (!(a[0].lo < a[0].hi) && !(a[1].lo < a[1].hi)) {
@@ -1100,19 +1100,19 @@ static void tolerances(struct names *nm, const char *p)
 {
 	struct scan sc;
 	const char *at = p;
-	struct qty len;
+	struct qty lq;
 	struct qty ang;
 
 	memset(&sc, 0, sizeof(sc));
-	len = expr(nm, &at, &sc);
+	lq = expr(nm, &at, &sc);
 	ang = expr(nm, &at, &sc);
 	skip_space(&at);
 	if (*at) {
 		expr_fail(nm, "junk after the expression", at);
 	}
-	check_value(nm, len.r, p);
+	check_value(nm, lq.r, p);
 	check_value(nm, ang.r, p);
-	if (!(len.r.v >= 0) || !(ang.r.v >= 0) || kind_of(len) == KIND_ANGLE ||
+	if (!(lq.r.v >= 0) || !(ang.r.v >= 0) || kind_of(lq) == KIND_ANGLE ||
 	    kind_of(ang) == KIND_LENGTH) {
 		expr_fail(nm,
 			  "tolerance LEN ANGLE: a length and an angle, 0 or "
@@ -1120,7 +1120,7 @@ static void tolerances(struct names *nm, const char *p)
 			  NULL);
 	}
 	nm->tol_set = 1;
-	nm->tol_len = len.r.v;
+	nm->tol_len = lq.r.v;
 	nm->tol_ang = ang.r.v;
 }
 

@@ -1117,10 +1117,8 @@ struct loop {
 // it; returns their number.
 static size_t loop_corners(const struct loop *l, char *keep, size_t *v)
 {
-	const struct vec2 *p = l->p;
 	size_t n = l->n;
 	size_t nv = 0;
-	size_t far = 0;
 
 	for (size_t k = 0; k < n; k++) {
 		size_t before = l->flat[(k + n - 1) % n];
@@ -1132,6 +1130,9 @@ static size_t loop_corners(const struct loop *l, char *keep, size_t *v)
 		}
 	}
 	if (!nv) {
+		const struct vec2 *p = l->p;
+		size_t far = 0;
+
 		for (size_t k = 1; k < n; k++) {
 			if (hypot(p[k].x - p[0].x, p[k].y - p[0].y) >
 			    hypot(p[far].x - p[0].x, p[far].y - p[0].y)) {
@@ -1375,7 +1376,7 @@ static void add_loop(struct section_loops *sl, const struct loop *l, size_t k)
 static void put_part_loops(const struct sv *s, const struct cuts *cs,
 			   struct section_loops *sl)
 {
-	struct cut *c = cs->c;
+	const struct cut *c = cs->c;
 	size_t part = cs->part;
 	int open = 0;
 

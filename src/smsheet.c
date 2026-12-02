@@ -569,10 +569,14 @@ static int lists(const struct paper *t, const char *name)
 {
 	size_t n = strlen(name);
 
-	for (const char *at = t->fields; *at; at += strcspn(at, " ") + 1) {
-		if (strncmp(at, name, n) == 0 && at[n] == ' ') {
+	for (const char *at = t->fields; *at;) {
+		size_t w = strcspn(at, " ");
+
+		if (w == n && strncmp(at, name, n) == 0) {
 			return 1;
 		}
+		at += w;
+		at += *at == ' ';
 	}
 	return 0;
 }

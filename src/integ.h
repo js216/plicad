@@ -15,7 +15,6 @@ struct solid_mass {
 	struct vec moment;
 };
 
-struct solid_mass shape_mass(const struct shape *sh);
 // The share of face f of sh in its volume, area and moment.
 struct solid_mass face_mass(const struct shape *sh, size_t f);
 // The mass of sh, the bounds of its errors to *err if err is not NULL:

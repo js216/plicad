@@ -315,9 +315,6 @@ void scene_render(const struct scene *s, unsigned char *rgb);
 void scene_place(struct scene *s);
 // Picks part i, or none for NONE.
 void scene_select(struct scene *s, size_t i);
-// Picks the part of the name, or the first part of the unit of the name,
-// or none for NULL or a name of none.
-void scene_select_name(struct scene *s, const char *name);
 // Centers the view on the middle of the box of what is lit, the unit of
 // the picked part s->level units up (0 the part alone), as F fits it,
 // where it stands, at the same zoom and direction, or, if it

@@ -1344,8 +1344,6 @@ static void print_curves(struct view *v)
 {
 	struct pt far = { v->box.x1, v->box.y1 };
 
-	size_t n = 0;
-
 	print_segs(v);
 	print_arcs(v);
 	for (size_t i = 0; i < v->nface; i++) {
@@ -1356,8 +1354,8 @@ static void print_curves(struct view *v)
 	for (size_t i = 0; i < v->npoly; i++) {
 		struct poly *l = &v->poly[i];
 		double length = 0;
+		size_t n = 0;
 
-		n = 0;
 		for (size_t k = 0; k < l->n; k++) {
 			struct pt q = to_paper(v, l->p[k]);
 
@@ -1936,7 +1934,7 @@ static void linear(struct view *v, struct reader *r)
 	struct style st = { pq(axis, (a + b) / 2, row + (up * TEXT_H)),
 			    axis ? UPRIGHT : 0, 'c', TEXT_H };
 	struct pt ab = { a, b };
-	struct span tol = { 0, 0 };
+	struct span tol;
 
 	if (!axis && strcmp(ax, "x") != 0) {
 		die("%s:%u: expected lin x|y A B", r->what, r->line);

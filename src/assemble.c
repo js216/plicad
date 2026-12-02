@@ -202,7 +202,6 @@ static void try_at(struct work *w, const struct motion *mv, struct at at,
 	const struct asm_line *l = mv->l;
 	const struct asm_line *u = mv->unit == NONE ? NULL : &w->a.ln[mv->unit];
 	size_t j = at.step;
-	double f = at.share;
 	struct rigid frame = mv->unit == NONE ? rig_id() :
 						w->a.ln[mv->unit].world;
 	struct rigid d = l->has_path ? pose(l, frame, at) : rig_id();
@@ -211,6 +210,7 @@ static void try_at(struct work *w, const struct motion *mv, struct at at,
 
 	if (j < l->path.n) {
 		const struct asm_step *st = &l->path.s[j];
+		double f = at.share;
 
 		s = f * (st->turn ? fabs(st->deg) : len(st->d));
 	}

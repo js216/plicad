@@ -170,11 +170,11 @@ static struct ept ellipse_near(struct axes ax, struct ept y)
 	struct ept x = { 0, 0 };
 	double *x0 = &x.x0;
 	double *x1 = &x.x1;
-	double r0 = (e0 / e1) * (e0 / e1);
 	double numer = e0 * y0;
 	double denom = (e0 * e0) - (e1 * e1);
 
 	if (y1 > 0 && y0 > 0) {
+		double r0 = (e0 / e1) * (e0 / e1);
 		double z0 = y0 / e0;
 		double z1 = y1 / e1;
 		double sb = near_root(r0, z0, z1, (z0 * z0) + (z1 * z1) - 1);

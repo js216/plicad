@@ -43,7 +43,7 @@
 #define COARSE (PI / 8) // The first piece of a ring in shape_mass_to.
 #define ROUNDING 1e-12 // The rounding of a sum, of the sizes of its terms.
 #define GEO 1e-9 // Of a size, the nearest that edges prove their form.
-#define FACE_REL 1e-10 // The accuracy of a ring in shape_mass.
+#define FACE_REL 1e-10 // The accuracy of a ring in face_mass.
 #define DELTA 2e-3 // The most distance from a mesh to its face, in mm.
 #define STEP 0.9 // Of the step of a mesh that makes DELTA, the share it takes.
 #define AWAY 0.5 // Of x, the least size of an axis not near it.
@@ -226,7 +226,7 @@ struct acc {
 // are of degree 2 in u, or sums of cos k u and sin k u, k up to 3; of a
 // pipe, a sum by Gauss's rule on pieces.
 static void inner(const struct surf *s, double u0, struct uv q, double *G,
-		  struct trig *c, struct acc *z)
+		  struct trig *c, const struct acc *z)
 {
 	double span = q.u - u0;
 	double m = ceil(fabs(span) / z->piece);
@@ -652,7 +652,7 @@ static int rule_of(const struct surf *s, const struct sedge *e, int *deg)
 static int pipe_bounds(const struct surf *s, double y, double *b)
 {
 	double ch = cosh(y);
-	double ex = exp(2 * y) - 1;
+	double ex = expm1(2 * y);
 	double lo = fmin(s->r, s->r3);
 	double hi = fmax(s->r, s->r3);
 	double half = fabs((s->r3 * s->r3) - (s->r * s->r)) / 2;
@@ -685,7 +685,7 @@ static double ring_height(const struct surf *s)
 	double lo = fmin(s->r, s->r3);
 	double half = fabs((s->r3 * s->r3) - (s->r * s->r)) / 2;
 
-	return half > 0 ? fmin(1, log(1 + (lo * lo / (2 * half))) / 2) : 1;
+	return half > 0 ? fmin(1, log1p(lo * lo / (2 * half)) / 2) : 1;
 }
 
 // Adds the loop integral of G dv along a ring of a pipe, at u = u1, from
@@ -753,8 +753,8 @@ static void ring_sum(const struct facemap *m, const struct sedge *e, double a,
 	double u1 = q.u;
 	double th = dv > 0 ? b - a : a - b;
 	struct sums sm;
-	double *sum = sm.sum;
-	double *mag = sm.mag;
+	const double *sum = sm.sum;
+	const double *mag = sm.mag;
 	double bound[NQ];
 
 	double y = ring_height(s);
@@ -920,20 +920,6 @@ struct solid_mass face_mass(const struct shape *sh, size_t f)
 	facemap_init(&m, sh, f);
 	z = face_sum(&m, (struct grain){ PIECE, FACE_REL });
 	return mass_of(sh, f, z.sum);
-}
-
-struct solid_mass shape_mass(const struct shape *sh)
-{
-	struct solid_mass m = { 0, 0, { 0, 0, 0 } };
-
-	for (size_t i = 0; i < sh->nf; i++) {
-		struct solid_mass f = face_mass(sh, i);
-
-		m.volume += f.volume;
-		m.area += f.area;
-		m.moment = add(m.moment, f.moment);
-	}
-	return m;
 }
 
 // The sums of sphere face f of sh in the frame of the axis of one of its
@@ -1254,7 +1240,6 @@ static int mesh_sum(const struct facemap *m, struct acc *z)
 	size_t ne = r.end - r.first;
 	size_t n = 0;
 	size_t k = 0;
-	size_t w = 0;
 	struct mpt c[4];
 	struct mpt *g = NULL;
 	struct mesh x;
@@ -1304,7 +1289,8 @@ static int mesh_sum(const struct facemap *m, struct acc *z)
 	n = (size_t)ceil(sqrt(fmax(dist2(c, c + 1), dist2(c + 2, c + 3))) / h);
 	k = (size_t)ceil(sqrt(fmax(dist2(c + 1, c + 2), dist2(c + 3, c))) / h);
 	for (n += !n, k += !k;; n += (n / 4) + 1, k += (k / 4) + 1) {
-		w = n + 1;
+		size_t w = n + 1;
+
 		if (w * (k + 1) > MESH_MOST) {
 			free(g);
 			return 0;

@@ -1319,6 +1319,9 @@ static int args(char **w, size_t n, double *x, size_t want)
 }
 
 static void find_command(struct scene *s, char **w, size_t n);
+// Picks the part of the name, or the first part of the unit of the name,
+// or none for NULL or a name of none.
+static void scene_select_name(struct scene *s, const char *name);
 
 // Runs a command of the camera into r; returns 1 if it is none.
 static int cam_command(struct scene *s, char **w, size_t n, struct cmd *r)
@@ -1362,7 +1365,7 @@ void scene_select(struct scene *s, size_t i)
 	s->centered = 0;
 }
 
-void scene_select_name(struct scene *s, const char *name)
+static void scene_select_name(struct scene *s, const char *name)
 {
 	size_t k = NONE;
 
