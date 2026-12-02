@@ -20,13 +20,13 @@ fail() {
 # sv RECORD part.st: the view of the part that the view record RECORD,
 # VIEW -h|- SCALE DEPTH|-, asks smview for.
 sv() {
-	printf 'view %s\n' "$1" | $S/smview "$2"
+	printf 'view %s\n' "$1" | tag="$1" $S/smview "$2"
 }
 
 # draw part.draw part.st: the drawing of the part, by the pipe of the
 # programs, in 60 s at most.
 draw() {
-	timeout 60 sh -c '"$0/smsheet" -v "$1" | "$0/smview" "$2" |
+	tag="$1" timeout 60 sh -c '"$0/smsheet" -v "$1" | "$0/smview" "$2" |
 		"$0/smdim" | "$0/smsheet" "$1" -' "$S" "$1" "$2"
 }
 
@@ -51,15 +51,16 @@ done
 # A hatch over the whole view moves no callout: a text may lie on it,
 # and its lines stop round the text.
 sv 'top - 1 -' build/bracket.st > $B/bracket.view
-$S/smdim < $B/bracket.view | grep '^text' > $B/plain
-{ cat $B/bracket.view; echo 'hatch 0 0 4 2.2'; } | $S/smdim > $B/hatch.dim
+tag=plain $S/smdim < $B/bracket.view | grep '^text' > $B/plain
+{ cat $B/bracket.view; echo 'hatch 0 0 4 2.2'; } |
+	tag=hatch $S/smdim > $B/hatch.dim
 grep '^text' $B/hatch.dim | cmp -s - $B/plain ||
 	fail "a hatch moves the callouts of the bracket"
 grep -q '^clear' $B/hatch.dim || fail "no clear record for a hatch"
 
 # The datum ordinate on the far side starts at the datum edge, which
 # stops at x = 60 mm, not at the far side of the view.
-sv 'top - 1 -' build/notch.st | $S/smdim > $B/notch.dim
+sv 'top - 1 -' build/notch.st | tag=notch $S/smdim > $B/notch.dim
 awk '$1 == "thin" && $3 == 0 && $5 == 0 && $2 < 2.4 && $4 > 4 { ok = 1 }
 	END { exit !ok }' $B/notch.dim ||
 	fail "notch: the datum ordinate does not start at the datum edge"
@@ -67,10 +68,11 @@ awk '$1 == "thin" && $3 == 0 && $5 == 0 && $2 < 2.4 && $4 > 4 { ok = 1 }
 # A leader whose point lies where a hole callout would stand: the
 # callout keeps off the point, and the leader finds its room.
 sv 'top - 1 -' build/plate.st > $B/plate.view
-at=$($S/smdim < $B/plate.view | awk '$1 == "text" && $7 ~ /%%c/ {
+at=$(tag=plate $S/smdim < $B/plate.view | awk '$1 == "text" && $7 ~ /%%c/ {
 	print $2 + 0.1, $3; exit }')
 { cat $B/plate.view; echo "leader $at MASK HERE"; } |
-	$S/smdim > /dev/null || fail "plate: no room for a leader at $at"
+	tag='plate leader' $S/smdim > /dev/null ||
+	fail "plate: no room for a leader at $at"
 
 # A drawing file without a newline at its end, whose last line is its
 # one view, is drawn (fuzzer finding); one with no view is refused
@@ -106,7 +108,7 @@ draw $B/word2.draw build/cube.st > $B/word2.ps &&
 	echo '(<) print Title print (>) print'; } > $B/echo.ps
 { head -5 test/cube.draw; echo 'template echo.ps'; echo 'view top scale 1'
 	printf '%s\n' 'field Title A (B) \C \\ )( ('; } > $B/echo.draw
-sv 'top - 1 -' build/plate.st | $S/smdim > $B/echo.dim
+sv 'top - 1 -' build/plate.st | tag=echo $S/smdim > $B/echo.dim
 $S/smsheet $B/echo.draw $B/echo.dim > $B/echo.ps.out
 gs -q -dNOPAUSE -dBATCH -dSAFER -sDEVICE=nullpage $B/echo.ps.out \
 	2> /dev/null | grep -F -q '<A (B) \C \\ )( (>' ||
@@ -150,7 +152,7 @@ awk '/^\[\(/ && $NF == "TX" && $(NF - 5) + 0 == 1.2 {
 # leader and its dot, so that smsheet keeps them on the paper and off
 # the other views (fuzzer finding).
 { sv 'top - 1 -' build/plate.st; echo 'leader 2 3.5 OFF'; } |
-	$S/smdim > $B/off.dim
+	tag=off $S/smdim > $B/off.dim
 awk '$1 == "box" && $5 >= 3.52 { ok = 1 } END { exit !ok }' $B/off.dim ||
 	fail "a leader off the part lies outside the box of its view"
 
@@ -173,7 +175,7 @@ draw $B/tight.draw build/bracket.st > $B/tight.out &&
 printf '%s\n' '%%PliCadPaper: 30 3' '%%PliCadRoom: 0.5 0.5 29.5 1' \
 	> $B/low.ps
 printf '%s\n' 'units in' 'template low.ps' 'view top scale 1' > $B/low.draw
-sv 'top - 1 -' build/plate.st | $S/smdim > $B/low.dim
+sv 'top - 1 -' build/plate.st | tag=low $S/smdim > $B/low.dim
 h=$($S/smsheet $B/low.draw $B/low.dim 2>&1 > /dev/null |
 	sed -n 's/.* takes [0-9.]* x \([0-9.]*\) in .*/\1/p')
 : > $B/low.res
@@ -192,7 +194,8 @@ grep -q '^0.005 0$' $B/low.res && grep -q '^-0.006 1$' $B/low.res &&
 # the texts of the row over the flat view of rowcorner at scale 1/4
 # stand past the column right of it, whose texts stay under that row
 # (fuzzer finding).
-sv 'flat - 0.25 -' build/rowcorner.st | $S/smdim > $B/rowcorner.dim
+sv 'flat - 0.25 -' build/rowcorner.st |
+	tag=rowcorner $S/smdim > $B/rowcorner.dim
 awk '$1 == "text" && $4 == 90 && $5 == "l" { if (!rx || $2 > rx) rx = $2
 		if (!ry || $3 < ry) ry = $3 }
 	$1 == "text" && $4 == 0 && $5 == "l" && $6 == 0.120 &&

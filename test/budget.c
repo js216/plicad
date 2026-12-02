@@ -13,9 +13,10 @@
 // the budgets, one case a line, the values and then the name:
 //   KEY VALUE [KEY VALUE...] -- NAME...
 // and the margins of all of them, which it states:
-//   margin KEY FACTOR [KEY FACTOR...] [slack SECONDS]
-// A value over its budget times its factor, and the time over that and
-// the slack too, fails the case, with a line on the standard error; a
+//   margin KEY FACTOR|KEY+ AMOUNT [...] [slack SECONDS]
+// A value over its budget times its factor, or plus its amount for a
+// key KEY+, and the time over that and the slack too, fails the case,
+// with a line on the standard error; a
 // case FILE has no line of is new, and its values go to the end of FILE
 // as its budget.  Budgets are never changed but by hand.  The exit
 // status is that of COMMAND, or 1 for a value over its budget.  Of a
@@ -91,7 +92,7 @@ static char *pairs(char *s, struct values *x)
 	return *s ? s : NULL;
 }
 
-// The factor of the key in the margins m, or 0 for none.
+// The value of the key in the margins m, or 0 for none.
 static double factor(const struct values *m, const char *key)
 {
 	for (size_t i = 0; i < m->n; i++) {
@@ -100,6 +101,15 @@ static double factor(const struct values *m, const char *key)
 		}
 	}
 	return 0;
+}
+
+// The amount of the key in the margins m, the value of KEY+, or 0.
+static double amount(const struct values *m, const char *key)
+{
+	char plus[sizeof(m->key[0]) + 1];
+
+	(void)snprintf(plus, sizeof(plus), "%s+", key);
+	return factor(m, plus);
 }
 
 // Holds the values got of the case name to its budget in file path, or
@@ -136,12 +146,14 @@ static int hold(const char *path, const char *name, const struct values *got)
 		found = 1;
 		for (size_t i = 0; i < b.n; i++) {
 			double k = factor(&m, b.key[i]);
-			double lim = b.v[i] * k;
+			double plus = amount(&m, b.key[i]);
+			int held = k > 0 || plus > 0;
+			double lim = (k > 0 ? b.v[i] * k : b.v[i]) + plus;
 
 			if (!strcmp(b.key[i], "cpu")) {
 				lim += m.slack;
 			}
-			for (size_t j = 0; k > 0 && j < got->n; j++) {
+			for (size_t j = 0; held && j < got->n; j++) {
 				if (!strcmp(got->key[j], b.key[i]) &&
 				    got->v[j] > lim) {
 					(void)fprintf(stderr,

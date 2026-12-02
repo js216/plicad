@@ -175,17 +175,20 @@ solids() {
 # larger than a drafted corner where it meets it is refused with the
 # face of the corner and its radius there (test/bad_bigcorner.part).
 fillet() {
-	$S/extrude test/oneround.part | $S/fillet -l - |
+	$S/extrude test/oneround.part | tag=oneround $S/fillet -l - |
 		cmp -s - test/oneround.edges || return 1
-	$S/extrude test/bad_override.part | $S/fillet - 2>&1 > /dev/null |
+	$S/extrude test/bad_override.part |
+		tag=bad_override $S/fillet - 2>&1 > /dev/null |
 		grep -q ':7: this rule matches no edge: the rule of line 8' ||
 		{ echo "FAIL fillet override"; return 1; }
-	$S/extrude test/bad_bigcorner.part | $S/fillet - 2>&1 > /dev/null |
+	$S/extrude test/bad_bigcorner.part |
+		tag=bad_bigcorner $S/fillet - 2>&1 > /dev/null |
 		grep -q ':10: the round of 5.08 of the edge of box.end and '\
 'box.side is larger than the corner of box.side there, of radius '\
 '2.69406 at 3.09501 -14 3.09501' ||
 		{ echo "FAIL fillet round larger than a corner"; return 1; }
-	$S/extrude test/roundfirst.part | $S/fillet - > build/roundfirst.st &&
+	$S/extrude test/roundfirst.part |
+		tag=roundfirst $S/fillet - > build/roundfirst.st &&
 		! $S/bool build/roundfirst.st > /dev/null 2> build/bad.err &&
 		grep -q 'bool takes faces on planes' build/bad.err || return 1
 	pipes || return 1
@@ -226,10 +229,10 @@ pipes() {
 				build/part_$t.step)" -eq "$k" ||
 			{ echo "FAIL pipes $t"; return 1; }
 		grep -v '^round' test/$t.part > build/sharp_$t.part
-		$S/extrude build/sharp_$t.part | $S/bool - | $S/measure - \
-			> build/sharp_$t.measure &&
-			$S/extrude test/$t.part | $S/bool - | $S/fillet -l - \
-				> build/$t.edges || return 1
+		$S/extrude build/sharp_$t.part | tag=sharp_$t $S/bool - |
+			tag=sharp_$t $S/measure - > build/sharp_$t.measure &&
+			$S/extrude test/$t.part | tag=$t $S/bool - |
+			tag=$t $S/fillet -l - > build/$t.edges || return 1
 		awk -v a="^$a[.]" -v b="^($b)[.]" -v r=5.08 -v t=$t '
 			FILENAME ~ /edges$/ && (($2 ~ a && $3 ~ b) ||
 				($2 ~ b && $3 ~ a)) { l += $6 }
@@ -458,7 +461,8 @@ bad() {
 tools() {
 	$S/smfold -M test/deps.sm | sort | tr '\n' ' ' | grep -qx 'A B C ' ||
 		{ echo "FAIL smfold -M"; return 1; }
-	$S/family screws M3 pan 10 | $S/extrude - | $S/bool - | $S/measure - |
+	$S/family screws M3 pan 10 | $S/extrude - | $S/bool - |
+		tag=family $S/measure - |
 		grep -qx 'volume 129.7980' || { echo "FAIL family"; return 1; }
 	# The bought parts of the library make their solids: the fan, and
 	# the mount and the strap of the handle, whose volumes are those of
@@ -467,7 +471,7 @@ tools() {
 		$S/tostep build/fan.st > build/fan.step || return 1
 	for k in mount:19.05:25.4:6.5 strap:190.5:22:3; do
 		$S/smfold lib/parts/keystone/8353_${k%%:*}.sm |
-			$S/measure - | awk -v k="$k" '/^volume/ {
+			tag=${k%%:*} $S/measure - | awk -v k="$k" '/^volume/ {
 				split(k, d, ":"); pi = 3.14159265358979
 				v = (d[2] * d[3] - 4 * (1 - pi / 4)) * d[4]
 				ok = $2 - v < 1e-3 && v - $2 < 1e-3 }
@@ -593,14 +597,15 @@ args() {
 # drawing part.draw part.st makes the drawing of a part by the pipe of
 # the programs.
 drawing() {
-	$S/smsheet -v "$1" | $S/smview "$2" | $S/smdim | $S/smsheet "$1" -
+	$S/smsheet -v "$1" | tag="$1" $S/smview "$2" | tag="$1" $S/smdim |
+		$S/smsheet "$1" -
 }
 # sv RECORD part.st writes the view of the part that the view record
 # RECORD, VIEW -h|- SCALE DEPTH|-, asks smview for; at scale 2.54 its
 # curves keep within .01 mm.  unscaled sets the scale of the view
 # record of a view to 1, for smdim.
 sv() {
-	printf 'view %s\n' "$1" | $S/smview "$2"
+	printf 'view %s\n' "$1" | tag="$1" $S/smview "$2"
 }
 unscaled() {
 	sed '1s/ [^ ]*$/ 1/' "$@"
@@ -631,7 +636,7 @@ draw() {
 	$S/smfold test/coat.sm > build/coat.st &&
 		drawing test/coat.draw build/coat.st \
 			> build/coatdraw.ps &&
-		sv 'front - 1 -' build/coat.st | $S/smdim > build/coat.dim &&
+		sv 'front - 1 -' build/coat.st | tag=coat $S/smdim > build/coat.dim &&
 		test "$(grep -c '^line p v' build/coat.dim)" -eq 8 &&
 		test "$(grep -c '^hatch' build/coat.dim)" -eq 2 ||
 		{ echo "FAIL drawing coats"; return 1; }
@@ -639,7 +644,7 @@ draw() {
 	# hatch, their sides drawn as before; smsheet passes the record to
 	# smdim under each view.
 	{ sv 'front - 1 -' build/coat.st; echo 'unhatched clear black'; } |
-		$S/smdim > build/coat.unhatched.dim &&
+		tag=coat.unhatched $S/smdim > build/coat.unhatched.dim &&
 		test "$(grep -c '^hatch' build/coat.unhatched.dim)" -eq 0 &&
 		test "$(grep -c '^line p v' build/coat.unhatched.dim)" -eq 8 &&
 		{ cat test/coat.draw; echo 'unhatched black'; } \
@@ -668,7 +673,8 @@ draw() {
 		solid test/textured.part build/part_textured.st &&
 		sv 'top - 2.54 -' build/part_block.st > build/block.top &&
 		test "$(grep -c '^hole ' build/block.top)" -eq 2 &&
-		unscaled build/block.top | $S/smdim | grep -q '^dim hole' &&
+		unscaled build/block.top | tag=block $S/smdim |
+			grep -q '^dim hole' &&
 		sv 'front -h 2.54 -' build/part_block.st |
 		grep -q '^line o h ' &&
 		sv 'front - 2.54 -15' build/part_block.st |
@@ -695,7 +701,8 @@ draw() {
 		test "$(grep -c "^hole .* $t\$" build/tapped.top)" -eq 2 &&
 		grep -qx "$b" build/tapped.top &&
 		grep -qx "$c by plain" build/tapped.top &&
-		{ echo 'units mm'; unscaled build/tapped.top; } | $S/smdim \
+		{ echo 'units mm'; unscaled build/tapped.top; } |
+			tag=tapped $S/smdim \
 			> build/tapped.dim &&
 		grep -qx 'dim hole 2.5000 2 M3X0.5-6H THRU' build/tapped.dim &&
 		grep -q ' %%v%%c3.50 X 90%%d FARSIDE, 2X$' build/tapped.dim &&
@@ -718,7 +725,8 @@ draw() {
 		grep -qx 'fill cut 0' build/stack.view &&
 		grep -qx 'fill cut 1' build/stack.view &&
 		! grep -q '^line o v 18.300000 ' build/stack.view &&
-		{ echo 'units mm'; unscaled build/stack.view; } | $S/smdim \
+		{ echo 'units mm'; unscaled build/stack.view; } |
+			tag=stack $S/smdim \
 			> build/stack.dim &&
 		grep -qx 'fill hatch 45 0.0800' build/stack.dim &&
 		grep -qx 'fill hatch 135 0.0800' build/stack.dim &&
@@ -745,12 +753,14 @@ draw() {
 			build/tilt.coarse)" -lt \
 			"$(awk '$1 == "poly" { n += $4 } END { print n }' \
 				build/tilt.fine)" &&
-		unscaled build/tilt.fine | $S/smdim | grep -q '^poly e v ' &&
+		unscaled build/tilt.fine | tag=tilt $S/smdim |
+			grep -q '^poly e v ' &&
 		sv 'front - 2.54 -' build/part_coatdisc.st \
 			> build/coatdisc.view &&
 		test "$(awk '$1 == "coat" { print $4 }' build/coatdisc.view)" \
 			-gt 12 &&
-		unscaled build/coatdisc.view | $S/smdim > build/coatdisc.dim &&
+		unscaled build/coatdisc.view | tag=coatdisc $S/smdim \
+			> build/coatdisc.dim &&
 		grep -q '^text .* T$' build/coatdisc.dim &&
 		! grep -q '^dim radius' build/coatdisc.dim ||
 		{ echo "FAIL drawing curves of solids"; return 1; }
@@ -773,9 +783,10 @@ draw() {
 		r24=$(awk '$1 == "texture" && $2 == "vdi24" { print $3 }' \
 			build/twotex.front) &&
 		{ test "$r18$r24" = UT || test "$r18$r24" = TU; } &&
-		unscaled build/twotex.top | $S/smdim > build/twotex.top.dim &&
+		unscaled build/twotex.top | tag=twotex.top $S/smdim \
+			> build/twotex.top.dim &&
 		test "$(grep -c "^text .* $r18\$" build/twotex.top.dim)" -eq 1 &&
-		unscaled build/twotex.front | $S/smdim \
+		unscaled build/twotex.front | tag=twotex.front $S/smdim \
 			> build/twotex.front.dim &&
 		test "$(grep -c "^text .* $r24\$" build/twotex.front.dim)" -eq 1 &&
 		drawing test/twotex.draw build/part_twotex.st \
@@ -803,14 +814,15 @@ draw() {
 				END { exit n != 2 }' build/roundsect.view &&
 			{ unscaled build/roundsect.view
 				echo 'lin x 0 1.181102'; } |
-			$S/smdim | grep -qx 'dim lin x 30.0000 1.181' ||
+			tag=lin $S/smdim | grep -qx 'dim lin x 30.0000 1.181' ||
 			{ echo "FAIL drawing lin on a section, chord $t"; return 1; }
 	done
 	drawing test/inserts.draw build/inserts.st \
 		> build/inserts.ps &&
 		grep -q '3 X NUT-M3, INSTALL FAR SIDE' build/inserts.ps &&
 		grep -q '1 X STANDOFF-M3, INSTALL NEAR SIDE' build/inserts.ps &&
-		sv 'top - 2.54 -' build/inserts.st | unscaled | $S/smdim \
+		sv 'top - 2.54 -' build/inserts.st | unscaled |
+			tag=inserts $S/smdim \
 			> build/inserts.dim &&
 		! grep -q '^dim hole' build/inserts.dim &&
 		test "$($S/tostep build/inserts.st | grep -c MANIFOLD)" -eq 5 ||
@@ -1006,10 +1018,11 @@ viewer() {
 				'view iso' 'zoom 0.5' 'turn 10 5' \
 				'shot build/view.shot.ppm' 'bogus' \
 				'hide nomatch' 'turn x 1' 'quit' 'list' |
-			$S/view -b -s 80x60 test/view.scene 2>&1 &&
+			tag=session $S/view -b -s 80x60 test/view.scene 2>&1 &&
 			cksum < build/view.shot.ppm
 	} > build/view.out && cmp -s build/view.out test/view.expected ||
 		{ echo "FAIL view session"; return 1; }
+	n=0
 	for bad in 'mesh a' 'mesh a nofile.obj' 'view sideways' 'thing' \
 		'mesh a ../test/cube.obj move 1 2' \
 		'image a ../test/cube.obj 0' 'mesh a bad.obj' \
@@ -1022,8 +1035,9 @@ mesh a ../test/cube.obj with c msg a note' \
 		'mesh c ../test/cube.obj
 mesh a ../test/cube.obj with c group g'; do
 		printf '%s\n' 'f 1 2 3' > build/bad.obj
-		printf '%s\n' "$bad" > build/bad.scene
-		$S/view -c build/bad.scene > /dev/null 2> build/bad.err
+		n=$((n + 1))
+		printf '%s\n' "$bad" > build/bad$n.scene
+		$S/view -c build/bad$n.scene > /dev/null 2> build/bad.err
 		if unrefused $? || ! grep -q '^view: ' build/bad.err; then
 			echo "FAIL view refuses $bad"
 			return 1
@@ -1045,7 +1059,7 @@ mesh a ../test/cube.obj with c group g'; do
 			'list' 'undo' 'list' 'see cube' 'see point' 'see fc' \
 			'solid point' 'list' \
 			'shot build/see.shot.ppm' |
-			$S/view -b -s 80x60 test/view.scene 2>&1 &&
+			tag=moves $S/view -b -s 80x60 test/view.scene 2>&1 &&
 			cksum < build/moves.shot.ppm &&
 			cksum < build/see.shot.ppm
 	} > build/moves.out &&
@@ -1069,7 +1083,8 @@ mesh a ../test/cube.obj with c group g'; do
 		'list' 'msg' 'play 2' 'msg' 'msg a note of the pipe' 'msg' \
 		'play 3' 'msg' 'play 4' 'msg' 'play 1' 'msg' 'msg -' 'msg' \
 		'play 2.5' 'list' 'home' 'msg' |
-		$S/view -b -s 80x60 test/steps.scene > build/steps.out 2>&1 &&
+		tag=steps $S/view -b -s 80x60 test/steps.scene \
+			> build/steps.out 2>&1 &&
 		cmp -s build/steps.out test/steps.expected ||
 		{ echo "FAIL view steps"; return 1; }
 	# find picks the part whose name matches best, in either case and a
@@ -1077,7 +1092,8 @@ mesh a ../test/cube.obj with c group g'; do
 	# then a whole part of it, the start of a part, and elsewhere, as
 	# test/find.expected has them.
 	printf '%s\n' 'find A' 'find U' 'find C' 'find u2.A' 'find zzz' |
-		$S/view -b -s 80x60 test/steps.scene > build/find.out 2>&1 &&
+		tag=find $S/view -b -s 80x60 test/steps.scene \
+			> build/find.out 2>&1 &&
 		cmp -s build/find.out test/find.expected ||
 		{ echo "FAIL view find"; return 1; }
 	# With the pointer on no part, the keys h, o and s act on the picked
@@ -1085,14 +1101,16 @@ mesh a ../test/cube.obj with c group g'; do
 	printf '%s\n' 'view front' fit 'key h 2 2' list 'select cube' \
 		'key h 2 2' list reset 'key o 2 2' list 'key o 2 2' list \
 		'key s 2 2' list |
-		$S/view -b -s 80x60 test/view.scene > build/showpick.out 2>&1 &&
+		tag=showpick $S/view -b -s 80x60 test/view.scene \
+			> build/showpick.out 2>&1 &&
 		cmp -s build/showpick.out test/showpick.expected ||
 		{ echo "FAIL view keys on the picked part"; return 1; }
 	# h acts on what is lit: at level 1 all of unit u1, at level 0 the
 	# part alone.
 	printf '%s\n' 'select u1/a' 'key h 2 2' list reset 'level 0' \
 		'key h 2 2' list |
-		$S/view -b -s 80x60 test/steps.scene > build/hlevel.out 2>&1 &&
+		tag=hlevel $S/view -b -s 80x60 test/steps.scene \
+			> build/hlevel.out 2>&1 &&
 		test "$(grep -c '^u1/. .* hidden' build/hlevel.out)" -eq 3 &&
 		test "$(grep -c '^u1/a .* hidden' build/hlevel.out)" -eq 2 ||
 		{ echo "FAIL view h at the level"; return 1; }
@@ -1109,13 +1127,13 @@ mesh a ../test/cube.obj with c group g'; do
 		printf '%s\n' 'view front' fit 'shot build/fit_scene.ppm' \
 			'fit picked' 'shot build/fit_none.ppm' 'select cube' \
 			'fit picked' 'shot build/fit_cube.ppm' |
-		$S/view -b -s 80x60 test/view.scene &&
+		tag='fit picked' $S/view -b -s 80x60 test/view.scene &&
 		printf '%s\n' 'view front' 'select u1/a' 'fit picked' \
 			'shot build/fit_ua.ppm' 'select u1/b' 'fit picked' \
 			'shot build/fit_ub.ppm' center 'shot build/fit_uc.ppm' \
 			'level 0' 'fit picked' 'shot build/fit_p0.ppm' center \
 			'shot build/fit_c0.ppm' |
-		$S/view -b -s 80x60 test/steps.scene &&
+		tag='fit unit' $S/view -b -s 80x60 test/steps.scene &&
 		cmp -s build/fit_ua.ppm build/fit_ub.ppm &&
 		cmp -s build/fit_ub.ppm build/fit_uc.ppm &&
 		cmp -s build/fit_p0.ppm build/fit_c0.ppm &&
@@ -1131,15 +1149,15 @@ mesh a ../test/cube.obj with c group g'; do
 		v="$S/view -b -s 80x60 test/view.scene"
 		printf '%s\n' 'view top' 'fit' 'select point' 'center' \
 			'pick 40 30' 'center' 'shot build/center2.ppm' |
-			$v > build/center.out &&
+			tag=center $v > build/center.out &&
 			grep -qx point build/center.out &&
 			printf '%s\n' 'view top' 'fit' 'select point' 'center' \
-				'zoom 0.5' 'shot build/zoom2.ppm' | $v &&
+				'zoom 0.5' 'shot build/zoom2.ppm' | tag=zoom $v &&
 			cmp -s build/center2.ppm build/zoom2.ppm &&
 			printf '%s\n' 'view top' 'fit' 'select' 'center' \
-				'shot build/center0.ppm' | $v &&
+				'shot build/center0.ppm' | tag='center none' $v &&
 			printf '%s\n' 'view top' 'fit' 'shot build/fit0.ppm' |
-				$v &&
+				tag=fit0 $v &&
 			cmp -s build/center0.ppm build/fit0.ppm &&
 			! cmp -s build/center2.ppm build/fit0.ppm
 	} > /dev/null 2>&1 ||
@@ -1192,7 +1210,7 @@ mesh a ../test/cube.obj with c group g'; do
 				done
 			done
 		done
-	} | $S/view -b -s 80x60 test/view.scene > build/pick.out &&
+	} | tag=pick $S/view -b -s 80x60 test/view.scene > build/pick.out &&
 		cmp -s build/pick.out test/pick.expected ||
 		{ echo "FAIL view picks"; return 1; }
 	{
@@ -1219,7 +1237,7 @@ mesh a ../test/cube.obj with c group g'; do
 		{ echo "FAIL view background"; return 1; }
 	test -z "$DISPLAY" && return 0
 	printf '%s\n' 'shot build/view.gl.ppm' 'quit' |
-		timeout 30 \
+		tag=gl timeout 30 \
 			$S/view test/view.scene &&
 		test "$(head -c 2 build/view.gl.ppm)" = P6 ||
 		{ echo "FAIL view by OpenGL"; return 1; }
@@ -1353,7 +1371,7 @@ view_tags() {
 view_level() {
 	rm -f build/level.fifo
 	mkfifo build/level.fifo || return 1
-	timeout 60 $S/view test/steps.scene < build/level.fifo \
+	tag=level timeout 60 $S/view test/steps.scene < build/level.fifo \
 		> build/level.out &
 	runner=$!
 	exec 3> build/level.fifo
@@ -1382,7 +1400,7 @@ view_level() {
 view_search() {
 	rm -f build/search.fifo
 	mkfifo build/search.fifo || return 1
-	timeout 60 $S/view test/steps.scene < build/search.fifo \
+	tag=search timeout 60 $S/view test/steps.scene < build/search.fifo \
 		> build/search.out &
 	runner=$!
 	exec 3> build/search.fifo
@@ -1446,7 +1464,7 @@ view_pan_reload() {
 view_fit() {
 	rm -f build/fit.fifo
 	mkfifo build/fit.fifo || return 1
-	timeout 30 $S/view test/view.scene \
+	tag=fit timeout 30 $S/view test/view.scene \
 		< build/fit.fifo > /dev/null &
 	runner=$!
 	exec 3> build/fit.fifo
@@ -1472,7 +1490,7 @@ view_fit() {
 view_names() {
 	rm -f build/view.fifo
 	mkfifo build/view.fifo || return 1
-	timeout 30 $S/view test/view.scene \
+	tag=names timeout 30 $S/view test/view.scene \
 		< build/view.fifo > /dev/null &
 	runner=$!
 	exec 3> build/view.fifo
@@ -1545,13 +1563,16 @@ sizes() {
 
 # Writes the runners: for each program of R, a script of its name in S
 # that runs it by build/budget, its case named by the group under way,
-# the program and its arguments.
+# the program and its arguments, and tag in brackets if it is set: a run
+# whose input is not in its arguments, as a pipe or a file used again,
+# names it by tag, so that each input has its own budget.
 runners() {
 	root=$(pwd)
 	real=$(cd "$R" && pwd)
 	mkdir -p "$S"
 	for p in $PROGS test_arith; do
-		printf '%s\n' '#!/bin/sh' "name=\"\$group $p \$*\"" \
+		printf '%s\n' '#!/bin/sh' \
+			"name=\"\$group $p \$*\${tag:+ (\$tag)}\"" \
 			'export name' \
 			"exec \"$root/build/budget\" \\" \
 			"  \"$root/test/run.budget\" \"$real/$p\" \"\$@\"" \

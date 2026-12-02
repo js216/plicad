@@ -27,8 +27,10 @@ out=${TMPDIR:-/tmp}/dimcheck.$$
 trap 'rm -f "$out".*' EXIT
 "$S/measure" "$fold" > "$out.measure" || exit 1
 for view in "$@"; do
-	printf 'view %s - 1 -\n' "$view" | "$S/smview" "$fold" |
-		"$S/smdim" > "$out.dim" || exit 1
+	# Each view is a case of its own of the budgets (test/run.sh).
+	tag="$(basename "$fold" .st) $view"
+	printf 'view %s - 1 -\n' "$view" | tag=$tag "$S/smview" "$fold" |
+		tag=$tag "$S/smdim" > "$out.dim" || exit 1
 	awk -v view="$view" '
 	function inch(mm,    s) {
 		s = sprintf("%.3f", mm / 25.4)

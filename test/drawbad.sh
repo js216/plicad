@@ -15,21 +15,22 @@ mkdir -p $B
 # draw part.draw part.st: the drawing of the part, by the pipe of the
 # programs.
 draw() {
-	$S/smsheet -v "$1" | $S/smview "$2" | $S/smdim | $S/smsheet "$1" -
+	$S/smsheet -v "$1" | tag="$1" $S/smview "$2" | tag="$1" $S/smdim |
+		$S/smsheet "$1" -
 }
 
 # sv RECORD part.st: the view of the part that the view record RECORD,
 # VIEW -h|- SCALE DEPTH|-, asks smview for.
 sv() {
-	printf 'view %s\n' "$1" | $S/smview "$2"
+	printf 'view %s\n' "$1" | tag="$1" $S/smview "$2"
 }
 
 # refuse WORDS COMMAND...: the command, with $B/in as its input, fails
-# and says WORDS.
+# and says WORDS; its case of the budgets is named by WORDS too.
 refuse() {
 	words=$1
 	shift
-	"$@" < $B/in > $B/out 2> $B/err
+	tag=$words "$@" < $B/in > $B/out 2> $B/err
 	st=$?
 	# A refusal is a status of 1 to 125; 0 took it, and more is a crash.
 	if [ $st -eq 0 ] || [ $st -gt 125 ] || ! grep -q "$words" $B/err; then
@@ -76,7 +77,7 @@ sed '1s/ 1$/ 0/' $B/plate.view > $B/in
 refuse 'stdin:1: a scale is above 0' $S/smdim
 refuse 'usage' $S/smdim -s 1
 
-$S/smdim < $B/plate.view > $B/plate.dim
+tag=plate $S/smdim < $B/plate.view > $B/plate.dim
 head -5 test/cube.draw > $B/bare
 { cat $B/bare; echo 'view top scale 1'; } > $B/nosize.draw
 refuse 'nosize.draw: no template record; name the template of the paper' \
@@ -97,7 +98,7 @@ refuse 'a bend radius or a thickness that the part has not' \
 	$S/smsheet $B/e.draw $B/plate.dim
 { cat $B/bare; echo 'template plain_b.ps'; echo 'view top scale 5'; } \
 	> $B/f.draw
-sv 'top - 5 -' build/plate.st | $S/smdim > $B/plate5.dim
+sv 'top - 5 -' build/plate.st | tag=plate5 $S/smdim > $B/plate5.dim
 refuse 'f.draw:7: sheet 1: view top at scale 5 takes .* more than the' \
 	$S/smsheet $B/f.draw $B/plate5.dim
 # A drawing file is ASCII: a byte of Latin-1 and a character of UTF-8
@@ -125,7 +126,7 @@ refuse 'g.draw:7: a sheet is above 0' \
 	> $B/h.draw
 refuse 'h.draw: note 1 has a box, but no view has a flag for it' \
 	$S/smsheet $B/h.draw $B/plate.dim
-{ cat $B/plate.view; echo 'flag 1 1 2'; } | $S/smdim > $B/flag.dim
+{ cat $B/plate.view; echo 'flag 1 1 2'; } | tag=flag $S/smdim > $B/flag.dim
 { cat $B/head; echo 'note NO BOX.'; echo 'view top scale 1'; } > $B/i.draw
 refuse 'i.draw: view top: the flag 2 names no note with a box' \
 	$S/smsheet $B/i.draw $B/flag.dim

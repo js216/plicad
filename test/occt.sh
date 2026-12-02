@@ -25,11 +25,11 @@ for t in $parts; do
 		$1 == "area" { a += $2 }
 		END { printf "solid %s valid volume %.4f area %.4f\n",
 			t, v, a }' \
-		> build/occt.want
-	grep "^solid $t " build/occt.txt | cut -d' ' -f1-7 > build/occt.one
+		> build/occt.$t.want
+	grep "^solid $t " build/occt.txt | cut -d' ' -f1-7 > build/occt.$t.one
 	k=$(grep -c MANIFOLD_SOLID_BREP build/$t.step)
 	if "$bin/numdiff" -t volume=rel:1e-6 -t area=rel:1e-6 \
-		build/occt.want build/occt.one &&
+		build/occt.$t.want build/occt.$t.one &&
 		grep -q "^solid $t .* solids $k\$" build/occt.txt; then
 		echo "ok occt $t"
 	else
