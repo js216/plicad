@@ -22,6 +22,20 @@ label (the last word before the number on its line), relative
 or absolute
 .RB ( abs ),
 or exactly if no tolerance is given.
+An error line of
+.IR actual ,
+.BI "error volume " e " area " e " ..."
+as
+.IR measure (1)
+writes after the records of each part, widens the tolerances of the
+.B volume
+and
+.B area
+records before it, back to the last error line, by its bounds
+.IR e :
+a measured value matches if it lies within its bound of the one
+expected.
+An infinite bound, of no proof, widens nothing.
 Each mismatch is printed on one line.
 .SH SEE ALSO
 measure(1), cmp(1)

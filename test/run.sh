@@ -449,9 +449,11 @@ bad() {
 
 # family writes the source of a pan head screw M3 by 10 of the table
 # screws of the library, a head and a shank of their volume.
-# The program numdiff accepts good input and rejects bad, smfold -M lists
-# the parameters a part uses through others too, param prints the values
-# of names and expressions of a source file and refuses a name it lacks,
+# The program numdiff accepts good input and rejects bad, an infinity
+# matching only itself and the bound of an error line widening the
+# tolerances of the records it bounds, smfold -M lists the parameters a
+# part uses through others too, param prints the values of names and
+# expressions of a source file and refuses a name it lacks,
 # and a second fuzzer in one WORK directory fails at once.
 tools() {
 	$S/smfold -M test/deps.sm | sort | tr '\n' ' ' | grep -qx 'A B C ' ||
@@ -494,6 +496,24 @@ tools() {
 		! $S/numdiff $TOL build/nd.a build/nd.c > /dev/null &&
 		! $S/numdiff build/nd.a build/nd.b > /dev/null &&
 		$S/numdiff -t volume=abs:0.3 build/nd.a build/nd.c || return 1
+	# The same infinity matches itself, as an unproven error bound.
+	printf 'error volume inf\n' > build/nd.inf
+	printf 'error volume -inf\n' > build/nd.ninf
+	$S/numdiff $TOL build/nd.inf build/nd.inf &&
+		! $S/numdiff $TOL build/nd.inf build/nd.ninf > /dev/null ||
+		{ echo "FAIL numdiff inf"; return 1; }
+	# The bound of the error line of the actual output widens the
+	# tolerances of its volume and area, but an infinite one does not.
+	printf 'volume 100\narea 50\nerror volume X area X center 0\n' \
+		> build/nd.want
+	for e in 1:0 0.1:1 inf:1; do
+		printf 'volume 100.5\narea 50.5\nerror volume %s area %s %s\n' \
+			"${e%:*}" "${e%:*}" 'center 0' > build/nd.got
+		sed "s/X/${e%:*}/g" build/nd.want > build/nd.want2
+		tag=bound$e $S/numdiff build/nd.want2 build/nd.got > /dev/null
+		test $? -eq "${e#*:}" ||
+			{ echo "FAIL numdiff error bound ${e%:*}"; return 1; }
+	done
 	fz=$(mktemp -d) || return 1
 	flock "$fz/fuzz.lock" sleep 5 &
 	sleep 1

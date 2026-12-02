@@ -7,8 +7,13 @@
 // The files must have the same lines and fields, and the words must match.
 // A number matches within the tolerance of its label, which is the last
 // word before it on the line.  A number without a tolerance must be
-// equal.  Each mismatch is printed on one line, and the exit status is 1
-// if there are any.
+// equal.  The bounds of an error line of ACTUAL, error volume E area E
+// ..., as measure writes after the records of each part, widen the
+// tolerances of the volume and area records before it, back to the last
+// error line, by E: a measured value matches if it lies within its bound
+// of the one expected.  An infinite bound, of no proof, widens nothing.
+// Each mismatch is printed on one line, and the exit status is 1 if
+// there are any.
 
 #include "util.h"
 #include <math.h>
@@ -17,6 +22,12 @@
 #include <string.h>
 
 enum { MAXFIELDS = 64 };
+
+// The bounds that an error line gives the volume and the area records
+// before it, 0 for none.
+struct bound {
+	double volume, area;
+};
 
 struct tol {
 	char *label;
@@ -75,13 +86,28 @@ static int number(const char *s, double *v)
 	return end != s && !*end;
 }
 
-// Compares one line and returns the number of mismatches.
-static int compare_line(const struct tols *ts, unsigned no, char *a, char *b)
+// The bound of the label on a record of the word rec, by b.
+static double bound_of(const struct bound *b, const char *rec,
+		       const char *label)
+{
+	if (strcmp(rec, label) != 0) {
+		return 0;
+	}
+	if (!strcmp(label, "volume")) {
+		return b->volume;
+	}
+	return !strcmp(label, "area") ? b->area : 0;
+}
+
+// Compares one line, the bound b widening its tolerances, and returns
+// the number of mismatches.
+static int compare_line(const struct tols *ts, const struct bound *b,
+			unsigned no, char *a, char *b2)
 {
 	char *x[MAXFIELDS];
 	char *y[MAXFIELDS];
 	size_t nx = split_words(a, x, MAXFIELDS);
-	size_t ny = split_words(b, y, MAXFIELDS);
+	size_t ny = split_words(b2, y, MAXFIELDS);
 	const char *label = "";
 	int bad = 0;
 
@@ -94,7 +120,13 @@ static int compare_line(const struct tols *ts, unsigned no, char *a, char *b)
 		double v = 0;
 
 		if (number(x[i], &u) && number(y[i], &v)) {
-			if (!(fabs(u - v) <= limit(ts, label, u))) {
+			// Equal numbers match, the same infinity too; an infinity
+			// matches nothing else, whatever the tolerance.
+			double lim = limit(ts, label, u) +
+				     bound_of(b, nx ? x[0] : "", label);
+
+			if (u != v &&
+			    (isinf(u) || isinf(v) || !(fabs(u - v) <= lim))) {
 				printf("line %u: %s %s, expected %s\n", no,
 				       label, y[i], x[i]);
 				bad++;
@@ -109,6 +141,60 @@ static int compare_line(const struct tols *ts, unsigned no, char *a, char *b)
 	return bad;
 }
 
+// The finite value after the word key in the words w of an error line,
+// or 0.
+static double error_value(char **w, size_t n, const char *key)
+{
+	for (size_t i = 1; i + 1 < n; i++) {
+		char *end = NULL;
+		double v = 0;
+
+		if (strcmp(w[i], key) != 0) {
+			continue;
+		}
+		v = strtod(w[i + 1], &end);
+		return end != w[i + 1] && !*end && isfinite(v) && v >= 0 ? v :
+									   0;
+	}
+	return 0;
+}
+
+// The bound of each line of text, by the first error line from it on:
+// 0 for an error line itself and for the lines after the last one.
+static struct bound *bounds(const char *text, size_t *n)
+{
+	char *t = xstrdup(text);
+	char *r = t;
+	char *l = NULL;
+	struct bound *b = NULL;
+	size_t nb = 0;
+	size_t cap = 0;
+	struct bound next = { 0, 0 };
+
+	while ((l = next_line(&r))) {
+		char *w[MAXFIELDS];
+		size_t k = split_words(l, w, MAXFIELDS);
+		struct bound e = { -1, -1 };
+
+		if (k && !strcmp(w[0], "error")) {
+			e.volume = error_value(w, k, "volume");
+			e.area = error_value(w, k, "area");
+		}
+		PUSH(b, nb, cap, e);
+	}
+	for (size_t i = nb; i-- > 0;) {
+		if (b[i].volume >= 0) {
+			next = b[i];
+			b[i].volume = b[i].area = 0;
+		} else {
+			b[i] = next;
+		}
+	}
+	free(t);
+	*n = nb;
+	return b;
+}
+
 static int compare(const struct tols *ts, const char *pa, const char *pb)
 {
 	char *ta = read_file(pa);
@@ -119,6 +205,9 @@ static int compare(const struct tols *ts, const char *pa, const char *pb)
 	char *lb = NULL;
 	unsigned no = 0;
 	int bad = 0;
+	size_t nb = 0;
+	struct bound *b = bounds(tb, &nb);
+	static const struct bound none = { 0, 0 };
 
 	for (;;) {
 		la = next_line(&ra);
@@ -127,12 +216,14 @@ static int compare(const struct tols *ts, const char *pa, const char *pb)
 		if (!la || !lb) {
 			break;
 		}
-		bad += compare_line(ts, no, la, lb);
+		bad += compare_line(ts, no - 1 < nb ? &b[no - 1] : &none, no,
+				    la, lb);
 	}
 	if (la || lb) {
 		printf("line %u: %s has more lines\n", no, la ? pa : pb);
 		bad++;
 	}
+	free(b);
 	free(ta);
 	free(tb);
 	return bad;
