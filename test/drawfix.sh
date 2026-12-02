@@ -94,12 +94,15 @@ fi
 draw $B/word.draw build/cube.st > $B/word.ps &&
 	grep -q '^%%Page: 1 1' $B/word.ps || fail "a note with a long word"
 # So too a long word after words that fill part of a line (fuzzer
-# finding 0022, a hang of the drawing).
-{ cat test/cube.draw
+# finding 0022, a hang of the drawing); the notes it makes leave no room
+# beside them for the flat view at the scale of cube.draw, which goes on
+# a sheet of its own.
+{ sed 's/^view flat scale 0.75 /&sheet 2 /' test/cube.draw
 	printf 'note REMOVE ALL BURRS AND SHARP EDGES. %0400d\n' 9; } \
 	> $B/word2.draw
 draw $B/word2.draw build/cube.st > $B/word2.ps &&
-	grep -q '^%%Page: 1 1' $B/word2.ps ||
+	grep -q '^%%Page: 1 1' $B/word2.ps &&
+	grep -q '^%%Page: 2 2' $B/word2.ps ||
 	fail "a long word after words in a note"
 
 # A field of the drawing file reaches the template as its text, with

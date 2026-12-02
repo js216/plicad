@@ -10,4 +10,4 @@ finish NONE.
 note TAP M3X0.5 BOTH HOLES.
 view top scale 1
 view front scale 1 hidden
-view front scale 1 cut -15 title SECTION A-A
+view front scale 1 cut -15 sheet 2 title SECTION A-A

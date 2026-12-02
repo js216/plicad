@@ -1515,7 +1515,7 @@ view_names() {
 	props=
 	k=0
 	while test $k -lt 100; do
-		props=$(xprop -name "$(realpath test/view.scene)" WM_CLASS \
+		props=$(xprop -name test/view.scene WM_CLASS \
 			_NET_WM_PID \
 			2> /dev/null) && case $props in
 			*_NET_WM_PID*=*) break ;;
@@ -1545,7 +1545,7 @@ view_names() {
 	props=
 	k=0
 	while test $k -lt 100; do
-		props=$(xprop -name "$(realpath test/view.scene)" WM_CLASS \
+		props=$(xprop -name test/view.scene WM_CLASS \
 			2> /dev/null) && case $props in
 			*viewtest*) break ;;
 			esac
