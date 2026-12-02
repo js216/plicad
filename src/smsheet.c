@@ -251,9 +251,11 @@ struct view {
 	int sheet, fixed;
 	double x, y; // Where its datum stands on the sheet.
 	// The view of smdim: its scale, the farthest that an ordinate
-	// stands from its place, its box and its records.
+	// stands from its place, its box, the last record of a whole view
+	// (seen if boxed), and its records.
 	double scale, crowd;
 	struct rect box;
+	int boxed;
 	struct rec *rec;
 	size_t nrec, caprec;
 };
@@ -1210,6 +1212,7 @@ static void read_other(struct drawing *d, struct view *v, struct cursor *c,
 		v->box.y0 = num(c);
 		v->box.x1 = num(c);
 		v->box.y1 = num(c);
+		v->boxed = 1;
 	} else if (strcmp(k, "thick") == 0) {
 		d->thick = num(c);
 	} else if (strcmp(k, "radius") == 0) {
@@ -1223,8 +1226,19 @@ static void read_other(struct drawing *d, struct view *v, struct cursor *c,
 	}
 }
 
+// Dies unless view v, if any, of the views of smdim at path came whole,
+// to its box: else a program before smsheet in the pipe failed in it.
+static void check_whole(const struct view *v, const char *path)
+{
+	if (v && !v->boxed) {
+		die("%s: the view %s ends before its box: a program before "
+		    "smsheet failed",
+		    path, v->name);
+	}
+}
+
 // Reads the views of smdim into the views of the drawing, one for each
-// and in their order.
+// and in their order, each whole (check_whole).
 static void read_views(struct drawing *d, const char *path, char *input)
 {
 	struct names none;
@@ -1245,6 +1259,7 @@ static void read_views(struct drawing *d, const char *path, char *input)
 		if (strcmp(k, "view") == 0) {
 			const char *name = word(&c);
 
+			check_whole(v, path);
 			if (n == d->nview) {
 				die("%s:%u: the view %s is one more than %s "
 				    "names",
@@ -1264,6 +1279,7 @@ static void read_views(struct drawing *d, const char *path, char *input)
 			read_other(d, v, &c, k);
 		}
 	}
+	check_whole(v, path);
 	if (n < d->nview) {
 		die("%s: no view %s, which %s names", path, d->view[n].name,
 		    d->path);

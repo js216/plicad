@@ -140,6 +140,11 @@ refuse 'k.draw:8: lin x: no edge or hole at 9.999' draw $B/k.draw \
 	> $B/zero.dim
 { cat $B/head; echo 'view top scale 1'; } > $B/zero.draw
 refuse 'zero.dim:2: a line of no length' $S/smsheet $B/zero.draw $B/zero.dim
+# A view of smdim cut short, without its box, as smdim leaves it when it
+# fails partway, is refused rather than drawn in part.
+{ echo 'view top plate 1'; echo 'line e v 1 1 2 2'; } > $B/short.dim
+refuse 'the view top ends before its box' $S/smsheet $B/zero.draw \
+	$B/short.dim
 
 # The template: missing, without its paper or its room, with a room off
 # the paper; and the fields it lists.
